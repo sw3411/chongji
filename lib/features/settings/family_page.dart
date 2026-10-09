@@ -617,21 +617,61 @@ class _FamilySheetState extends ConsumerState<_FamilySheet> {
 
   Future<void> _loadManifest() async {
     try {
-      final dataKey = await SpaceSync.loadDataKey(space.code);
-      if (dataKey == null) throw SpaceAuthException('本机空间密钥丢失');
-      final client = TosClient(
-        endpoint: space.endpoint,
-        bucket: space.bucket,
-        accessKey: '',
-        secretKey: '',
-      );
-      final m = await SpaceSync.fetchManifest(client, space.code, dataKey);
-      if (mounted) setState(() => _manifest = m);
+      if (space.endpoint == 'cloudbase') {
+        // CloudBase：成员信息在 families 表（服务端直接可读）。
+        final cb = ref.read(cbClientProvider);
+        final fam = await cb.pgGetByCode('families', space.code);
+        if (fam != null && mounted) {
+          setState(() {
+            _manifest = SpaceManifest(
+              code: fam['code'] as String? ?? '',
+              petId: fam['petId'] as String? ?? '',
+              petName: fam['petName'] as String? ?? '',
+              version: fam['version'] as int? ?? 1,
+              updatedAt:
+                  DateTime.tryParse('${fam['updatedAt']}') ?? DateTime.now(),
+              updatedBy: fam['updatedBy'] as String? ?? '',
+              members: [
+                for (final m
+                    in (fam['members'] as List<dynamic>? ?? const []))
+                  if (m is Map<String, dynamic>)
+                    SpaceMember(
+                      name: m['name'] as String? ?? '',
+                      role: m['role'] as String? ?? 'view',
+                      deviceId: m['uid'] as String? ?? '',
+                      addedAt: DateTime.tryParse('${m['addedAt']}'),
+                    ),
+              ],
+              ownerId: fam['ownerUid'] as String? ?? '',
+            );
+          });
+        }
+      } else {
+        final dataKey = await SpaceSync.loadDataKey(space.code);
+        if (dataKey == null) throw SpaceAuthException('本机空间密钥丢失');
+        final client = TosClient(
+          endpoint: space.endpoint,
+          bucket: space.bucket,
+          accessKey: '',
+          secretKey: '',
+        );
+        final m = await SpaceSync.fetchManifest(client, space.code, dataKey);
+        if (mounted) setState(() => _manifest = m);
+      }
     } catch (_) {}
     if (mounted) setState(() => _loadingManifest = false);
   }
 
   Future<void> _invite() async {
+    if (space.endpoint == 'cloudbase') {
+      // CloudBase：邀请面板用短码 + 长码双方式，密码不需要预验证。
+      var pass = await widget.passLoader();
+      pass = pass ?? '';
+      if (!mounted) return;
+      await widget.savePass(pass);
+      if (mounted) widget.onInvite(pass);
+      return;
+    }
     var pass = await widget.passLoader();
     if (!mounted) return;
     while (true) {
@@ -684,8 +724,10 @@ class _FamilySheetState extends ConsumerState<_FamilySheet> {
       context: context,
       builder: (context) => AlertDialog(
         title: Text('移除成员「${m.name}」？'),
-        content: const Text('对方本机数据保留，但不再出现在成员列表。\n'
-            '如需彻底切断其写入权限，请在 TOS 控制台更换该 Bucket 的 AK/SK。'),
+        content: Text(space.endpoint == 'cloudbase'
+            ? '对方本机数据保留，但不再出现在成员列表，也无法继续同步。'
+            : '对方本机数据保留，但不再出现在成员列表。\n'
+                '如需彻底切断其写入权限，请在 TOS 控制台更换该 Bucket 的 AK/SK。'),
         actions: [
           TextButton(
               onPressed: () => Navigator.pop(context, false),
@@ -824,7 +866,7 @@ class _FamilySheetState extends ConsumerState<_FamilySheet> {
           _actionTile(
             icon: PhosphorIconsDuotone.userCirclePlus,
             title: '邀请家人',
-            subtitle: '复制邀请码发给家人',
+            subtitle: space.endpoint == 'cloudbase' ? '生成 6 位配对码或复制邀请码' : '复制邀请码发给家人',
             onTap: _invite,
           ),
           _actionTile(

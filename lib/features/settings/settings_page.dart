@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../app/providers.dart';
 import '../../app/theme.dart';
+import '../../core/cloud/cb_client.dart';
 import '../../core/notifications/notification_service.dart';
 import '../../core/utils/system_settings.dart';
 import '../../domain/models/pet.dart';
@@ -197,6 +198,22 @@ class SettingsPage extends ConsumerWidget {
                     .update(settings.copy()
                       ..themeMode = s.first.mode),
               ),
+            ),
+          ),
+          const SectionTitle('云服务'),
+          Card(
+            child: Column(
+              children: [
+                ListTile(
+                  leading: const Icon(PhosphorIconsDuotone.identificationCard),
+                  title: Text('云服务账号',
+                      style: AppTheme.cardTitle(cs.onSurface)),
+                  subtitle: Text(CloudBaseConfig.configured ? '腾讯云 · 数据同步用' : '未配置',
+                      style: AppTheme.footnote(cs.onSurfaceVariant)),
+                  trailing: const Icon(PhosphorIconsDuotone.caretRight),
+                  onTap: () => context.push('/settings/account'),
+                ),
+              ],
             ),
           ),
           const SectionTitle('数据'),

@@ -23,6 +23,7 @@ import '../features/pets/pet_form_page.dart';
 import '../features/settings/about_page.dart';
 import '../features/settings/ai_settings_page.dart';
 import '../features/settings/backup_page.dart';
+import '../features/settings/cloud_account_page.dart';
 import '../features/settings/family_page.dart';
 import '../features/settings/settings_page.dart';
 import '../features/timeline/moment_detail_page.dart';
@@ -160,6 +161,10 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/settings/cloud',
         builder: (context, state) => const FamilyPage(),
+      ),
+      GoRoute(
+        path: '/settings/account',
+        builder: (context, state) => const CloudAccountPage(),
       ),
       GoRoute(
         path: '/settings/about',

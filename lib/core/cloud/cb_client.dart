@@ -132,8 +132,10 @@ class CbClient {
   // ---------- 认证 ----------
 
   /// 匿名登录（设备一号一用户）。
+  /// 注意：认证类接口（登录/验证码）本身无 token，走 [_postAnon] 裸通道，
+  /// 不能用 [_post]（它会先 _ensureToken → 未登录时死锁）。
   Future<void> signInAnonymously() async {
-    final resp = await _post('/auth/v1/signin/anonymously',
+    final resp = await _postAnon('/auth/v1/signin/anonymously',
         headers: {'x-device-id': await CbDeviceId.get()});
     _applyTokenResponse(resp);
     await saveSession();
@@ -141,7 +143,7 @@ class CbClient {
 
   /// 发送短信验证码（登录/注册一体；target=ANY 不要求账号已存在）。
   Future<void> sendSmsCode(String phone) async {
-    await _post('/auth/v1/verification', body: {
+    await _postAnon('/auth/v1/verification', body: {
       'target': 'ANY',
       'phone_number': phone.startsWith('+') ? phone : '+86 $phone',
     });
@@ -149,7 +151,7 @@ class CbClient {
 
   /// 校验验证码 → verification_token。
   Future<String> _verifyCode(String phone, String code) async {
-    final resp = await _post('/auth/v1/verification/verify', body: {
+    final resp = await _postAnon('/auth/v1/verification/verify', body: {
       'phone_number': phone.startsWith('+') ? phone : '+86 $phone',
       'code': code,
     });
@@ -161,7 +163,7 @@ class CbClient {
   /// 手机号验证码登录（不存在则自动注册）。
   Future<void> signInWithPhoneCode(String phone, String code) async {
     final vt = await _verifyCode(phone, code);
-    final resp = await _post('/auth/v1/signin',
+    final resp = await _postAnon('/auth/v1/signin',
         body: {'verification_token': vt});
     _applyTokenResponse(resp);
     await saveSession();
@@ -223,6 +225,21 @@ class CbClient {
       headers: {
         'Content-Type': 'application/json',
         'Authorization': 'Bearer $token',
+        if (headers != null) ...headers,
+      },
+      body: body == null ? '{}' : jsonEncode(body),
+    );
+    return _decode(resp);
+  }
+
+  /// 匿名通道：认证类接口（登录/发验证码/校验）专用——无 Authorization 头。
+  /// 这些接口在拿到 token 之前调用，天然不能携带 token。
+  Future<Map<String, dynamic>> _postAnon(String path,
+      {Map<String, String>? headers, Object? body}) async {
+    final resp = await _inner.post(
+      Uri.parse('${CloudBaseConfig.gateway}$path'),
+      headers: {
+        'Content-Type': 'application/json',
         if (headers != null) ...headers,
       },
       body: body == null ? '{}' : jsonEncode(body),

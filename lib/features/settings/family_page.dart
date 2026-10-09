@@ -158,13 +158,27 @@ class _FamilyPageState extends ConsumerState<FamilyPage> {
               Text(justCreated ? '家庭已创建 🎉' : '邀请家人',
                   style: AppTheme.title(context.palette.textPrimary)),
               const SizedBox(height: 6),
-              Text('把邀请码发给家人，他们在「家庭与同步 → 加入家庭」粘贴即可，'
-                  '无需填写任何服务器信息。',
+              Text('方式一：告诉家人 6 位配对码，他们在「加入家庭」输入即可（10 分钟内有效，一次一码）。',
                   style: AppTheme.subhead(context.palette.textSecondary)),
-              const SizedBox(height: 16),
-              _copyTile(context, '复制邀请码', invite, PhosphorIconsDuotone.envelopeSimple),
+              const SizedBox(height: 14),
+              if (space.endpoint == 'cloudbase')
+                _PairCodeTile(
+                  onGenerate: () => _run(
+                      () => ref.read(cbSpaceSyncProvider).generatePairCode(space)),
+                )
+              else ...[
+                Text('该家庭由旧版创建：请家人粘贴邀请码 + 家庭密码加入。',
+                    style: AppTheme.footnote(context.palette.textTertiary)),
+              ],
+              const SizedBox(height: 14),
+              Text('方式二（通用）：复制完整邀请码',
+                  style: AppTheme.label(context.palette.textTertiary)),
               const SizedBox(height: 8),
-              _copyTile(context, '家庭密码', pass, PhosphorIconsDuotone.password),
+              _copyTile(context, '复制邀请码', invite, PhosphorIconsDuotone.envelopeSimple),
+              if (space.endpoint != 'cloudbase') ...[
+                const SizedBox(height: 8),
+                _copyTile(context, '家庭密码', pass, PhosphorIconsDuotone.password),
+              ],
               if (recovery != null) ...[
                 const SizedBox(height: 8),
                 _copyTile(context, '恢复码（仅此一次，务必保存）', recovery,
@@ -374,6 +388,92 @@ class _FamilyPageState extends ConsumerState<FamilyPage> {
             title: Text('旧版云空间（自建 TOS）手动加入',
                 style: AppTheme.footnote(p.textTertiary)),
             children: [_LegacyJoin(run: _run, savePass: _savePass)],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// 配对码磁贴：大数字展示 + 复制 + 重新生成（10 分钟有效）。
+class _PairCodeTile extends StatefulWidget {
+  const _PairCodeTile({required this.onGenerate});
+
+  final Future<String?> Function() onGenerate;
+
+  @override
+  State<_PairCodeTile> createState() => _PairCodeTileState();
+}
+
+class _PairCodeTileState extends State<_PairCodeTile> {
+  String? _code;
+  bool _busy = false;
+  DateTime? _generatedAt;
+
+  Future<void> _gen() async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      final code = await widget.onGenerate();
+      if (mounted && code != null) {
+        setState(() {
+          _code = code;
+          _generatedAt = DateTime.now();
+        });
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  bool get _expired =>
+      _generatedAt != null &&
+      DateTime.now().isAfter(_generatedAt!.add(const Duration(minutes: 10)));
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    if (_code == null || _expired) {
+      return FilledButton.icon(
+        onPressed: _busy ? null : _gen,
+        icon: _busy
+            ? const SizedBox(
+                width: 16,
+                height: 16,
+                child: CircularProgressIndicator(strokeWidth: 2))
+            : const Icon(PhosphorIconsDuotone.link, size: 20),
+        label: Text(_code == null ? '生成 6 位配对码' : '已过期，重新生成'),
+      );
+    }
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
+      decoration: BoxDecoration(
+        color: p.accentSoft,
+        borderRadius: BorderRadius.circular(AppTheme.cardRadius),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(_code!,
+                    style: AppTheme.displayNumber(p.accentText, size: 34)
+                        .copyWith(letterSpacing: 8)),
+                const SizedBox(height: 2),
+                Text('10 分钟内有效 · 仅可用一次',
+                    style: AppTheme.footnote(p.textTertiary)),
+              ],
+            ),
+          ),
+          IconButton(
+            tooltip: '复制',
+            onPressed: () {
+              Clipboard.setData(ClipboardData(text: _code!));
+              HapticFeedback.selectionClick();
+              showAutoToast(context, '配对码已复制');
+            },
+            icon: const Icon(PhosphorIconsDuotone.copy, size: 22),
           ),
         ],
       ),

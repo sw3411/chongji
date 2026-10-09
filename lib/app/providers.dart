@@ -147,7 +147,11 @@ Future<bool> ensureWritable(
     if (space.endpoint == 'cloudbase') {
       await ref.read(cbSpaceSyncProvider).sync(space);
     } else {
-      await ref.read(spaceSyncProvider).pull(space);
+      if (space.endpoint == 'cloudbase') {
+          await ref.read(cbSpaceSyncProvider).sync(space);
+        } else {
+          await ref.read(spaceSyncProvider).pull(space);
+        }
     }
   } catch (_) {} // 拉取失败不阻塞：冲突留给下次同步合并
   scheduleAutoSync(ref.read, petId ?? '');
@@ -299,7 +303,11 @@ Future<void> syncAllSpaces(ProviderReader read) async {
     final spaces = await read(cloudSpaceRepoProvider).getAll();
     for (final s in spaces) {
       try {
-        await read(spaceSyncProvider).sync(s);
+        if (s.endpoint == 'cloudbase') {
+          await read(cbSpaceSyncProvider).sync(s);
+        } else {
+          await read(spaceSyncProvider).sync(s);
+        }
       } catch (_) {}
     }
   } catch (_) {}
@@ -326,7 +334,9 @@ Future<void> manualSyncCurrentPet(WidgetRef ref, BuildContext context) async {
   }
   ref.read(syncBusyProvider.notifier).state = true;
   try {
-    final outcome = await ref.read(spaceSyncProvider).sync(space);
+    final outcome = space.endpoint == 'cloudbase'
+        ? await ref.read(cbSpaceSyncProvider).sync(space)
+        : await ref.read(spaceSyncProvider).sync(space);
     if (!context.mounted) return;
     HapticFeedback.mediumImpact();
     showAutoToast(context, switch (outcome) {

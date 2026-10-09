@@ -211,7 +211,11 @@ class PetDetailPage extends ConsumerWidget {
           try {
             final space = await ref.read(cloudSpaceRepoProvider).getByPet(pet.id);
             if (space != null) {
-              await ref.read(spaceSyncProvider).leaveSpace(space);
+              if (space.endpoint == 'cloudbase') {
+                await ref.read(cbSpaceSyncProvider).leaveSpace(space);
+              } else {
+                await ref.read(spaceSyncProvider).leaveSpace(space);
+              }
             }
             await rescheduleDailyDigest(ref.read);
           } catch (_) {}

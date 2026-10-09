@@ -65,11 +65,15 @@ Future<void> _startupTasks(ProviderContainer container, AppDatabase db) async {
   } catch (_) {}
   try {
     final spaces = await container.read(cloudSpaceRepoProvider).getAll();
-    final sync = container.read(spaceSyncProvider);
     for (final s in spaces) {
       try {
         // 拉取最新；若离线期间本机有修改且可写，一并推送。
-        await sync.sync(s);
+        // （cloudbase 空间走云端引擎，旧 TOS 空间走原引擎。）
+        if (s.endpoint == 'cloudbase') {
+          await container.read(cbSpaceSyncProvider).sync(s);
+        } else {
+          await container.read(spaceSyncProvider).sync(s);
+        }
       } catch (_) {}
     }
   } catch (_) {}

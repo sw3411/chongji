@@ -2,6 +2,8 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:cryptography/cryptography.dart';
+import 'package:uuid/uuid.dart';
+import 'dart:math';
 
 import '../../app/image_store.dart';
 import '../../data/db/app_database.dart';
@@ -362,6 +364,103 @@ class CbSpaceSync {
     }
   }
 
+
+  // ---------- 家庭配对码（短码直连：6 位数字，10 分钟，一次性） ----------
+
+  static const pairCodesCol = 'family_pair_codes';
+
+  /// 主人生成配对码：短码本身包裹 dataKey（E2E 不变），存云端待家人领取。
+  /// 返回 6 位数字短码。
+  Future<String> generatePairCode(CloudSpace space) async {
+    if (!space.canManage) throw CbException('只有主人可以邀请家人');
+    final dataKey = await loadDataKey(space.code);
+    if (dataKey == null) throw SpaceAuthException('本机密钥丢失，请重新加入家庭');
+    final rnd = Random.secure();
+    final pair = List.generate(6, (_) => rnd.nextInt(10)).join();
+    await _cb.pgInsert(pairCodesCol, {
+      'id': const Uuid().v4(),
+      'familyCode': space.code,
+      'pairCode': pair,
+      'wrappedKey': await SpaceCrypto.wrapKey(dataKey, pair),
+      'expiresAt':
+          DateTime.now().add(const Duration(minutes: 10)).toIso8601String(),
+    });
+    return pair;
+  }
+
+  /// 家人凭 6 位配对码加入：领取包裹密钥 → 解锁 → 拉快照 → 登记。
+  Future<String> joinByPairCode({
+    required String pairCode,
+    required String memberName,
+  }) async {
+    if (_cb.sub == null || _cb.sub!.isEmpty) {
+      throw CbException('请先登录');
+    }
+    final code = pairCode.trim();
+    if (code.length != 6 || int.tryParse(code) == null) {
+      throw CbException('配对码是 6 位数字');
+    }
+    // 1) 领取未用且未过期的码。
+    final rows = await _cb.pgQuery(pairCodesCol, 'pair_code=eq.$code',
+        limit: 5);
+    Map<String, dynamic>? hit;
+    for (final r in rows) {
+      final usedAt = r['usedAt'];
+      final exp = DateTime.tryParse('${r['expiresAt']}');
+      final isUsed = usedAt != null && '$usedAt'.isNotEmpty;
+      if (!isUsed && exp != null && exp.isAfter(DateTime.now())) {
+        hit = r;
+        break;
+      }
+    }
+    if (hit == null) {
+      throw CbException('配对码无效或已过期，请向主人索取新码');
+    }
+    final rowId = '${hit['id']}';
+
+    // 2) 立即标记已用（一次性：并发抢占后到者失败）。
+    await _cb.pgUpdateByCode(pairCodesCol, rowId, {
+      'usedAt': DateTime.now().toIso8601String(),
+    });
+
+    // 3) 解 dataKey。
+    final SecretKey dataKey;
+    try {
+      dataKey = await SpaceCrypto.unwrapKey(
+          hit['wrappedKey'] as Map<String, dynamic>, code);
+    } on SpaceAuthException {
+      throw CbException('配对码无效，请向主人索取新码');
+    }
+    final famCode = '${hit['familyCode']}';
+
+    // 4) 拉快照落库。
+    final fam = await _cb.pgGetByCode(familiesCol, famCode);
+    if (fam == null) throw CbException('家庭不存在或已解散');
+    final b64 = fam['dataEnc'] as String?;
+    if (b64 == null || b64.isEmpty) throw CbException('家庭数据不存在');
+    final snapshot = SpaceSnapshot.fromJson(
+        await SpaceCrypto.decryptJson(dataKey, base64Decode(b64)));
+    final petId = await applySnapshot(_db, snapshot);
+    await saveDataKey(famCode, dataKey);
+    await _downloadImages(famCode, dataKey, snapshot);
+
+    // 5) 登记成员。
+    await _registerMember(famCode, memberName);
+
+    await _spaces.upsert(CloudSpace(
+      petId: petId,
+      code: famCode,
+      endpoint: 'cloudbase',
+      bucket: '',
+      role: 'edit',
+      memberName: memberName,
+      deviceId: _cb.sub ?? '',
+      lastVersion: fam['version'] as int? ?? 1,
+      lastSyncAt: DateTime.now(),
+      createdAt: DateTime.now(),
+    ));
+    return petId;
+  }
 
   // ---------- 轻量复用（直接引用 space_sync 顶层纯函数） ----------
 

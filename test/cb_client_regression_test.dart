@@ -66,19 +66,43 @@ void main() {
       expect(captured.headers['x-device-id'], isNotNull);
     });
 
-    test('发送验证码不要求已登录', () async {
+    test('发送验证码不要求已登录，并返回 verification_id', () async {
       late http.Request captured;
       final client = CbClient(
         inner: MockClient((req) async {
           captured = req;
-          return http.Response('{}', 200);
+          return http.Response(
+              jsonEncode({'verification_id': 'vid-1', 'expires_in': 600}),
+              200);
         }),
       );
-      await client.sendSmsCode('13800138000');
+      final vid = await client.sendSmsCode('13800138000');
+      expect(vid, 'vid-1');
       expect(captured.headers.containsKey('authorization'), isFalse);
       final body = jsonDecode(captured.body) as Map<String, dynamic>;
       expect(body['phone_number'], '+86 13800138000');
       expect(body['target'], 'ANY');
+    });
+
+    test('验证码校验用 verification_id+code（不用手机号）', () async {
+      late http.Request captured;
+      final client = CbClient(
+        inner: MockClient((req) async {
+          if (req.url.path.contains('verify')) {
+            captured = req;
+            return http.Response(
+                jsonEncode({'verification_token': 'vt-ok'}), 200);
+          }
+          return http.Response(jsonEncode(
+              {'access_token': 't9', 'expires_in': 7200, 'sub': 'u9'}), 200);
+        }),
+      );
+      await client.signInWithPhoneCode('vid-abc', '654321');
+      final body = jsonDecode(captured.body) as Map<String, dynamic>;
+      expect(body['verification_id'], 'vid-abc');
+      expect(body['verification_code'], '654321');
+      expect(body.containsKey('phone_number'), isFalse,
+          reason: '修复前误传 phone_number 导致 400');
     });
 
     test('验证码登录链路：verify → signin 均无 Authorization 头', () async {

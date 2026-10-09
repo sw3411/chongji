@@ -142,18 +142,29 @@ class CbClient {
   }
 
   /// 发送短信验证码（登录/注册一体；target=ANY 不要求账号已存在）。
-  Future<void> sendSmsCode(String phone) async {
-    await _postAnon('/auth/v1/verification', body: {
+  ///
+  /// 返回 `verification_id`——校验验证码时必须回传（服务端据此定位本次
+  /// 验证会话），UI 层需暂存到提交时。
+  Future<String> sendSmsCode(String phone) async {
+    final resp = await _postAnon('/auth/v1/verification', body: {
       'target': 'ANY',
       'phone_number': phone.startsWith('+') ? phone : '+86 $phone',
     });
+    final id = resp['verification_id'] as String?;
+    if (id == null || id.isEmpty) {
+      throw CbException(resp['message'] as String? ?? '验证码发送失败');
+    }
+    return id;
   }
 
   /// 校验验证码 → verification_token。
-  Future<String> _verifyCode(String phone, String code) async {
+  ///
+  /// 参数是 [verificationId]（发码接口返回）+ 用户输入的 [code]——
+  /// 服务端按 id 定位验证会话，不认手机号。
+  Future<String> _verifyCode(String verificationId, String code) async {
     final resp = await _postAnon('/auth/v1/verification/verify', body: {
-      'phone_number': phone.startsWith('+') ? phone : '+86 $phone',
-      'code': code,
+      'verification_id': verificationId,
+      'verification_code': code,
     });
     final t = resp['verification_token'] as String?;
     if (t == null || t.isEmpty) throw CbException('验证码校验失败');
@@ -161,8 +172,9 @@ class CbClient {
   }
 
   /// 手机号验证码登录（不存在则自动注册）。
-  Future<void> signInWithPhoneCode(String phone, String code) async {
-    final vt = await _verifyCode(phone, code);
+  Future<void> signInWithPhoneCode(
+      String verificationId, String code) async {
+    final vt = await _verifyCode(verificationId, code);
     final resp = await _postAnon('/auth/v1/signin',
         body: {'verification_token': vt});
     _applyTokenResponse(resp);

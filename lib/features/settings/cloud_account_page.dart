@@ -22,6 +22,7 @@ class CloudAccountPage extends ConsumerStatefulWidget {
 class _CloudAccountPageState extends ConsumerState<CloudAccountPage> {
   bool _busy = false;
   Map<String, dynamic>? _profile;
+  String? _verificationId; // 发码返回的验证会话 id，提交时回传
   final _phoneCtl = TextEditingController();
   final _codeCtl = TextEditingController();
   int _countdown = 0;
@@ -76,7 +77,8 @@ class _CloudAccountPageState extends ConsumerState<CloudAccountPage> {
           showAutoToast(context, '请输入 11 位手机号');
           return;
         }
-        await _cb.sendSmsCode(phone);
+        // 暂存 verification_id：提交验证码时必须回传。
+        _verificationId = await _cb.sendSmsCode(phone);
         if (!mounted) return;
         setState(() {
           _countdown = 60;
@@ -98,7 +100,11 @@ class _CloudAccountPageState extends ConsumerState<CloudAccountPage> {
           showAutoToast(context, '请填手机号和验证码');
           return;
         }
-        await _cb.signInWithPhoneCode(phone, code);
+        if (_verificationId == null) {
+          showAutoToast(context, '请先获取验证码');
+          return;
+        }
+        await _cb.signInWithPhoneCode(_verificationId!, code);
         await _loadProfile();
         if (mounted) showAutoToast(context, '登录成功 🎉');
       });

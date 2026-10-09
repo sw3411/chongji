@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:phosphor_flutter/phosphor_flutter.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/image_store.dart';
@@ -147,7 +148,7 @@ class _BackupPageState extends ConsumerState<BackupPage> {
                         const SizedBox(height: 12),
                         FilledButton.icon(
                           onPressed: _export,
-                          icon: const Icon(Icons.ios_share, size: 18),
+                          icon: const Icon(PhosphorIconsDuotone.shareFat, size: 20),
                           label: const Text('导出备份文件'),
                         ),
                       ],
@@ -221,8 +222,8 @@ class _BackupPageState extends ConsumerState<BackupPage> {
                         const SizedBox(height: 12),
                         OutlinedButton.icon(
                           onPressed: _working ? null : _cleanImages,
-                          icon: const Icon(Icons.cleaning_services_outlined,
-                              size: 18),
+                          icon: const Icon(PhosphorIconsDuotone.sparkle,
+                              size: 20),
                           label: const Text('清理无引用图片'),
                         ),
                       ],

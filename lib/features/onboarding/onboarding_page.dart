@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:phosphor_flutter/phosphor_flutter.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -31,7 +32,7 @@ class OnboardingHost extends ConsumerWidget {
                   ),
                   shape: BoxShape.circle,
                 ),
-                child: const Icon(Icons.pets, color: Colors.white, size: 46),
+                child: const Icon(PhosphorIconsDuotone.pawPrint, color: Colors.white, size: 46),
               ),
               const SizedBox(height: 28),
               Text(AppInfo.appName, style: AppTheme.largeTitle(cs.onSurface, size: 40)),
@@ -39,21 +40,21 @@ class OnboardingHost extends ConsumerWidget {
               Text(AppInfo.appTagline, style: AppTheme.subhead(cs.onSurfaceVariant)),
               const Spacer(),
               _FeatureRow(
-                icon: Icons.monitor_heart_rounded,
+                icon: PhosphorIconsDuotone.heartbeat,
                 color: AppTheme.mint,
                 title: '健康管理',
                 subtitle: '体重曲线、疫苗驱虫到期提醒、就诊记录',
               ),
               const SizedBox(height: 18),
               _FeatureRow(
-                icon: Icons.restaurant_rounded,
+                icon: PhosphorIconsDuotone.bowlFood,
                 color: AppTheme.honey,
                 title: 'AI 饮食计划',
                 subtitle: '按体重体型与口味偏好，生成每天每餐怎么喂',
               ),
               const SizedBox(height: 18),
               _FeatureRow(
-                icon: Icons.photo_camera_back_rounded,
+                icon: PhosphorIconsDuotone.camera,
                 color: AppTheme.sakura,
                 title: '时刻与账本',
                 subtitle: '照片时间线记录成长，消费笔笔清楚',
@@ -110,7 +111,7 @@ class _FeatureRow extends StatelessWidget {
           height: 46,
           decoration: BoxDecoration(
             color: color.withValues(alpha: 0.12),
-            borderRadius: BorderRadius.circular(16),
+            borderRadius: BorderRadius.circular(AppTheme.cardRadius - 6),
           ),
           child: Icon(icon, color: color, size: 24),
         ),

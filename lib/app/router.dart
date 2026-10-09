@@ -1,3 +1,4 @@
+import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -9,24 +10,29 @@ import '../features/diet/diet_page.dart';
 import '../features/diet/diet_preferences_page.dart';
 import '../features/expenses/expense_form_page.dart';
 import '../features/expenses/expenses_page.dart';
+import '../domain/models/pet.dart';
 import '../features/health/health_page.dart';
+import '../features/health/vet_card_page.dart';
+import '../features/health/yearbook_page.dart';
+import '../features/expenses/expense_yearbook_page.dart';
 import '../features/health/health_record_form_page.dart';
 import '../features/home/home_page.dart';
 import '../features/onboarding/onboarding_page.dart';
 import '../features/pets/pet_detail_page.dart';
 import '../features/pets/pet_form_page.dart';
-import '../domain/models/pet.dart';
 import '../features/settings/about_page.dart';
-import '../features/settings/hero_carousel_page.dart';
 import '../features/settings/ai_settings_page.dart';
 import '../features/settings/backup_page.dart';
-import '../features/settings/cloud_page.dart';
+import '../features/settings/family_page.dart';
 import '../features/settings/settings_page.dart';
 import '../features/timeline/moment_detail_page.dart';
 import '../features/timeline/moment_form_page.dart';
 import '../features/timeline/timeline_page.dart';
 import 'app_shell.dart';
 import 'providers.dart';
+
+/// 全局导航 key：本地通知点击跳转用。
+final rootNavigatorKey = GlobalKey<NavigatorState>();
 
 /// 路由集中配置。
 final routerProvider = Provider<GoRouter>((ref) {
@@ -35,6 +41,7 @@ final routerProvider = Provider<GoRouter>((ref) {
   // 避免每次导航都查一次数据库。
   var onboarded = false;
   return GoRouter(
+    navigatorKey: rootNavigatorKey,
     initialLocation: '/home',
     redirect: (context, state) async {
       if (!onboarded) {
@@ -75,6 +82,21 @@ final routerProvider = Provider<GoRouter>((ref) {
         builder: (context, state) => HealthRecordFormPage(
           existingId: state.pathParameters['id'],
         ),
+      ),
+      GoRoute(
+        path: '/health/vetcard',
+        builder: (context, state) =>
+            VetCardPage(pet: state.extra! as Pet),
+      ),
+      GoRoute(
+        path: '/health/yearbook',
+        builder: (context, state) =>
+            YearbookPage(pet: state.extra! as Pet),
+      ),
+      GoRoute(
+        path: '/expenses/yearbook',
+        builder: (context, state) => ExpenseYearbookPage(
+            year: state.extra is int ? state.extra as int : null),
       ),
       GoRoute(
         path: '/calendar',
@@ -132,17 +154,12 @@ final routerProvider = Provider<GoRouter>((ref) {
         builder: (context, state) => const AiSettingsPage(),
       ),
       GoRoute(
-        path: '/settings/carousel',
-        builder: (context, state) =>
-            HeroCarouselPage(pet: state.extra! as Pet),
-      ),
-      GoRoute(
         path: '/settings/backup',
         builder: (context, state) => const BackupPage(),
       ),
       GoRoute(
         path: '/settings/cloud',
-        builder: (context, state) => const CloudPage(),
+        builder: (context, state) => const FamilyPage(),
       ),
       GoRoute(
         path: '/settings/about',

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:phosphor_flutter/phosphor_flutter.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -40,7 +41,7 @@ class _CalendarPageState extends ConsumerState<CalendarPage> {
       return Scaffold(
         appBar: AppBar(title: const Text('日历')),
         body: EmptyView(
-          icon: Icons.calendar_month_outlined,
+          icon: PhosphorIconsDuotone.calendarBlank,
           title: '先添加一只宠物吧',
           action: FilledButton(
             onPressed: () => context.push('/pet/new'),
@@ -142,7 +143,7 @@ class _CalendarPageState extends ConsumerState<CalendarPage> {
           Row(
             children: [
               IconButton(
-                icon: const Icon(Icons.chevron_left),
+                icon: const Icon(PhosphorIconsDuotone.caretLeft),
                 onPressed: () => setState(() {
                   _month = DateTime(_month.year, _month.month - 1);
                   _selected = null;
@@ -157,7 +158,7 @@ class _CalendarPageState extends ConsumerState<CalendarPage> {
                 ),
               ),
               IconButton(
-                icon: const Icon(Icons.chevron_right),
+                icon: const Icon(PhosphorIconsDuotone.caretRight),
                 onPressed: isThisMonth
                     ? null
                     : () => setState(() {
@@ -208,7 +209,7 @@ class _CalendarPageState extends ConsumerState<CalendarPage> {
                     color: isSelected
                         ? cs.primary.withValues(alpha: 0.10)
                         : null,
-                    borderRadius: BorderRadius.circular(12),
+                    borderRadius: BorderRadius.circular(10),
                     border: isSelected
                         ? Border.all(
                             color: cs.primary.withValues(alpha: 0.35))
@@ -290,9 +291,9 @@ class _CalendarPageState extends ConsumerState<CalendarPage> {
                         height: 38,
                         decoration: BoxDecoration(
                           color: e.color.withValues(alpha: 0.13),
-                          borderRadius: BorderRadius.circular(12),
+                          borderRadius: BorderRadius.circular(10),
                         ),
-                        child: Icon(e.icon, size: 19, color: e.color),
+                        child: Icon(e.icon, size: 20, color: e.color),
                       ),
                       title: Text(e.title,
                           style: AppTheme.cardTitle(cs.onSurface)),

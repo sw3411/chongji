@@ -1,7 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:home_widget/home_widget.dart';
+import 'package:uuid/uuid.dart';
 
 import '../core/ai/ai_client.dart';
 import '../core/notifications/notification_service.dart';
@@ -12,6 +16,7 @@ import '../data/repositories/backup_service.dart';
 import '../data/repositories/diet_repository.dart';
 import '../data/repositories/expense_repository.dart';
 import '../data/repositories/health_record_repository.dart';
+import '../data/repositories/medication_repository.dart';
 import '../data/repositories/moment_repository.dart';
 import '../data/repositories/pet_repository.dart';
 import '../core/cloud/space_sync.dart';
@@ -23,6 +28,7 @@ import '../domain/models/cloud_space.dart';
 import '../domain/models/diet_profile.dart';
 import '../domain/models/expense.dart';
 import '../domain/models/health_record.dart';
+import '../domain/models/medication.dart';
 import '../domain/models/moment.dart';
 import '../domain/models/pet.dart';
 import '../domain/services/health_calculator.dart';
@@ -104,7 +110,154 @@ Future<bool> ensureWritable(
   try {
     await ref.read(spaceSyncProvider).pull(space);
   } catch (_) {} // 拉取失败不阻塞：冲突留给下次同步合并
+  scheduleAutoSync(ref.read, petId ?? '');
   return true;
+}
+
+// ---------- 家庭身份与自动同步 ----------
+
+/// 本机身份（deviceId + 昵称），存 settings 表；首次用时自动生成。
+Future<({String id, String name})> ensureIdentity(
+  ProviderReader read, {
+  String? wantName,
+}) async {
+  final repo = read(settingsRepoProvider);
+  const key = 'deviceIdentity';
+  final json = await repo.getJson(key);
+  var id = json?['id'] as String? ?? '';
+  var name = json?['name'] as String? ?? '';
+  if (id.isEmpty) id = const Uuid().v4();
+  if (wantName != null && wantName.trim().isNotEmpty) {
+    name = wantName.trim();
+  }
+  await repo.setJson(key, {'id': id, 'name': name});
+  return (id: id, name: name);
+}
+
+/// 自动同步调度：写入后防抖 [delay] 推拉一次（仅该宠物有家庭且可写时）。
+Future<void> scheduleAutoSync(
+  ProviderReader read,
+  String petId, {
+  Duration delay = const Duration(seconds: 6),
+}) async {
+  _autoSyncDebounce[petId]?.cancel();
+  _autoSyncDebounce[petId] = Timer(delay, () async {
+    _autoSyncDebounce.remove(petId);
+    try {
+      final spaces = await read(cloudSpaceRepoProvider).getAll();
+      final space = spaces.where((s) => s.petId == petId).firstOrNull;
+      if (space == null || !space.canWrite || !space.hasCredentials) return;
+      if (!await hasLocalChanges(read(dbProvider), petId,
+          space.lastSyncAt ?? DateTime(2000))) {
+        return;
+      }
+      await read(spaceSyncProvider).sync(space);
+    } catch (_) {}
+  });
+}
+
+final _autoSyncDebounce = <String, Timer>{};
+
+// ---------- 用药计划 ----------
+
+final medicationRepoProvider = Provider<MedicationRepository>(
+    (ref) => MedicationRepository(ref.read(dbProvider)));
+
+/// 当前宠物的用药计划流。
+final medicationPlansProvider =
+    StreamProvider.family<List<MedicationPlan>, String>((ref, petId) {
+  return ref.read(medicationRepoProvider).watchByPet(petId);
+});
+
+/// 今日打卡状态（计划变更时刷新）。
+final medLogsProvider =
+    FutureProvider.family<Map<String, Set<int>>, String>((ref, petId) {
+  ref.watch(medicationPlansProvider(petId));
+  return ref.read(medicationRepoProvider).todayLogs(petId);
+});
+
+/// 用药通知：活动计划未来 7 天 × 时段（08/14/20 点）。
+/// 保存计划与启动时调用刷新。
+Future<void> rescheduleMedicationReminders(ProviderReader read) async {
+  await NotificationService.initialize();
+  // 取消全部用药通知（专属 id 前缀）。
+  for (var i = 0; i < 400; i++) {
+    try {
+      await NotificationService.cancelById('med#$i'.hashCode);
+    } catch (_) {}
+  }
+  if (!await NotificationService.isPermissionGranted()) return;
+  const hours = {1: [8], 2: [8, 20], 3: [8, 14, 20]};
+  var idx = 0;
+  final pets = await read(petRepoProvider).getAll();
+  for (final pet in pets.where((p) => !p.isDeleted)) {
+    final plans = await read(medicationRepoProvider).getByPet(pet.id);
+    for (final plan in plans.where((p) => p.isOngoing)) {
+      for (final h in hours[plan.timesPerDay] ?? const [8]) {
+        for (var d = 0; d < 7; d++) {
+          final day = DateTime.now().add(Duration(days: d));
+          if (!plan.covers(day)) continue;
+          final when = DateTime(day.year, day.month, day.day, h);
+          if (when.isBefore(DateTime.now())) continue;
+          final nid = 'med#${idx++}'.hashCode;
+          await NotificationService.scheduleAt(
+            nid,
+            '该给${pet.name}服药了 💊',
+            '${plan.name}${plan.dose.isEmpty ? '' : ' ${plan.dose}'} · 今天第 ${hours[plan.timesPerDay]!.indexOf(h) + 1} 服',
+            when,
+            // 结构化 payload：action 点击直接打卡（planId:slot:notifyId）。
+            payload: 'med:${plan.id}:'
+                '${hours[plan.timesPerDay]!.indexOf(h)}:$nid',
+            showTakenAction: true,
+          );
+        }
+      }
+    }
+  }
+}
+
+/// 家庭同步状态（首页小点用）。
+enum FamilySyncStatus { none, synced, dirty }
+
+/// 每 5 秒重算一次当前宠物的家庭同步状态：
+/// 有家庭且本地有未推送修改 = dirty；有家庭已同步 = synced。
+final familySyncStatusProvider =
+    StreamProvider.autoDispose<FamilySyncStatus>((ref) async* {
+  yield FamilySyncStatus.none;
+  while (true) {
+    await Future<void>.delayed(const Duration(seconds: 5));
+    try {
+      final pet = ref.read(currentPetProvider);
+      if (pet == null) {
+        yield FamilySyncStatus.none;
+        continue;
+      }
+      final spaces = await ref.read(cloudSpaceRepoProvider).getAll();
+      final space =
+          spaces.where((s) => s.petId == pet.id).firstOrNull;
+      if (space == null) {
+        yield FamilySyncStatus.none;
+        continue;
+      }
+      final dirty = await hasLocalChanges(
+          ref.read(dbProvider), pet.id, space.lastSyncAt ?? DateTime(2000));
+      yield dirty ? FamilySyncStatus.dirty : FamilySyncStatus.synced;
+    } catch (_) {
+      yield FamilySyncStatus.none;
+    }
+  }
+});
+
+/// 全部家庭同步（启动/回到前台用）：静默，失败不打扰。
+Future<void> syncAllSpaces(ProviderReader read) async {
+  try {
+    final spaces = await read(cloudSpaceRepoProvider).getAll();
+    for (final s in spaces) {
+      try {
+        await read(spaceSyncProvider).sync(s);
+      } catch (_) {}
+    }
+  } catch (_) {}
 }
 
 /// 手动同步的忙碌状态（SyncButton 用）。
@@ -181,7 +334,10 @@ typedef ProviderReader = T Function<T>(ProviderListenable<T> provider);
 
 /// 按当前设置与全部宠物数据，重排「每日提醒摘要」通知。
 Future<void> rescheduleDailyDigest(ProviderReader read) async {
-  final settings = read(appSettingsProvider);
+  // 直接从 repo 读设置真值：启动时 provider 状态可能尚未加载完成，
+  // 用默认值重排会覆盖用户的选择（如关掉的摘要被重新打开）。
+  final settings = await AppSettingsController(read(settingsRepoProvider))
+      .load();
   if (!settings.reminderEnabled || !settings.dailyDigestEnabled) {
     await NotificationService.syncDailyDigest(
         enabled: false, hour: 9, title: '', body: '');
@@ -199,65 +355,28 @@ Future<void> rescheduleDailyDigest(ProviderReader read) async {
     title: title,
     body: body,
   );
+  // 桌面小组件同步显示同一份摘要（失败静默）。
+  try {
+    await HomeWidget.saveWidgetData<String>('title', title);
+    final lines = body
+        .replaceAll('；', '\n')
+        .split('\n')
+        .where((x) => x.trim().isNotEmpty)
+        .take(3)
+        .toList();
+    await HomeWidget.saveWidgetData<String>('line1',
+        lines.isNotEmpty ? lines[0] : '');
+    await HomeWidget.saveWidgetData<String>(
+        'line2', lines.length > 1 ? lines[1] : '');
+    await HomeWidget.saveWidgetData<String>(
+        'line3', lines.length > 2 ? lines[2] : '');
+    await HomeWidget.updateWidget(
+      androidName: 'HomeWidgetProvider',
+    );
+  } catch (_) {}
 }
 
 // ---------- 宠物 ----------
-
-// ---------- 首页轮播图 ----------
-
-/// 首页顶部轮播图上限。
-const int kHeroCarouselMax = 30;
-
-/// 首页轮播图存储 key（settings 表单键，内含每宠一份）。
-const String _kHeroCarouselKey = 'heroCarousel';
-
-/// 每宠轮播图：{petId: [图片路径]}；头像始终为首页第一张、不在此列。
-class HeroCarouselNotifier extends StateNotifier<Map<String, List<String>>> {
-  HeroCarouselNotifier(this._repo) : super(const <String, List<String>>{}) {
-    _load();
-  }
-
-  final SettingsRepository _repo;
-
-  Future<void> _load() async {
-    final json = await _repo.getJson(_kHeroCarouselKey);
-    if (json == null || !mounted) return;
-    final pets = (json['pets'] as Map<String, dynamic>?) ?? const {};
-    state = pets.map((k, v) =>
-        MapEntry(k, (v as List).cast<String>()));
-  }
-
-  /// 覆盖某宠的轮播图并持久化。
-  Future<void> setFor(String petId, List<String> paths) async {
-    final next = Map<String, List<String>>.from(state);
-    if (paths.isEmpty) {
-      next.remove(petId);
-    } else {
-      next[petId] = paths.take(kHeroCarouselMax).toList();
-    }
-    state = next;
-    await _repo.setJson(_kHeroCarouselKey,
-        {'pets': next.map((k, v) => MapEntry(k, v))});
-  }
-
-  Future<void> addFor(String petId, List<String> newPaths) async {
-    final merged = [...(state[petId] ?? const <String>[]), ...newPaths]
-        .take(kHeroCarouselMax)
-        .toList();
-    await setFor(petId, merged);
-  }
-
-  Future<void> removeAt(String petId, int index) async {
-    final list = [...(state[petId] ?? const <String>[])];
-    if (index < 0 || index >= list.length) return;
-    list.removeAt(index);
-    await setFor(petId, list);
-  }
-}
-
-final heroCarouselProvider =
-    StateNotifierProvider<HeroCarouselNotifier, Map<String, List<String>>>(
-        (ref) => HeroCarouselNotifier(ref.read(settingsRepoProvider)));
 
 /// 全部宠物（未删除）。
 final petsProvider = StreamProvider<List<Pet>>((ref) {

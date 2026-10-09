@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:phosphor_flutter/phosphor_flutter.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../app/image_store.dart';
@@ -44,7 +45,7 @@ class _PhotoViewerState extends State<PhotoViewer> {
               final path = widget.paths[index];
               if (!ImageStore.exists(path)) {
                 return Center(
-                  child: Icon(Icons.image_not_supported_outlined,
+                  child: Icon(PhosphorIconsDuotone.image,
                       size: 64, color: cs.outline),
                 );
               }
@@ -53,9 +54,10 @@ class _PhotoViewerState extends State<PhotoViewer> {
                 child: Center(
                   child: Image.file(
                     File(path),
+                    cacheWidth: 1080,
                     fit: BoxFit.contain,
                     errorBuilder: (_, __, ___) => Icon(
-                      Icons.image_not_supported_outlined,
+                      PhosphorIconsDuotone.image,
                       size: 64,
                       color: cs.outline,
                     ),
@@ -72,7 +74,7 @@ class _PhotoViewerState extends State<PhotoViewer> {
                 backgroundColor: Colors.black54,
                 foregroundColor: Colors.white,
               ),
-              icon: const Icon(Icons.close),
+              icon: const Icon(PhosphorIconsDuotone.x),
               onPressed: () => context.pop(),
             ),
           ),

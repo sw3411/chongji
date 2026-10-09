@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:phosphor_flutter/phosphor_flutter.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -300,7 +301,7 @@ class _AiChatPageState extends ConsumerState<AiChatPage> {
                       style: AppTheme.captionSm(cs.onSurfaceVariant),
                     ),
                     trailing: IconButton(
-                      icon: Icon(Icons.delete_outline,
+                      icon: Icon(PhosphorIconsDuotone.trashSimple,
                           size: 20, color: AppTheme.warnRed),
                       tooltip: '删除会话',
                       onPressed: () async {
@@ -348,12 +349,17 @@ class _AiChatPageState extends ConsumerState<AiChatPage> {
         ),
         actions: [
           IconButton(
-            icon: const Icon(Icons.add_comment_outlined),
+            icon: const Icon(PhosphorIconsDuotone.chartLineUp),
+            tooltip: '健康周报',
+            onPressed: () => context.push('/ai/weekly'),
+          ),
+          IconButton(
+            icon: const Icon(PhosphorIconsDuotone.chatCircleText),
             tooltip: '新建会话',
             onPressed: _busy ? null : _newSession,
           ),
           IconButton(
-            icon: const Icon(Icons.history_rounded),
+            icon: const Icon(PhosphorIconsDuotone.clockCounterClockwise),
             tooltip: '历史会话',
             onPressed: _busy ? null : _showHistory,
           ),
@@ -361,7 +367,7 @@ class _AiChatPageState extends ConsumerState<AiChatPage> {
       ),
       body: !config.isReady
           ? EmptyView(
-              icon: Icons.key_outlined,
+              icon: PhosphorIconsDuotone.key,
               title: 'AI 还没有配置',
               subtitle: '填写 API 地址与 Key 即可启用对话、饮食计划等能力',
               action: FilledButton(
@@ -383,34 +389,56 @@ class _AiChatPageState extends ConsumerState<AiChatPage> {
                 SafeArea(
                   child: Padding(
                     padding: const EdgeInsets.fromLTRB(12, 6, 12, 10),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: TextField(
-                            controller: _inputController,
-                            enabled: !_busy,
-                            textInputAction: TextInputAction.send,
-                            onSubmitted: (_) => _send(),
-                            decoration: const InputDecoration(
-                              hintText: '问点什么…',
-                              isDense: true,
+                    child: Container(
+                      // v8 胶囊输入条：瓷片底+发丝描边+内嵌发送钮。
+                      padding: const EdgeInsets.fromLTRB(16, 4, 4, 4),
+                      decoration: BoxDecoration(
+                        color: Theme.of(context).brightness == Brightness.dark
+                            ? AppTheme.darkSurfaceAlt
+                            : Colors.white,
+                        borderRadius: BorderRadius.circular(26),
+                        border: Border.all(
+                          color: Theme.of(context).brightness ==
+                                  Brightness.dark
+                              ? Colors.white.withValues(alpha: 0.08)
+                              : AppTheme.lightDivider,
+                        ),
+                      ),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: TextField(
+                              controller: _inputController,
+                              enabled: !_busy,
+                              textInputAction: TextInputAction.send,
+                              onSubmitted: (_) => _send(),
+                              decoration: const InputDecoration(
+                                hintText: '问点什么…',
+                                isDense: true,
+                                filled: false,
+                                border: InputBorder.none,
+                              ),
+                              style: AppTheme.body(cs.onSurface),
                             ),
-                            style: AppTheme.body(cs.onSurface),
                           ),
-                        ),
-                        const SizedBox(width: 8),
-                        CircleAvatar(
-                          radius: 22,
-                          backgroundColor: _busy
-                              ? cs.outlineVariant
-                              : AppTheme.greenLight,
-                          child: IconButton(
-                            icon: const Icon(Icons.send,
-                                color: Colors.white, size: 20),
-                            onPressed: _busy ? null : _send,
+                          const SizedBox(width: 8),
+                          PressScale(
+                            child: CircleAvatar(
+                              radius: 20,
+                              backgroundColor: _busy
+                                  ? cs.outlineVariant
+                                  : AppTheme.greenLight,
+                              child: IconButton(
+                                icon: const Icon(
+                                    PhosphorIconsFill.paperPlaneRight,
+                                    color: Colors.white,
+                                    size: 18),
+                                onPressed: _busy ? null : _send,
+                              ),
+                            ),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
                 ),
@@ -445,7 +473,7 @@ class _BubbleState extends State<_Bubble> {
         ? (dark ? AppTheme.greenBubble : AppTheme.green.withValues(alpha: 0.14))
         : cs.surface;
     final textColor =
-        isUser ? (dark ? Colors.white : AppTheme.ink) : cs.onSurface;
+        isUser ? (context.palette.textPrimary) : cs.onSurface;
 
     final thinkingLive =
         m.thinking.isNotEmpty && m.answer.isEmpty && m.loading;
@@ -486,9 +514,9 @@ class _BubbleState extends State<_Bubble> {
                         children: [
                           Icon(
                             thinkingLive
-                                ? Icons.psychology_alt_rounded
-                                : Icons.psychology_outlined,
-                            size: 14,
+                                ? PhosphorIconsDuotone.brain
+                                : PhosphorIconsDuotone.brain,
+                            size: 16,
                             color: cs.onSurfaceVariant,
                           ),
                           const SizedBox(width: 4),
@@ -503,9 +531,9 @@ class _BubbleState extends State<_Bubble> {
                           ),
                           Icon(
                             expanded
-                                ? Icons.keyboard_arrow_up_rounded
-                                : Icons.keyboard_arrow_down_rounded,
-                            size: 15,
+                                ? PhosphorIconsDuotone.caretUp
+                                : PhosphorIconsDuotone.caretDown,
+                            size: 16,
                             color: cs.onSurfaceVariant,
                           ),
                         ],

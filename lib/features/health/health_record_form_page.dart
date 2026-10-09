@@ -1,8 +1,12 @@
 import 'package:flutter/material.dart';
+import 'package:phosphor_flutter/phosphor_flutter.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import 'package:uuid/uuid.dart';
+
+import '../../domain/models/expense.dart';
 import '../../app/image_store.dart';
 import '../../app/providers.dart';
 import '../../app/theme.dart';
@@ -31,6 +35,9 @@ class _HealthRecordFormPageState extends ConsumerState<HealthRecordFormPage> {
   final _valueController = TextEditingController();
   final _textController = TextEditingController();
   final _diagnosisController = TextEditingController();
+  final _costController = TextEditingController();
+  /// 就诊关联的消费（编辑时回填/保存时同步）。
+  String? _linkedExpenseId;
   final _notesController = TextEditingController();
 
   HealthRecordType _type = HealthRecordType.weight;
@@ -39,6 +46,9 @@ class _HealthRecordFormPageState extends ConsumerState<HealthRecordFormPage> {
   List<String> _imagePaths = [];
   bool _loading = true;
   bool _saving = false;
+  String _snap = '';
+  int _snapImages = 0;
+  int _snapType = 0;
   String _petId = '';
 
   bool get _isEdit => widget.existingId != null;
@@ -49,6 +59,21 @@ class _HealthRecordFormPageState extends ConsumerState<HealthRecordFormPage> {
     _type = HealthRecordType.fromName(widget.initialType);
     _load();
   }
+
+  static const _typeIcons = <HealthRecordType, IconData>{
+    HealthRecordType.weight: PhosphorIconsDuotone.barbell,
+    HealthRecordType.bcs: PhosphorIconsDuotone.pawPrint,
+    HealthRecordType.vaccine: PhosphorIconsDuotone.syringe,
+    HealthRecordType.dewormIn: PhosphorIconsDuotone.shieldCheck,
+    HealthRecordType.dewormOut: PhosphorIconsDuotone.shieldCheck,
+    HealthRecordType.vetVisit: PhosphorIconsDuotone.hospital,
+    HealthRecordType.medication: PhosphorIconsDuotone.pill,
+    HealthRecordType.surgery: PhosphorIconsDuotone.firstAidKit,
+    HealthRecordType.symptom: PhosphorIconsDuotone.smileySad,
+    HealthRecordType.other: PhosphorIconsDuotone.dotsThree,
+  };
+  static IconData _typeIcon(HealthRecordType t) =>
+      _typeIcons[t] ?? PhosphorIconsDuotone.notePencil;
 
   Future<void> _load() async {
     final pet = ref.read(currentPetProvider);
@@ -70,9 +95,26 @@ class _HealthRecordFormPageState extends ConsumerState<HealthRecordFormPage> {
         _textController.text = record.textValue ?? '';
         _diagnosisController.text = record.diagnosis ?? '';
         _notesController.text = record.notes ?? '';
+        // 就诊费用回填：找关联消费（账本侧同一笔）。
+        final linked = (await ref.read(expenseRepoProvider).getAll())
+            .where((e) => e.relatedRecordId == widget.existingId)
+            .firstOrNull;
+        if (linked != null) {
+          _linkedExpenseId = linked.id;
+          _costController.text =
+              (linked.amount % 100 == 0 && linked.amount >= 100)
+                  ? (linked.amount ~/ 100).toString()
+                  : (linked.amount / 100).toString();
+        }
       }
     }
-    if (mounted) setState(() => _loading = false);
+    if (mounted) {
+      _snap = FormExitGuard.snapshot(
+          [_valueController, _textController, _diagnosisController, _notesController]);
+      _snapImages = _imagePaths.length;
+      _snapType = _type.index;
+      setState(() => _loading = false);
+    }
   }
 
   @override
@@ -80,6 +122,7 @@ class _HealthRecordFormPageState extends ConsumerState<HealthRecordFormPage> {
     _valueController.dispose();
     _textController.dispose();
     _diagnosisController.dispose();
+    _costController.dispose();
     _notesController.dispose();
     super.dispose();
   }
@@ -109,6 +152,8 @@ class _HealthRecordFormPageState extends ConsumerState<HealthRecordFormPage> {
       return;
     }
     setState(() => _saving = true);
+    // 表单侧生成 id（repo upsert 不回传），就诊关联消费要用。
+    final recordId = widget.existingId ?? const Uuid().v4();
     try {
       double? value;
       if (_type.hasValue) {
@@ -119,7 +164,7 @@ class _HealthRecordFormPageState extends ConsumerState<HealthRecordFormPage> {
         }
       }
       await ref.read(healthRepoProvider).upsert(HealthRecord(
-            id: widget.existingId ?? '',
+            id: recordId,
             petId: _petId,
             type: _type,
             date: DateTime(_date.year, _date.month, _date.day),
@@ -138,6 +183,9 @@ class _HealthRecordFormPageState extends ConsumerState<HealthRecordFormPage> {
             createdAt: DateTime.now(),
             updatedAt: DateTime.now(),
           ));
+      if (_type == HealthRecordType.vetVisit) {
+        await _syncLinkedExpense(recordId);
+      }
       await _resyncReminders();
       autoPushIfNeeded(ref, _petId);
       if (mounted) {
@@ -174,10 +222,43 @@ class _HealthRecordFormPageState extends ConsumerState<HealthRecordFormPage> {
     );
     if (confirmed != true) return;
     await ref.read(healthRepoProvider).delete(widget.existingId!);
+    // 就诊关联消费一并删除（账本不留孤儿）。
+    if (_linkedExpenseId != null) {
+      try {
+        await ref.read(expenseRepoProvider).delete(_linkedExpenseId!);
+      } catch (_) {}
+    }
     await _resyncReminders();
     if (mounted) {
       showAutoToast(context, '已删除');
       context.pop();
+    }
+  }
+
+  /// 就诊费用 ↔ 账本联动：有金额则 upsert 关联消费（医疗分类），
+  /// 清空金额且已有旧关联则删除；标题=医院/诊断摘要。
+  Future<void> _syncLinkedExpense(String recordId) async {
+    final repo = ref.read(expenseRepoProvider);
+    final costYuan = double.tryParse(_costController.text.trim());
+    if (costYuan != null && costYuan > 0) {
+      final hospital = _textController.text.trim();
+      final diag = _diagnosisController.text.trim();
+      final title = diag.isEmpty
+          ? (hospital.isEmpty ? '就诊' : '$hospital就诊')
+          : (hospital.isEmpty ? '就诊 · $diag' : '$hospital · $diag');
+      await repo.upsert(Expense(
+        id: _linkedExpenseId ?? '',
+        petId: _petId,
+        category: ExpenseCategory.medical,
+        title: title,
+        amount: (costYuan * 100).round(),
+        date: _date,
+        relatedRecordId: recordId,
+        createdAt: DateTime.now(),
+        updatedAt: DateTime.now(),
+      ));
+    } else if (_linkedExpenseId != null) {
+      await repo.delete(_linkedExpenseId!);
     }
   }
 
@@ -186,13 +267,17 @@ class _HealthRecordFormPageState extends ConsumerState<HealthRecordFormPage> {
     final pet = await ref.read(petRepoProvider).getById(_petId);
     if (pet == null) return;
     final settings = ref.read(appSettingsProvider);
+    try {
     await NotificationService.syncPetReminders(
       pet,
       await ref.read(healthRepoProvider).getByPet(_petId),
       enabled: settings.reminderEnabled,
       daysBefore: settings.reminderDaysBefore,
     );
-    await rescheduleDailyDigest(ref.read);
+    } catch (_) {}
+    try {
+      await rescheduleDailyDigest(ref.read);
+    } catch (_) {}
   }
 
   @override
@@ -200,13 +285,45 @@ class _HealthRecordFormPageState extends ConsumerState<HealthRecordFormPage> {
     final cs = Theme.of(context).colorScheme;
     if (_loading) return Scaffold(body: loadingView);
 
-    return Scaffold(
+    return FormExitGuard(
+      dirty: () =>
+          FormExitGuard.snapshot([
+            _valueController,
+            _textController,
+            _diagnosisController,
+            _notesController,
+          ]) !=
+          _snap ||
+          _imagePaths.length != _snapImages ||
+          _type.index != _snapType,
+      child: Scaffold(
       appBar: AppBar(
         title: Text(_isEdit ? '编辑记录' : '健康记录'),
+        // 类型身份芯片：随选中类型联动（与首页到期行同语言）。
+        leading: Padding(
+          padding: const EdgeInsets.only(left: 14),
+          child: Center(
+            child: Container(
+              width: 32,
+              height: 32,
+              decoration: BoxDecoration(
+                color: Theme.of(context).colorScheme.primary
+                    .withValues(alpha: 0.10),
+                shape: BoxShape.circle,
+              ),
+              child: Icon(
+                _typeIcon(_type),
+                size: 16,
+                color: Theme.of(context).colorScheme.primary,
+              ),
+            ),
+          ),
+        ),
+        leadingWidth: 52,
         actions: [
           if (_isEdit)
             IconButton(
-              icon: const Icon(Icons.delete_outline),
+              icon: const Icon(PhosphorIconsDuotone.trashSimple),
               tooltip: '删除记录',
               onPressed: () {
                 HapticFeedback.heavyImpact();
@@ -239,7 +356,7 @@ class _HealthRecordFormPageState extends ConsumerState<HealthRecordFormPage> {
                     .toList(),
               ),
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: 16),
 
             // 类型专属字段。
             if (_type == HealthRecordType.weight)
@@ -341,6 +458,18 @@ class _HealthRecordFormPageState extends ConsumerState<HealthRecordFormPage> {
                       ),
                       style: AppTheme.body(cs.onSurface),
                     ),
+                    const SizedBox(height: 16),
+                    TextFormField(
+                      controller: _costController,
+                      keyboardType:
+                          const TextInputType.numberWithOptions(decimal: true),
+                      decoration: const InputDecoration(
+                        labelText: '本次花费（元，可选）',
+                        hintText: '如 260',
+                        helperText: '填写后自动记入账本·医疗',
+                      ),
+                      style: AppTheme.body(cs.onSurface),
+                    ),
                   ],
                 ),
               ),
@@ -375,11 +504,11 @@ class _HealthRecordFormPageState extends ConsumerState<HealthRecordFormPage> {
               label: '日期',
               child: InkWell(
                 onTap: _pickDate,
-                borderRadius: BorderRadius.circular(16),
+                borderRadius: BorderRadius.circular(AppTheme.cardRadius - 6),
                 child: InputDecorator(
                   decoration: InputDecoration(
                     labelText: '记录日期',
-                    suffixIcon: Icon(Icons.calendar_today_outlined,
+                    suffixIcon: Icon(PhosphorIconsDuotone.calendarBlank,
                         size: 20, color: cs.primary),
                   ),
                   child: Text(
@@ -432,8 +561,8 @@ class _HealthRecordFormPageState extends ConsumerState<HealthRecordFormPage> {
                                         color: Colors.black54,
                                         shape: BoxShape.circle,
                                       ),
-                                      child: const Icon(Icons.close,
-                                          size: 14, color: Colors.white),
+                                      child: const Icon(PhosphorIconsDuotone.x,
+                                          size: 16, color: Colors.white),
                                     ),
                                   ),
                                 ),
@@ -449,10 +578,10 @@ class _HealthRecordFormPageState extends ConsumerState<HealthRecordFormPage> {
                               decoration: BoxDecoration(
                                 color: cs.surfaceContainerHighest
                                     .withValues(alpha: 0.5),
-                                borderRadius: BorderRadius.circular(12),
+                                borderRadius: BorderRadius.circular(10),
                                 border: Border.all(color: cs.outlineVariant),
                               ),
-                              child: Icon(Icons.add_photo_alternate_outlined,
+                              child: Icon(PhosphorIconsDuotone.plusCircle,
                                   color: cs.onSurfaceVariant),
                             ),
                           ),
@@ -466,6 +595,7 @@ class _HealthRecordFormPageState extends ConsumerState<HealthRecordFormPage> {
           ],
         ),
       ),
+    ),
     );
   }
 }
@@ -545,7 +675,7 @@ class _BcsSelector extends StatelessWidget {
                 padding: const EdgeInsets.all(12),
                 decoration: BoxDecoration(
                   color: _bands[level.band]!.withValues(alpha: 0.08),
-                  borderRadius: BorderRadius.circular(12),
+                  borderRadius: BorderRadius.circular(10),
                 ),
                 child: Text(level.description,
                     style: AppTheme.footnote(cs.onSurface)),

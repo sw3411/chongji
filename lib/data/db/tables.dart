@@ -9,6 +9,9 @@ class Pets extends Table {
   TextColumn get breed => text().nullable()();
   DateTimeColumn get birthday => dateTime().nullable()();
   DateTimeColumn get adoptionDate => dateTime().nullable()();
+
+  /// 目标体重（kg，减肥/增重管理用；null=未设置）。
+  RealColumn get targetWeight => real().nullable()();
   TextColumn get gender => text().withDefault(const Constant('unknown'))();
   BoolColumn get neutered => boolean().withDefault(const Constant(false))();
   TextColumn get avatarPath => text().nullable()();
@@ -94,6 +97,8 @@ class CloudSpaces extends Table {
   /// 我的角色：manage / edit / view。
   TextColumn get role => text()();
   TextColumn get memberName => text()();
+  /// 本机设备标识（家庭身份用；与成员表按 deviceId 匹配）。
+  TextColumn get deviceId => text().withDefault(const Constant(''))();
   /// 写入用 AK/SK；查看者为空串（公共读桶直接拉取）。
   TextColumn get accessKey => text().withDefault(const Constant(''))();
   TextColumn get secretKey => text().withDefault(const Constant(''))();
@@ -160,4 +165,40 @@ class Settings extends Table {
 
   @override
   Set<Column> get primaryKey => {key};
+}
+
+
+/// 用药计划（生病/慢病期：药名×每日次数×起止日期）。
+@DataClassName('MedicationPlanRow')
+class MedicationPlans extends Table {
+  TextColumn get id => text()();
+  TextColumn get petId => text()();
+  /// 药名，如「消炎药」。
+  TextColumn get name => text()();
+  /// 单次剂量描述，如「半片」「1mL」。
+  TextColumn get dose => text().withDefault(const Constant(''))();
+  /// 每日次数（1-3；对应提醒时段 08/14/20 点）。
+  IntColumn get timesPerDay => integer().withDefault(const Constant(2))();
+  DateTimeColumn get startAt => dateTime()();
+  DateTimeColumn get endAt => dateTime()();
+  DateTimeColumn get createdAt => dateTime()();
+  DateTimeColumn get updatedAt => dateTime()();
+
+  @override
+  Set<Column> get primaryKey => {id};
+}
+
+/// 服用打卡（某计划某天的第几服）。
+@DataClassName('MedicationLogRow')
+class MedicationLogs extends Table {
+  TextColumn get id => text()();
+  TextColumn get planId => text()();
+  /// 当天（归一到 00:00）。
+  DateTimeColumn get date => dateTime()();
+  /// 第几服（0 起）。
+  IntColumn get slot => integer()();
+  DateTimeColumn get takenAt => dateTime()();
+
+  @override
+  Set<Column> get primaryKey => {id};
 }

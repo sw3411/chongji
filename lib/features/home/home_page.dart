@@ -4,6 +4,7 @@ import 'dart:io' as io;
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:phosphor_flutter/phosphor_flutter.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -15,18 +16,34 @@ import '../../app/theme.dart';
 import '../../core/ai/ai_client.dart';
 import '../../domain/models/health_record.dart';
 import '../../domain/models/moment.dart';
+import '../../domain/models/medication.dart';
 import '../../domain/models/pet.dart';
+import '../../domain/models/enums.dart';
 import '../../domain/services/health_calculator.dart';
+import '../../core/notifications/notification_service.dart';
 import '../../shared/widgets/common.dart';
 import '../../shared/widgets/sync_button.dart';
 
 /// 首页：环境光渐变头部 + 宠物胶囊切换 + 渐变场景卡（大数字）+
 /// 单色金刚位 + 白瓷片分区（AI 洞察 / 到期提醒 / 横向时刻流）。
-class HomePage extends ConsumerWidget {
+class HomePage extends ConsumerStatefulWidget {
   const HomePage({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<HomePage> createState() => _HomePageState();
+}
+
+class _HomePageState extends ConsumerState<HomePage> {
+  final _scrollCtrl = ScrollController();
+
+  @override
+  void dispose() {
+    _scrollCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final pets = ref.watch(petsProvider).valueOrNull ?? const <Pet>[];
 
     if (pets.isEmpty) {
@@ -41,12 +58,12 @@ class HomePage extends ConsumerWidget {
               ),
               Expanded(
                 child: EmptyView(
-                  icon: Icons.pets,
+                  icon: PhosphorIconsDuotone.pawPrint,
                   title: '欢迎来到宠迹',
                   subtitle: '添加第一只宠物，开始记录它的健康与日常',
                   action: FilledButton.icon(
                     onPressed: null,
-                    icon: const Icon(Icons.add),
+                    icon: const Icon(PhosphorIconsDuotone.plus),
                     label: const Text('添加宠物'),
                   ),
                 ),
@@ -56,7 +73,7 @@ class HomePage extends ConsumerWidget {
         ),
         floatingActionButton: FloatingActionButton.extended(
           onPressed: () => context.push('/pet/new'),
-          icon: const Icon(Icons.add),
+          icon: const Icon(PhosphorIconsDuotone.plus),
           label: const Text('添加宠物'),
         ),
       );
@@ -82,15 +99,24 @@ class HomePage extends ConsumerWidget {
         label: const Text('AI 助手'),
         tooltip: 'AI 助手',
       ),
-      body: ListView(
-        padding: EdgeInsets.zero,
-        children: [
+      body: RefreshIndicator.adaptive(
+        // 与健康/时刻/账本同语言：下拉即手动同步当前宠物。
+        onRefresh: () => manualSyncCurrentPet(ref, context),
+        child: ListView(
+          controller: _scrollCtrl,
+          padding: EdgeInsets.zero,
+          children: [
           // 照片英雄区：白字核心信息坐照片上，下方接全局深底信息流。
           _HeroSection(
+            scrollController: _scrollCtrl,
             pet: pet,
             pets: pets,
-            images: ref.watch(heroCarouselProvider)[pet.id] ??
-                const <String>[],
+            // 轮播源 = 该宠物的时刻照片（最新在前，上限 30 张）。
+            images: [
+              for (final m in petMoments)
+                for (final path in m.imagePaths)
+                  if (ImageStore.exists(path)) path,
+            ].take(30).toList(),
             weight: weight?.value,
             weightDelta: weightChange?.$1,
             bcs: bcs?.value?.toInt(),
@@ -101,6 +127,14 @@ class HomePage extends ConsumerWidget {
             padding: const EdgeInsets.only(top: 26),
             child: _InsightCard(pet: pet, records: records),
           ),
+            // 今日用药（有进行中计划才显示）。
+            _TodayMedsCard(pet: pet),
+            // 体重骤变预警（本地规则，无需 AI）。
+            if (HealthCalculator.weightAlert(records) case final alertText?)
+              Padding(
+                padding: const EdgeInsets.only(top: 22, bottom: 10),
+                child: _AlertStrip(text: alertText),
+              ),
             // 到期提醒。
             _HomeSection(
               title: '到期提醒 ⏰',
@@ -116,10 +150,14 @@ class HomePage extends ConsumerWidget {
                     ),
               child: dues.isEmpty
                   ? _MiniCard(
-                      icon: Icons.verified_rounded,
+                      icon: PhosphorIconsDuotone.sealCheck,
                       text: '近期没有疫苗 / 驱虫 / 生日到期，一切都在计划中',
                     )
-                  : _DueGroup(dues: dues.take(3).toList()),
+                  : _DueGroup(
+                      dues: dues.take(3).toList(),
+                      pet: pet,
+                      records: records,
+                    ),
             ),
             // 最近时刻。
             if (petMoments.isNotEmpty)
@@ -145,7 +183,8 @@ class HomePage extends ConsumerWidget {
                 ),
               ),
           const SizedBox(height: 96),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -157,6 +196,7 @@ class HomePage extends ConsumerWidget {
 class _HeroSection extends StatefulWidget {
   const _HeroSection({
     required this.pet,
+    this.scrollController,
     required this.pets,
     required this.images,
     this.weight,
@@ -170,6 +210,9 @@ class _HeroSection extends StatefulWidget {
 
   /// 当前宠物的首页轮播图（全部页）。
   final List<String> images;
+
+  /// 首页滚动控制器（照片视差用）。
+  final ScrollController? scrollController;
   final double? weight;
   final double? weightDelta;
   final int? bcs;
@@ -319,6 +362,13 @@ class _HeroSectionState extends State<_HeroSection> {
     final photoH = hasAvatar && _aspect != null
         ? (screenW * _aspect!).clamp(targetH * 0.92, screenH * 0.85)
         : targetH;
+    // 照片视差（仅轮播模式：cover 裁切无害）：预留 18% 顶部余量，
+    // 内容上滚时照片以 0.65 倍速跟随。视差用 AnimatedBuilder 直读
+    // controller.offset 驱动 Transform（paint-only，不 setState 重建
+    // PageView 子树）。头像 fitWidth 零裁切是铁律，不参与视差。
+    final hasParallax = widget.images.isNotEmpty;
+    final maxShift = photoH * 0.18;
+    final photoLayerH = hasParallax ? photoH * 1.18 : photoH;
     return SizedBox(
       height: photoH,
       child: Stack(
@@ -327,87 +377,35 @@ class _HeroSectionState extends State<_HeroSection> {
           //      在设置里添加的轮播图（同高度 cover 顶部对齐，高度不跳）。
           //      手动可滑动；多于一张时每 5 秒自动切换。----
           Positioned(
-            top: 0,
+            top: hasParallax ? -maxShift : 0.0,
             left: 0,
             right: 0,
-            height: photoH,
-            child: _pageCount > 1 || widget.images.isNotEmpty
-                ? PageView.builder(
-                    controller: _pageController,
-                    itemCount: _pageCount,
-                    onPageChanged: _onPageChanged,
-                    itemBuilder: (context, i) {
-                      final path = widget.images.isNotEmpty
-                          ? widget.images[i]
-                          : widget.pet.avatarPath!;
-                      // 毛玻璃底铺满（重度模糊的同图 cover），
-                      // 原图居中且向上下边缘渐隐——边缘毛玻璃慢慢加重，
-                      // 中心保持清晰，无硬边界。
-                      return ClipRect(
-                        child: Stack(
-                          fit: StackFit.expand,
-                          children: [
-                            ImageFiltered(
-                              imageFilter: ImageFilter.blur(
-                                  sigmaX: 26,
-                                  sigmaY: 26,
-                                  tileMode: TileMode.clamp),
-                              child: Image.file(
-                                io.File(path),
-                                fit: BoxFit.cover,
-                                errorBuilder: (_, __, ___) =>
-                                    const SizedBox.shrink(),
-                              ),
-                            ),
-                            ShaderMask(
-                              blendMode: BlendMode.dstIn,
-                              shaderCallback: (rect) {
-                                return LinearGradient(
-                                  begin: Alignment.topCenter,
-                                  end: Alignment.bottomCenter,
-                                  colors: const [
-                                    Colors.transparent,
-                                    Colors.black,
-                                    Colors.black,
-                                    Colors.transparent,
-                                  ],
-                                  stops: const [0, 0.26, 0.74, 1],
-                                ).createShader(rect);
-                              },
-                              child: Center(
-                                child: Image.file(
-                                  io.File(path),
-                                  fit: BoxFit.fitWidth,
-                                  errorBuilder: (_, __, ___) => DecoratedBox(
-                                    decoration:
-                                        BoxDecoration(gradient: fallback),
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      );
-                    },
+            height: photoLayerH,
+            child: hasParallax && widget.scrollController != null
+                ? AnimatedBuilder(
+                    animation: widget.scrollController!,
+                    child: _buildPhotoPages(hasAvatar, fallback, pet),
+                    builder: (context, child) => Transform.translate(
+                      offset: Offset(
+                          0,
+                          (widget.scrollController!.offset * 0.35)
+                              .clamp(0.0, maxShift)),
+                      child: child,
+                    ),
                   )
-                : hasAvatar
-                    ? Align(
-                        alignment: Alignment.topCenter,
-                        child: Image.file(
-                          io.File(pet.avatarPath!),
-                          fit: BoxFit.fitWidth,
-                          errorBuilder: (_, __, ___) => DecoratedBox(
-                            decoration: BoxDecoration(gradient: fallback),
-                          ),
-                        ),
-                      )
-                    : DecoratedBox(
-                        decoration: BoxDecoration(gradient: fallback)),
+                : _buildPhotoPages(hasAvatar, fallback, pet),
           ),
-          // ---- 整体压暗：降低图片亮度与曝光，突出白字信息 ----
+
+
+          // ---- 整体压暗：降低亮度突出白字（深色模式底色已暗，减半） ----
           Positioned.fill(
-            child: const IgnorePointer(
-              child: ColoredBox(color: Color(0x1A000000)),
+            child: IgnorePointer(
+              child: ColoredBox(
+                color: Colors.black.withValues(
+                    alpha: Theme.of(context).brightness == Brightness.dark
+                        ? 0.05
+                        : 0.10),
+              ),
             ),
           ),
           // ---- 底部暗纱：核心信息白字可读 ----
@@ -467,38 +465,50 @@ class _HeroSectionState extends State<_HeroSection> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Row(
-                  children: [
-                    const Spacer(),
-                    Text('当前体重',
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                          letterSpacing: 2.5,
-                          color: Colors.white.withValues(alpha: 0.85),
-                        )),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.baseline,
-                  textBaseline: TextBaseline.alphabetic,
-                  mainAxisAlignment: MainAxisAlignment.end,
-                  children: [
-                    Text(
-                      widget.weight == null
-                          ? '—'
-                          : widget.weight!.toStringAsFixed(1),
-                      style: AppTheme.displayNumber(Colors.white),
-                    ),
-                    const SizedBox(width: 6),
-                    Text('kg',
-                        style: TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.w300,
-                          color: Colors.white.withValues(alpha: 0.78),
-                        )),
-                  ],
+                // 点体重 = 快速记一笔体重（与 BCS 块同交互语言）。
+                GestureDetector(
+                  onTap: () =>
+                      context.push('/health/record/new', extra: 'weight'),
+                  behavior: HitTestBehavior.opaque,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          const Spacer(),
+                          Text('当前体重',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                letterSpacing: 2.5,
+                                color: Colors.white.withValues(alpha: 0.85),
+                              )),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      Row(
+                        crossAxisAlignment:
+                            CrossAxisAlignment.baseline,
+                        textBaseline: TextBaseline.alphabetic,
+                        mainAxisAlignment: MainAxisAlignment.end,
+                        children: [
+                          Text(
+                            widget.weight == null
+                                ? '—'
+                                : widget.weight!.toStringAsFixed(1),
+                            style: AppTheme.displayNumber(Colors.white),
+                          ),
+                          const SizedBox(width: 6),
+                          Text('kg',
+                              style: TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.w300,
+                                color: Colors.white.withValues(alpha: 0.78),
+                              )),
+                        ],
+                      ),
+                    ],
+                  ),
                 ),
                 const SizedBox(height: 16),
                 Container(
@@ -620,7 +630,7 @@ class _HeroSectionState extends State<_HeroSection> {
                       Expanded(child: _PetTitle(pet: pet, pets: widget.pets)),
                       const SyncButtonLight(),
                       IconButton(
-                        icon: const Icon(Icons.settings_outlined,
+                        icon: const Icon(PhosphorIconsDuotone.gear,
                             color: Colors.white),
                         tooltip: '设置',
                         onPressed: () => context.push('/settings'),
@@ -638,6 +648,85 @@ class _HeroSectionState extends State<_HeroSection> {
         ],
       ),
     );
+  }
+
+  /// 照片页组（轮播 PageView / 头像 / 渐变兜底）。
+  /// [hasAvatar]/[fallback]/[pet] 来自 build 的局部上下文。
+  Widget _buildPhotoPages(bool hasAvatar, Gradient fallback, Pet pet) {
+    return _pageCount > 1 || widget.images.isNotEmpty
+                ? PageView.builder(
+                    controller: _pageController,
+                    itemCount: _pageCount,
+                    onPageChanged: _onPageChanged,
+                    itemBuilder: (context, i) {
+                      final path = widget.images.isNotEmpty
+                          ? widget.images[i]
+                          : widget.pet.avatarPath!;
+                      // 毛玻璃底铺满（重度模糊的同图 cover），
+                      // 原图居中且向上下边缘渐隐——边缘毛玻璃慢慢加重，
+                      // 中心保持清晰，无硬边界。
+                      return ClipRect(
+                        child: Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            ImageFiltered(
+                              imageFilter: ImageFilter.blur(
+                                  sigmaX: 26,
+                                  sigmaY: 26,
+                                  tileMode: TileMode.clamp),
+                              child: Image.file(
+                                io.File(path),
+                                fit: BoxFit.cover,
+                                cacheWidth: 220, // 模糊底用低清解码即可
+                                errorBuilder: (_, __, ___) =>
+                                    const SizedBox.shrink(),
+                              ),
+                            ),
+                            ShaderMask(
+                              blendMode: BlendMode.dstIn,
+                              shaderCallback: (rect) {
+                                return LinearGradient(
+                                  begin: Alignment.topCenter,
+                                  end: Alignment.bottomCenter,
+                                  colors: const [
+                                    Colors.transparent,
+                                    Colors.black,
+                                    Colors.black,
+                                    Colors.transparent,
+                                  ],
+                                  stops: const [0, 0.26, 0.74, 1],
+                                ).createShader(rect);
+                              },
+                              child: Center(
+                                child: Image.file(
+                                  io.File(path),
+                                  fit: BoxFit.fitWidth,
+                                  errorBuilder: (_, __, ___) => DecoratedBox(
+                                    decoration:
+                                        BoxDecoration(gradient: fallback),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      );
+                    },
+                  )
+                : hasAvatar
+                    ? Align(
+                        alignment: Alignment.topCenter,
+                        child: Image.file(
+                          io.File(pet.avatarPath!),
+                          fit: BoxFit.fitWidth,
+                          cacheWidth: 1080,
+                          errorBuilder: (_, __, ___) => DecoratedBox(
+                            decoration: BoxDecoration(gradient: fallback),
+                          ),
+                        ),
+                      )
+                    : DecoratedBox(
+                        decoration: BoxDecoration(gradient: fallback));
   }
 }
 
@@ -684,7 +773,7 @@ class _PetTitle extends StatelessWidget {
         children: [
           PetAvatar(
             path: pet.avatarPath,
-            speciesIcon: Icons.pets,
+            speciesIcon: PhosphorIconsDuotone.pawPrint,
             size: 32,
           ),
           const SizedBox(width: 9),
@@ -693,12 +782,12 @@ class _PetTitle extends StatelessWidget {
               pet.name,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: AppTheme.largeTitle(Colors.white, size: 19),
+              style: AppTheme.largeTitle(Colors.white, size: 20),
             ),
           ),
           const SizedBox(width: 2),
-          Icon(Icons.keyboard_arrow_down_rounded,
-              color: Colors.white.withValues(alpha: 0.7), size: 22),
+          Icon(PhosphorIconsDuotone.caretDown,
+              color: Colors.white.withValues(alpha: 0.7), size: 20),
         ],
       ),
     );
@@ -727,8 +816,8 @@ class _PetTitle extends StatelessWidget {
                     subtitle: Text('${p.speciesLabel} · ${p.breedLabel}',
                         style: AppTheme.caption(cs.onSurfaceVariant)),
                     trailing: p.id == pet.id
-                        ? Icon(Icons.check_rounded,
-                            color: cs.primary, size: 22)
+                        ? Icon(PhosphorIconsDuotone.check,
+                            color: cs.primary, size: 20)
                         : null,
                     onTap: () {
                       ref.read(currentPetIdProvider.notifier).select(p.id);
@@ -744,7 +833,7 @@ class _PetTitle extends StatelessWidget {
                       color: cs.primary.withValues(alpha: 0.12),
                       shape: BoxShape.circle,
                     ),
-                    child: Icon(Icons.add, color: cs.primary),
+                    child: Icon(PhosphorIconsDuotone.plus, color: cs.primary),
                   ),
                   title:
                       Text('添加宠物', style: AppTheme.cardTitle(cs.primary)),
@@ -770,15 +859,16 @@ class _Greeting extends StatelessWidget {
   final Pet pet;
   final bool onPhoto;
 
-  /// 时段问候（拼进日期行开头）。
+  /// 时段问候（拼进日期行开头）。语气词直接带在问候里，
+  /// 避免与句尾「…啦/呀」叠出「好呀…XX呀」的双语气词。
   static String helloNow() {
     final h = DateTime.now().hour;
     return switch (h) {
       < 6 => '夜深了',
-      < 11 => '早上好',
-      < 14 => '中午好',
-      < 18 => '下午好',
-      _ => '晚上好',
+      < 11 => '早上好呀',
+      < 14 => '中午好呀',
+      < 18 => '下午好呀',
+      _ => '晚上好呀',
     };
   }
 
@@ -789,9 +879,10 @@ class _Greeting extends StatelessWidget {
         : Theme.of(context).colorScheme.onSurfaceVariant;
     final now = DateTime.now();
     const weekdays = ['一', '二', '三', '四', '五', '六', '日'];
+    // 无生日时不硬凑年龄，句尾也不再补语气词（问候已带「呀」）。
+    final tail = pet.birthday == null ? '' : '，我们的${pet.name} ${HealthCalculator.ageText(pet.birthday)}啦';
     return Text(
-      '${helloNow()}呀，今天是${now.month}月${now.day}日 星期${weekdays[now.weekday - 1]}，'
-      '我们的${pet.name} ${HealthCalculator.ageText(pet.birthday)}啦',
+      '${helloNow()}，今天是${now.month}月${now.day}日 星期${weekdays[now.weekday - 1]}$tail',
       style: AppTheme.subhead(subColor),
     );
   }
@@ -856,7 +947,7 @@ class _MiniCard extends StatelessWidget {
       child: Row(
         children: [
           Icon(icon,
-              size: 17,
+              size: 16,
               color: context.palette.textSecondary),
           const SizedBox(width: 10),
           Expanded(
@@ -893,7 +984,7 @@ class _MomentCard extends StatelessWidget {
               height: 88,
               width: double.infinity,
               decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(16),
+                borderRadius: BorderRadius.circular(AppTheme.cardRadius - 6),
                 color: color.withValues(alpha: 0.16),
               ),
               clipBehavior: Clip.antiAlias,
@@ -933,16 +1024,21 @@ class _MomentCard extends StatelessWidget {
   }
 
   Widget _coverPlaceholder(Color color) => Center(
-        child: Icon(Icons.photo_outlined,
-            size: 26, color: color.withValues(alpha: 0.6)),
+        child: Icon(PhosphorIconsDuotone.image,
+            size: 24, color: color.withValues(alpha: 0.6)),
       );
 }
 
 /// 到期提醒组：一张白瓷片内多行细分隔线；图标单色，颜色只留给状态徽标。
-class _DueGroup extends StatelessWidget {
-  const _DueGroup({required this.dues});
+class _DueGroup extends ConsumerWidget {
+  const _DueGroup({required this.dues, required this.pet, required this.records});
 
   final List<DueItem> dues;
+  final Pet pet;
+  final List<HealthRecord> records;
+
+  /// 支持「一键完成」的到期类型：做完即续排下一轮。
+  static const _completable = {'vaccine', 'dewormIn', 'dewormOut'};
 
   static const _kindIcon = <String, IconData>{
     'birthday': PhosphorIconsDuotone.cake,
@@ -955,7 +1051,7 @@ class _DueGroup extends StatelessWidget {
   };
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     return Container(
       decoration: BoxDecoration(
         color: context.palette.surface,
@@ -970,16 +1066,17 @@ class _DueGroup extends StatelessWidget {
                   indent: 60,
                   endIndent: 14,
                   color: context.palette.divider),
-            _dueRow(context, dues[i]),
+            _dueRow(context, ref, dues[i]),
           ],
         ],
       ),
     );
   }
 
-  Widget _dueRow(BuildContext context, DueItem due) {
+  Widget _dueRow(BuildContext context, WidgetRef ref, DueItem due) {
     final dark = Theme.of(context).brightness == Brightness.dark;
     final icon = _kindIcon[due.kind] ?? PhosphorIconsDuotone.clock;
+    final canComplete = _completable.contains(due.kind);
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
       child: Row(
@@ -1016,7 +1113,160 @@ class _DueGroup extends StatelessWidget {
             ),
           ),
           DueBadge(daysLeft: due.daysLeft),
+          if (canComplete) ...[
+            const SizedBox(width: 6),
+            _CompleteButton(
+              onTap: () => _confirmComplete(context, ref, due),
+            ),
+          ],
         ],
+      ),
+    );
+  }
+
+  /// 一键完成：确认后写入今天完成的记录（继承上次周期），提醒自动续排。
+  Future<void> _confirmComplete(
+      BuildContext context, WidgetRef ref, DueItem due) async {
+    final type = HealthRecordType.fromName(due.kind);
+    final lastSame = [...records]
+      ..sort((a, b) => b.date.compareTo(a.date));
+    final last = lastSame.where((r) => r.type == type).firstOrNull;
+    final cycle = last?.cycleDays;
+    final next =
+        DateTime.now().add(Duration(days: cycle ?? 0));
+    final nextText = cycle == null
+        ? ''
+        : '\n下次提醒：${next.month}月${next.day}日';
+    final ok = await showModalBottomSheet<bool>(
+      context: context,
+      builder: (sheetCtx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(24, 20, 24, 24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('今天完成「${due.title}」？',
+                  style: AppTheme.title(context.palette.textPrimary)),
+              const SizedBox(height: 8),
+              Text(
+                '会记一条今天的记录${cycle == null ? '' : '，周期沿用每 $cycle 天'}$nextText',
+                style: AppTheme.subhead(context.palette.textSecondary),
+              ),
+              const SizedBox(height: 18),
+              SizedBox(
+                width: double.infinity,
+                child: FilledButton(
+                  onPressed: () => Navigator.pop(sheetCtx, true),
+                  child: const Text('记为今天已完成'),
+                ),
+              ),
+              const SizedBox(height: 8),
+              SizedBox(
+                width: double.infinity,
+                child: TextButton(
+                  onPressed: () => Navigator.pop(sheetCtx, false),
+                  child: const Text('取消'),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (ok != true) return;
+    final now = DateTime.now();
+    await ref.read(healthRepoProvider).upsert(HealthRecord(
+          id: '',
+          petId: pet.id,
+          type: type,
+          date: DateTime(now.year, now.month, now.day),
+          cycleDays: cycle,
+          createdAt: now,
+          updatedAt: now,
+        ));
+    // 记录变化后重排本地提醒（与表单保存同一条链路）。
+    try {
+      final petFresh = await ref.read(petRepoProvider).getById(pet.id);
+      if (petFresh != null) {
+        await NotificationService.syncPetReminders(
+          petFresh,
+          await ref.read(healthRepoProvider).getByPet(pet.id),
+          enabled: ref.read(appSettingsProvider).reminderEnabled,
+          daysBefore: ref.read(appSettingsProvider).reminderDaysBefore,
+        );
+      }
+      await rescheduleDailyDigest(ref.read);
+    } catch (_) {}
+    if (context.mounted) {
+      HapticFeedback.mediumImpact();
+      showAutoToast(context,
+          cycle == null ? '已记录 🐾' : '已记录，下次 ${next.month}月${next.day}日 🐾');
+    }
+  }
+}
+
+/// 本地体重预警条：琥珀左条 + 图标 + 文案（出现即值得注意，无预警零占位）。
+class _AlertStrip extends StatelessWidget {
+  const _AlertStrip({required this.text});
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    final amber = Theme.of(context).brightness == Brightness.dark
+        ? const Color(0xFFE0A84F)
+        : AppTheme.ochre;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      decoration: BoxDecoration(
+        color: amber.withValues(alpha: 0.10),
+        borderRadius: BorderRadius.circular(AppTheme.cardRadius),
+        border: Border.all(color: amber.withValues(alpha: 0.35)),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(PhosphorIconsDuotone.warningCircle, size: 20, color: amber),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(text, style: AppTheme.subhead(
+                context.palette.textPrimary)),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 「已完成」小圆钮：到期行尾一键闭环。
+class _CompleteButton extends StatelessWidget {
+  const _CompleteButton({required this.onTap});
+
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return PressScale(
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(14),
+        child: Container(
+          width: 28,
+          height: 28,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            border: Border.all(
+              color: context.palette.accentText.withValues(alpha: 0.45),
+              width: 1.4,
+            ),
+          ),
+          child: Icon(
+            PhosphorIconsDuotone.check,
+            size: 16,
+            color: context.palette.accentText,
+          ),
+        ),
       ),
     );
   }
@@ -1161,13 +1411,13 @@ class _InsightCardState extends ConsumerState<_InsightCard> {
                 ),
                 InkWell(
                   onTap: _generate,
-                  borderRadius: BorderRadius.circular(18),
+                  borderRadius: BorderRadius.circular(AppTheme.cardRadius - 6),
                   child: Container(
                     padding: const EdgeInsets.symmetric(
                         horizontal: 13, vertical: 7),
                     decoration: BoxDecoration(
                       color: context.palette.accentSoft,
-                      borderRadius: BorderRadius.circular(18),
+                      borderRadius: BorderRadius.circular(AppTheme.cardRadius - 6),
                     ),
                     child: Text('生成',
                         style: TextStyle(
@@ -1204,12 +1454,12 @@ class _InsightCardState extends ConsumerState<_InsightCard> {
                           horizontal: 12, vertical: 6),
                       decoration: BoxDecoration(
                         color: AppTheme.green.withValues(alpha: 0.12),
-                        borderRadius: BorderRadius.circular(16),
+                        borderRadius: BorderRadius.circular(AppTheme.cardRadius - 6),
                       ),
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          const Icon(Icons.refresh_rounded,
+                          const Icon(PhosphorIconsDuotone.arrowClockwise,
                               size: 13, color: AppTheme.green),
                           const SizedBox(width: 4),
                           Text('更新',
@@ -1230,6 +1480,145 @@ class _InsightCardState extends ConsumerState<_InsightCard> {
               child: Text('（刷新失败：$_error）',
                   style: AppTheme.captionSm(AppTheme.warnRed)),
             ),
+        ],
+      ),
+    );
+  }
+}
+
+
+/// 首页「今日用药」打卡卡：进行中计划 × 时段圆点，点按即打卡。
+class _TodayMedsCard extends ConsumerWidget {
+  const _TodayMedsCard({required this.pet});
+
+  final Pet pet;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final p = context.palette;
+    final plans = (ref.watch(medicationPlansProvider(pet.id)).valueOrNull ??
+            const <MedicationPlan>[])
+        .where((x) => x.isOngoing)
+        .toList();
+    if (plans.isEmpty) return const SizedBox.shrink();
+    final logs =
+        ref.watch(medLogsProvider(pet.id)).valueOrNull ?? const <String, Set<int>>{};
+
+    return Padding(
+      padding: const EdgeInsets.only(top: 22),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 20),
+            child: Text('今日用药 💊',
+                style: AppTheme.cardTitle(p.textPrimary)),
+          ),
+          const SizedBox(height: 10),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Container(
+              decoration: BoxDecoration(
+                color: p.surface,
+                borderRadius: BorderRadius.circular(AppTheme.cardRadius),
+              ),
+              child: Column(
+                children: [
+                  for (var i = 0; i < plans.length; i++) ...[
+                    if (i > 0) Divider(height: 1, indent: 52, color: p.divider),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 14, vertical: 12),
+                      child: Row(
+                        children: [
+                          Container(
+                            width: 36,
+                            height: 36,
+                            decoration: BoxDecoration(
+                              color: AppTheme.gold.withValues(alpha: 0.16),
+                              shape: BoxShape.circle,
+                            ),
+                            child: const Icon(PhosphorIconsDuotone.pill,
+                                size: 20, color: AppTheme.goldText),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Text(
+                              '${plans[i].name}${plans[i].dose.isEmpty ? '' : ' · ${plans[i].dose}'}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: AppTheme.cardTitle(p.textPrimary),
+                            ),
+                          ),
+                          for (var slot = 0;
+                              slot < plans[i].timesPerDay;
+                              slot++)
+                            Padding(
+                              padding:
+                                  EdgeInsets.only(left: slot == 0 ? 8 : 6),
+                              child: InkWell(
+                                onTap: () async {
+                                  HapticFeedback.selectionClick();
+                                  final takenSet =
+                                      logs[plans[i].id] ?? const <int>{};
+                                  if (takenSet.contains(slot)) {
+                                    await ref
+                                        .read(medicationRepoProvider)
+                                        .untake(plans[i].id, slot);
+                                  } else {
+                                    await ref
+                                        .read(medicationRepoProvider)
+                                        .take(plans[i].id, slot);
+                                  }
+                                  ref.invalidate(medLogsProvider(pet.id));
+                                },
+                                borderRadius: BorderRadius.circular(12),
+                                child: Semantics(
+                                  label: plans[i].slotTimesLabel.isNotEmpty
+                                      ? '${plans[i].name} 第${slot + 1}次用药${(logs[plans[i].id] ?? const <int>{}).contains(slot) ? '已打卡，点按撤销' : '未打卡，点按打卡'}'
+                                      : '${plans[i].name} 用药打卡',
+                                  button: true,
+                                  // 打卡状态切换时的过冲弹跳（手感反馈）。
+                                  child: AnimatedScale(
+                                    scale: (logs[plans[i].id] ??
+                                                const <int>{})
+                                            .contains(slot)
+                                        ? 1.12
+                                        : 1.0,
+                                    duration: Motion.normal,
+                                    curve: Curves.easeOutBack,
+                                    child: Container(
+                                  width: 24,
+                                  height: 24,
+                                  decoration: BoxDecoration(
+                                    shape: BoxShape.circle,
+                                    color: (logs[plans[i].id] ?? const <int>{})
+                                            .contains(slot)
+                                        ? AppTheme.gold
+                                        : p.textTertiary
+                                            .withValues(alpha: 0.14),
+                                  ),
+                                  child: Icon(
+                                    PhosphorIconsFill.check,
+                                    size: 13,
+                                    color: (logs[plans[i].id] ?? const <int>{})
+                                            .contains(slot)
+                                        ? Colors.white
+                                        : p.textTertiary,
+                                  ),
+                                  ),
+                                ),
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
         ],
       ),
     );

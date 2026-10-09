@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:phosphor_flutter/phosphor_flutter.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -33,6 +34,10 @@ class _ExpenseFormPageState extends ConsumerState<ExpenseFormPage> {
   DateTime _date = DateTime.now();
   List<String> _imagePaths = [];
   bool _loading = true;
+  /// 就诊关联（编辑时保留，保存原样带回——账本侧编辑不破坏联动）。
+  String? _relatedRecordId;
+  String _snap = '';
+  int _snapImages = 0;
   bool _saving = false;
 
   bool get _isEdit => widget.existingId != null;
@@ -42,6 +47,19 @@ class _ExpenseFormPageState extends ConsumerState<ExpenseFormPage> {
     super.initState();
     _load();
   }
+
+  static const _categoryIcons = <ExpenseCategory, IconData>{
+    ExpenseCategory.food: PhosphorIconsDuotone.bowlFood,
+    ExpenseCategory.treats: PhosphorIconsDuotone.cookie,
+    ExpenseCategory.medical: PhosphorIconsDuotone.hospital,
+    ExpenseCategory.grooming: PhosphorIconsDuotone.scissors,
+    ExpenseCategory.toys: PhosphorIconsDuotone.puzzlePiece,
+    ExpenseCategory.supplies: PhosphorIconsDuotone.bag,
+    ExpenseCategory.insurance: PhosphorIconsDuotone.shieldCheck,
+    ExpenseCategory.other: PhosphorIconsDuotone.dotsThree,
+  };
+  static IconData _categoryIcon(ExpenseCategory c) =>
+      _categoryIcons[c] ?? PhosphorIconsDuotone.coins;
 
   Future<void> _load() async {
     if (widget.existingId != null) {
@@ -55,12 +73,18 @@ class _ExpenseFormPageState extends ConsumerState<ExpenseFormPage> {
         _titleController.text = e.title;
         _amountController.text = Money.toDecimalString(e.amount);
         _notesController.text = e.notes ?? '';
+        _relatedRecordId = e.relatedRecordId;
       }
     } else {
       // 新建默认当前宠物。
       _petId = ref.read(currentPetProvider)?.id;
     }
-    if (mounted) setState(() => _loading = false);
+    if (mounted) {
+      _snap = FormExitGuard.snapshot(
+          [_titleController, _amountController, _notesController]);
+      _snapImages = _imagePaths.length;
+      setState(() => _loading = false);
+    }
   }
 
   @override
@@ -108,6 +132,7 @@ class _ExpenseFormPageState extends ConsumerState<ExpenseFormPage> {
                 ? null
                 : _notesController.text.trim(),
             imagePaths: _imagePaths,
+            relatedRecordId: _relatedRecordId,
             createdAt: DateTime.now(),
             updatedAt: DateTime.now(),
           ));
@@ -157,13 +182,40 @@ class _ExpenseFormPageState extends ConsumerState<ExpenseFormPage> {
     if (_loading) return Scaffold(body: loadingView);
     final pets = ref.watch(petsProvider).valueOrNull ?? const <Pet>[];
 
-    return Scaffold(
+    return FormExitGuard(
+      dirty: () =>
+          FormExitGuard.snapshot(
+              [_titleController, _amountController, _notesController]) !=
+              _snap ||
+          _imagePaths.length != _snapImages,
+      child: Scaffold(
       appBar: AppBar(
         title: Text(_isEdit ? '编辑消费' : '记一笔消费'),
+        // 分类身份芯片：随选中分类联动（与健康表单同语言）。
+        leading: Padding(
+          padding: const EdgeInsets.only(left: 14),
+          child: Center(
+            child: Container(
+              width: 32,
+              height: 32,
+              decoration: BoxDecoration(
+                color: Theme.of(context).colorScheme.primary
+                    .withValues(alpha: 0.10),
+                shape: BoxShape.circle,
+              ),
+              child: Icon(
+                _categoryIcon(_category),
+                size: 16,
+                color: Theme.of(context).colorScheme.primary,
+              ),
+            ),
+          ),
+        ),
+        leadingWidth: 52,
         actions: [
           if (_isEdit)
             IconButton(
-              icon: const Icon(Icons.delete_outline),
+              icon: const Icon(PhosphorIconsDuotone.trashSimple),
               tooltip: '删除消费',
               onPressed: () {
                 HapticFeedback.heavyImpact();
@@ -254,11 +306,11 @@ class _ExpenseFormPageState extends ConsumerState<ExpenseFormPage> {
                   const SizedBox(height: 16),
                   InkWell(
                     onTap: _pickDate,
-                    borderRadius: BorderRadius.circular(16),
+                    borderRadius: BorderRadius.circular(AppTheme.cardRadius - 6),
                     child: InputDecorator(
                       decoration: InputDecoration(
                         labelText: '日期',
-                        suffixIcon: Icon(Icons.calendar_today_outlined,
+                        suffixIcon: Icon(PhosphorIconsDuotone.calendarBlank,
                             size: 20, color: cs.primary),
                       ),
                       child: Text(
@@ -312,8 +364,8 @@ class _ExpenseFormPageState extends ConsumerState<ExpenseFormPage> {
                                           color: Colors.black54,
                                           shape: BoxShape.circle,
                                         ),
-                                        child: const Icon(Icons.close,
-                                            size: 14, color: Colors.white),
+                                        child: const Icon(PhosphorIconsDuotone.x,
+                                            size: 16, color: Colors.white),
                                       ),
                                     ),
                                   ),
@@ -328,8 +380,8 @@ class _ExpenseFormPageState extends ConsumerState<ExpenseFormPage> {
                       alignment: Alignment.centerLeft,
                       child: TextButton.icon(
                         onPressed: _pickImages,
-                        icon: const Icon(Icons.receipt_long_outlined,
-                            size: 18),
+                        icon: const Icon(PhosphorIconsDuotone.receipt,
+                            size: 20),
                         label: const Text('附小票/账单照片'),
                       ),
                     ),
@@ -338,8 +390,8 @@ class _ExpenseFormPageState extends ConsumerState<ExpenseFormPage> {
                       alignment: Alignment.centerLeft,
                       child: TextButton.icon(
                         onPressed: _pickImages,
-                        icon: const Icon(Icons.add_photo_alternate_outlined,
-                            size: 18),
+                        icon: const Icon(PhosphorIconsDuotone.plusCircle,
+                            size: 20),
                         label: const Text('再加一张'),
                       ),
                     ),
@@ -350,6 +402,7 @@ class _ExpenseFormPageState extends ConsumerState<ExpenseFormPage> {
           ],
         ),
       ),
+    ),
     );
   }
 }

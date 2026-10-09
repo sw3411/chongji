@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:phosphor_flutter/phosphor_flutter.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -72,7 +73,7 @@ class _WeeklyReportPageState extends ConsumerState<WeeklyReportPage> {
         actions: [
           if (_history.length > 1)
             IconButton(
-              icon: const Icon(Icons.history),
+              icon: const Icon(PhosphorIconsDuotone.clockCounterClockwise),
               tooltip: '历史周报',
               onPressed: () => _showHistory(context),
             ),
@@ -80,7 +81,7 @@ class _WeeklyReportPageState extends ConsumerState<WeeklyReportPage> {
       ),
       body: !config.isReady
           ? EmptyView(
-              icon: Icons.key_outlined,
+              icon: PhosphorIconsDuotone.key,
               title: 'AI 还没有配置',
               subtitle: '配置 API 后即可生成一周健康解读',
               action: FilledButton(
@@ -100,7 +101,7 @@ class _WeeklyReportPageState extends ConsumerState<WeeklyReportPage> {
                             height: 18,
                             child: CircularProgressIndicator(strokeWidth: 2),
                           )
-                        : const Icon(Icons.auto_awesome),
+                        : const Icon(PhosphorIconsDuotone.sparkle),
                     label: Text(_loading ? '正在总结最近 7 天…' : '生成周报'),
                   )
                 else
@@ -112,7 +113,7 @@ class _WeeklyReportPageState extends ConsumerState<WeeklyReportPage> {
                             height: 18,
                             child: CircularProgressIndicator(strokeWidth: 2),
                           )
-                        : const Icon(Icons.refresh),
+                        : const Icon(PhosphorIconsDuotone.arrowsClockwise),
                     label: Text(_loading ? '正在总结最近 7 天…' : '重新生成'),
                   ),
                 if (_error != null) ...[
@@ -129,7 +130,7 @@ class _WeeklyReportPageState extends ConsumerState<WeeklyReportPage> {
                         children: [
                           Row(
                             children: [
-                              Icon(Icons.schedule_rounded,
+                              Icon(PhosphorIconsDuotone.clock,
                                   size: 13,
                                   color: cs.onSurfaceVariant),
                               const SizedBox(width: 5),
@@ -273,8 +274,8 @@ class _WeeklyReportPageState extends ConsumerState<WeeklyReportPage> {
                       dense: true,
                       leading: Icon(
                         i == _viewIndex
-                            ? Icons.description_rounded
-                            : Icons.description_outlined,
+                            ? PhosphorIconsDuotone.fileText
+                            : PhosphorIconsDuotone.fileText,
                         size: 20,
                         color: i == _viewIndex
                             ? cs.primary
@@ -289,7 +290,7 @@ class _WeeklyReportPageState extends ConsumerState<WeeklyReportPage> {
                         style: AppTheme.captionSm(cs.onSurfaceVariant),
                       ),
                       trailing: i == _viewIndex
-                          ? Icon(Icons.check_rounded,
+                          ? Icon(PhosphorIconsDuotone.check,
                               color: cs.primary, size: 20)
                           : null,
                       onTap: () {

@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:phosphor_flutter/phosphor_flutter.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -45,7 +46,7 @@ class _MomentDetailPageState extends ConsumerState<MomentDetailPage> {
       return Scaffold(
         appBar: AppBar(title: const Text('时刻详情')),
         body: EmptyView(
-          icon: Icons.photo_camera_back_outlined,
+          icon: PhosphorIconsDuotone.camera,
           title: '这条时刻不存在',
           subtitle: '可能已被删除',
         ),
@@ -67,7 +68,7 @@ class _MomentDetailPageState extends ConsumerState<MomentDetailPage> {
         actions: [
           // 编辑入口收进按钮，浏览不再误触编辑。
           IconButton(
-            icon: const Icon(Icons.edit_outlined),
+            icon: const Icon(PhosphorIconsDuotone.pencilSimple),
             tooltip: '编辑这条时刻',
             onPressed: _current >= 0 && _current < sorted.length
                 ? () =>
@@ -165,7 +166,7 @@ class _DetailPage extends StatelessWidget {
                     if (petName.isNotEmpty)
                       Row(
                         children: [
-                          Icon(Icons.pets_outlined,
+                          Icon(PhosphorIconsDuotone.pawPrint,
                               size: 13, color: cs.onSurfaceVariant),
                           const SizedBox(width: 3),
                           Text(petName,
@@ -181,8 +182,8 @@ class _DetailPage extends StatelessWidget {
                   const SizedBox(height: 8),
                   Row(
                     children: [
-                      Icon(Icons.place_outlined,
-                          size: 15, color: cs.onSurfaceVariant),
+                      Icon(PhosphorIconsDuotone.mapPin,
+                          size: 16, color: cs.onSurfaceVariant),
                       const SizedBox(width: 4),
                       Text(moment.location!,
                           style: AppTheme.subhead(cs.onSurfaceVariant)),
@@ -200,11 +201,11 @@ class _DetailPage extends StatelessWidget {
                 Row(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    Icon(Icons.keyboard_arrow_up_rounded,
+                    Icon(PhosphorIconsDuotone.caretUp,
                         size: 16, color: cs.outline),
                     Text('上滑看更早 · 下滑看更新',
                         style: AppTheme.captionSm(cs.outline)),
-                    Icon(Icons.keyboard_arrow_down_rounded,
+                    Icon(PhosphorIconsDuotone.caretDown,
                         size: 16, color: cs.outline),
                   ],
                 ),
@@ -217,12 +218,12 @@ class _DetailPage extends StatelessWidget {
   }
 
   static IconData _iconOfPage(MomentType type) => switch (type) {
-        MomentType.birthday => Icons.cake,
-        MomentType.outing => Icons.park,
-        MomentType.grooming => Icons.content_cut,
-        MomentType.adoption => Icons.home,
-        MomentType.anniversary => Icons.favorite,
-        MomentType.custom => Icons.pets,
+        MomentType.birthday => PhosphorIconsDuotone.cake,
+        MomentType.outing => PhosphorIconsDuotone.tree,
+        MomentType.grooming => PhosphorIconsDuotone.scissors,
+        MomentType.adoption => PhosphorIconsDuotone.house,
+        MomentType.anniversary => PhosphorIconsDuotone.heart,
+        MomentType.custom => PhosphorIconsDuotone.pawPrint,
       };
 }
 
@@ -237,7 +238,7 @@ class _BigImage extends StatelessWidget {
     if (!ImageStore.exists(path)) {
       return Container(
         color: Theme.of(context).colorScheme.surfaceContainerHighest,
-        child: const Center(child: Icon(Icons.image_outlined, size: 40)),
+        child: const Center(child: Icon(PhosphorIconsDuotone.image, size: 40)),
       );
     }
     return SizedBox.expand(
@@ -250,7 +251,7 @@ class _BigImage extends StatelessWidget {
             .clamp(64, 1600),
         errorBuilder: (_, __, ___) => Container(
           color: Theme.of(context).colorScheme.surfaceContainerHighest,
-          child: const Center(child: Icon(Icons.image_outlined, size: 40)),
+          child: const Center(child: Icon(PhosphorIconsDuotone.image, size: 40)),
         ),
       ),
     );

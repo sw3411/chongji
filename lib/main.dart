@@ -14,15 +14,36 @@ import 'data/repositories/expense_repository.dart';
 import 'data/repositories/health_record_repository.dart';
 import 'data/repositories/moment_repository.dart';
 
+/// 全局容器（前台恢复时静默同步用，仅 main 内赋值）。
+late final ProviderContainer containerGlobal;
+
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
+  // 局部渲染异常时不闪红屏：安静灰色面纱（release 下的默认体验兜底）。
+  ErrorWidget.builder = (details) => const _QuietError();
   final db = AppDatabase();
   final container =
       ProviderContainer(overrides: [dbProvider.overrideWithValue(db)]);
+  containerGlobal = container;
+  // 用药通知「已服药」action：通知栏点击即写库打卡（幂等），
+  // 随后刷新桌面小组件与每日摘要。
+  NotificationService.onMedTaken = (planId, slot) async {
+    try {
+      await container.read(medicationRepoProvider).take(planId, slot);
+      await rescheduleDailyDigest(container.read);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  };
   unawaited(_startupTasks(container, db));
   runApp(UncontrolledProviderScope(
     container: container,
-    child: const ChongjiApp(),
+    // 字号缩放上限 1.3：大字号可读但不破版。
+    child: MediaQuery.withClampedTextScaling(
+      maxScaleFactor: 1.3,
+      child: const ChongjiApp(),
+    ),
   ));
 }
 
@@ -54,11 +75,39 @@ Future<void> _startupTasks(ProviderContainer container, AppDatabase db) async {
   } catch (_) {}
 }
 
-class ChongjiApp extends ConsumerWidget {
+class ChongjiApp extends ConsumerStatefulWidget {
   const ChongjiApp({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<ChongjiApp> createState() => _ChongjiAppState();
+}
+
+class _ChongjiAppState extends ConsumerState<ChongjiApp>
+    with WidgetsBindingObserver {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // 回到前台：静默同步全部家庭（防抖 3 秒，避免短暂切换风暴）。
+    if (state == AppLifecycleState.resumed) {
+      Future.delayed(const Duration(seconds: 3), () {
+        syncAllSpaces(containerGlobal.read);
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final themeMode = ref.watch(appSettingsProvider).themeMode;
     return MaterialApp.router(
       title: AppInfo.appName,
@@ -76,6 +125,23 @@ class ChongjiApp extends ConsumerWidget {
         Locale('en', 'US'),
       ],
       routerConfig: ref.watch(routerProvider),
+    );
+  }
+}
+
+
+/// 渲染异常占位：中性灰底，不打断整个 App。
+class _QuietError extends StatelessWidget {
+  const _QuietError();
+
+  @override
+  Widget build(BuildContext context) {
+    return const ColoredBox(
+      color: Color(0xFFF3F1EC),
+      child: Center(
+        child: Text('这块内容加载出了点问题',
+            style: TextStyle(color: Color(0xFF9A938A), fontSize: 13)),
+      ),
     );
   }
 }

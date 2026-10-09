@@ -1,0 +1,443 @@
+import 'dart:convert';
+import 'dart:math';
+import 'dart:typed_data';
+
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:http/http.dart' as http;
+
+/// CloudBase 环境配置（App 内置常量；envId 由部署时填入）。
+///
+/// 安全模型：
+/// - App 只持有 envId（等价公开标识，可内置）；
+/// - 所有云操作用终端用户的 access_token（匿名/手机号登录获得），
+///   **不再有任何对象存储 AK/SK 出现在客户端**。
+class CloudBaseConfig {
+  CloudBaseConfig._();
+
+  /// 环境 ID。部署时修改这里（见 tool/deploy_cloudbase.md）。
+  static const String envId = 'CHONGJI_ENV_ID';
+
+  /// 是否已配置（引导设置页据此显示云服务入口）。
+  static bool get configured => envId != 'CHONGJI_ENV_ID';
+
+  /// HTTP API 网关（国内站）。
+  static String get gateway => 'https://$envId.api.tcloudbasegateway.com';
+}
+
+/// 统一错误（带错误码，便于按场景提示）。
+class CbException implements Exception {
+  CbException(this.message, {this.code});
+  final String message;
+  final String? code;
+
+  /// 需要图形验证码（发短信触发风控时）。
+  bool get captchaRequired => code == 'captcha_required';
+
+  @override
+  String toString() => message;
+}
+
+/// 设备 ID：首次随机生成，持久化（匿名登录与 CloudBase 设备语义对齐）。
+class CbDeviceId {
+  CbDeviceId._();
+  static const _storage = FlutterSecureStorage(
+      aOptions: AndroidOptions(encryptedSharedPreferences: true));
+  static const _key = 'chongji.cb.deviceId';
+  static String? _cached;
+
+  static Future<String> get() async {
+    if (_cached != null) return _cached!;
+    var id = await _storage.read(key: _key);
+    if (id == null || id.isEmpty) {
+      final r = Random.secure();
+      id = 'dev-${List.generate(16, (_) => r.nextInt(16).toRadixString(16)).join()}';
+      await _storage.write(key: _key, value: id);
+    }
+    _cached = id;
+    return id;
+  }
+}
+
+/// CloudBase HTTP API 极简客户端（App 侧只用 auth + nosql + storage 三块）。
+///
+/// Token 生命周期：access_token（2h）过期自动用 refresh_token 续，
+/// 续期失败（refresh 失效）回调 [onSessionExpired] 让上层走重新登录。
+class CbClient {
+  CbClient({http.Client? inner}) : _inner = inner ?? http.Client();
+
+  final http.Client _inner;
+
+  String? _accessToken;
+  String? _refreshToken;
+  DateTime _expiry = DateTime.fromMillisecondsSinceEpoch(0);
+  String? _sub; // 用户唯一 ID
+
+  /// 会话过期回调（登录页监听后引导重登）。
+  void Function()? onSessionExpired;
+
+  String? get sub => _sub;
+  bool get isLoggedIn => _accessToken != null;
+
+  static const _storage = FlutterSecureStorage(
+      aOptions: AndroidOptions(encryptedSharedPreferences: true));
+  static const _kAccess = 'chongji.cb.access';
+  static const _kRefresh = 'chongji.cb.refresh';
+  static const _kExpiry = 'chongji.cb.expiry';
+  static const _kSub = 'chongji.cb.sub';
+
+  // ---------- 会话持久化 ----------
+
+  Future<void> saveSession() async {
+    if (_accessToken == null) return;
+    await _storage.write(key: _kAccess, value: _accessToken);
+    await _storage.write(key: _kRefresh, value: _refreshToken ?? '');
+    await _storage.write(key: _kExpiry, value: _expiry.toIso8601String());
+    await _storage.write(key: _kSub, value: _sub ?? '');
+  }
+
+  Future<bool> restoreSession() async {
+    final a = await _storage.read(key: _kAccess);
+    final r = await _storage.read(key: _kRefresh);
+    final e = await _storage.read(key: _kExpiry);
+    final s = await _storage.read(key: _kSub);
+    if (a == null || a.isEmpty) return false;
+    _accessToken = a;
+    _refreshToken = r;
+    _sub = s;
+    _expiry = e != null ? DateTime.tryParse(e) ?? DateTime.now() : DateTime.now();
+    return true;
+  }
+
+  Future<void> clearSession() async {
+    _accessToken = null;
+    _refreshToken = null;
+    _sub = null;
+    _expiry = DateTime.fromMillisecondsSinceEpoch(0);
+    await _storage.delete(key: _kAccess);
+    await _storage.delete(key: _kRefresh);
+    await _storage.delete(key: _kExpiry);
+    await _storage.delete(key: _kSub);
+  }
+
+  void _applyTokenResponse(Map<String, dynamic> json) {
+    _accessToken = json['access_token'] as String?;
+    _refreshToken = json['refresh_token'] as String? ?? _refreshToken;
+    _sub = json['sub'] as String? ?? _sub;
+    final expiresIn = json['expires_in'];
+    final secs = expiresIn is int ? expiresIn : int.tryParse('$expiresIn') ?? 7200;
+    // 提前 5 分钟视为过期，避免边界请求 401。
+    _expiry = DateTime.now().add(Duration(seconds: max(0, secs - 300)));
+  }
+
+  // ---------- 认证 ----------
+
+  /// 匿名登录（设备一号一用户）。
+  Future<void> signInAnonymously() async {
+    final resp = await _post('/auth/v1/signin/anonymously',
+        headers: {'x-device-id': await CbDeviceId.get()});
+    _applyTokenResponse(resp);
+    await saveSession();
+  }
+
+  /// 发送短信验证码（登录/注册一体；target=ANY 不要求账号已存在）。
+  Future<void> sendSmsCode(String phone) async {
+    await _post('/auth/v1/verification', body: {
+      'target': 'ANY',
+      'phone_number': phone.startsWith('+') ? phone : '+86 $phone',
+    });
+  }
+
+  /// 校验验证码 → verification_token。
+  Future<String> _verifyCode(String phone, String code) async {
+    final resp = await _post('/auth/v1/verification/verify', body: {
+      'phone_number': phone.startsWith('+') ? phone : '+86 $phone',
+      'code': code,
+    });
+    final t = resp['verification_token'] as String?;
+    if (t == null || t.isEmpty) throw CbException('验证码校验失败');
+    return t;
+  }
+
+  /// 手机号验证码登录（不存在则自动注册）。
+  Future<void> signInWithPhoneCode(String phone, String code) async {
+    final vt = await _verifyCode(phone, code);
+    final resp = await _post('/auth/v1/signin',
+        body: {'verification_token': vt});
+    _applyTokenResponse(resp);
+    await saveSession();
+  }
+
+  /// 登出。
+  Future<void> signOut() async {
+    if (_accessToken == null) return;
+    try {
+      await _post('/auth/v1/user/signout');
+    } catch (_) {} // 登出失败也清本地
+    await clearSession();
+  }
+
+  /// 账号信息（含 phone_number，无则匿名）。
+  Future<Map<String, dynamic>> profile() async {
+    return await _get('/auth/v1/user/me');
+  }
+
+  // ---------- 请求基建 ----------
+
+  Future<String> _ensureToken() async {
+    if (_accessToken == null) throw CbException('未登录');
+    if (DateTime.now().isBefore(_expiry)) return _accessToken!;
+    final ok = await _refresh();
+    if (!ok) {
+      onSessionExpired?.call();
+      throw CbException('登录已过期，请重新登录');
+    }
+    return _accessToken!;
+  }
+
+  Future<bool> _refresh() async {
+    final r = _refreshToken;
+    if (r == null || r.isEmpty) return false;
+    try {
+      final resp = await _inner.post(
+        Uri.parse('${CloudBaseConfig.gateway}/auth/v1/token'),
+        headers: {
+          'Content-Type': 'application/json',
+          'x-device-id': await CbDeviceId.get(),
+        },
+        body: jsonEncode({'grant_type': 'refresh_token', 'refresh_token': r}),
+      );
+      if (resp.statusCode != 200) return false;
+      _applyTokenResponse(jsonDecode(resp.body) as Map<String, dynamic>);
+      await saveSession();
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<Map<String, dynamic>> _post(String path,
+      {Map<String, String>? headers, Object? body}) async {
+    final token = await _ensureToken();
+    final resp = await _inner.post(
+      Uri.parse('${CloudBaseConfig.gateway}$path'),
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': 'Bearer $token',
+        if (headers != null) ...headers,
+      },
+      body: body == null ? '{}' : jsonEncode(body),
+    );
+    return _decode(resp);
+  }
+
+  Future<Map<String, dynamic>> _get(String path,
+      {Map<String, String>? headers}) async {
+    final token = await _ensureToken();
+    final resp = await _inner.get(
+      Uri.parse('${CloudBaseConfig.gateway}$path'),
+      headers: {
+        'Authorization': 'Bearer $token',
+        if (headers != null) ...headers,
+      },
+    );
+    return _decode(resp);
+  }
+
+  Map<String, dynamic> _decode(http.Response resp) {
+    if (resp.statusCode == 401) {
+      onSessionExpired?.call();
+      throw CbException('登录已过期，请重新登录', code: 'unauthorized');
+    }
+    Map<String, dynamic> json;
+    try {
+      json = jsonDecode(resp.body.isEmpty ? '{}' : resp.body)
+          as Map<String, dynamic>;
+    } catch (_) {
+      throw CbException('服务响应异常（${resp.statusCode}）');
+    }
+    if (resp.statusCode >= 400) {
+      throw CbException(
+        json['message'] as String? ?? '请求失败（${resp.statusCode}）',
+        code: json['code'] as String?,
+      );
+    }
+    return json;
+  }
+
+  // ---------- NoSQL 文档数据库 ----------
+
+  static const _dbBase = '/v1/database/instances/(default)/databases/(default)';
+
+  /// 查询集合文档（MongoDB 风格 query/order，EJSON 自动处理）。
+  Future<List<Map<String, dynamic>>> query(
+    String collection,
+    Map<String, dynamic> q, {
+    int limit = 20,
+    List<({String field, bool desc})>? order,
+  }) async {
+    final token = await _ensureToken();
+    final params = <String, String>{
+      'query': jsonEncode(q),
+      'limit': '$limit',
+      if (order != null && order.isNotEmpty)
+        'order': jsonEncode([
+          for (final o in order)
+            {'field': o.field, 'direction': o.desc ? 'desc' : 'asc'},
+        ]),
+    };
+    final uri = Uri.parse(
+            '${CloudBaseConfig.gateway}$_dbBase/collections/$collection/documents')
+        .replace(queryParameters: params);
+    final resp = await _inner.get(uri, headers: {
+      'Authorization': 'Bearer $token',
+    });
+    final json = _decode(resp);
+    final list = json['list'] as List<dynamic>? ?? const [];
+    return list.whereType<Map<String, dynamic>>().toList();
+  }
+
+  /// 按 _id 取单文档；不存在返回 null。
+  Future<Map<String, dynamic>?> getDoc(String collection, String id) async {
+    final token = await _ensureToken();
+    final resp = await _inner.get(
+      Uri.parse(
+          '${CloudBaseConfig.gateway}$_dbBase/collections/$collection/documents/${Uri.encodeComponent(id)}'),
+      headers: {'Authorization': 'Bearer $token'},
+    );
+    if (resp.statusCode == 404) return null;
+    return _decode(resp);
+  }
+
+  /// 插入文档（返回服务端 _id）。
+  Future<String> addDoc(String collection, Map<String, dynamic> doc) async {
+    final json = await _post('$_dbBase/collections/$collection/documents',
+        body: {'data': [doc]});
+    final ids = json['insertedIds'] as List<dynamic>? ?? const [];
+    return ids.isEmpty ? '' : ids.first.toString();
+  }
+
+  /// 更新单文档（$set 合并；upsert 不存在则建）。
+  Future<void> setDoc(
+    String collection,
+    String id,
+    Map<String, dynamic> fields, {
+    bool upsert = true,
+  }) async {
+    final token = await _ensureToken();
+    final resp = await _inner.patch(
+      Uri.parse(
+          '${CloudBaseConfig.gateway}$_dbBase/collections/$collection/documents/${Uri.encodeComponent(id)}'),
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': 'Bearer $token',
+      },
+      body: jsonEncode({
+        'data': {'\$set': fields},
+        'upsert': upsert,
+      }),
+    );
+    _decode(resp);
+  }
+
+  /// 替换整篇文档（replaceMode）。
+  Future<void> replaceDoc(
+      String collection, String id, Map<String, dynamic> doc) async {
+    final token = await _ensureToken();
+    final resp = await _inner.patch(
+      Uri.parse(
+          '${CloudBaseConfig.gateway}$_dbBase/collections/$collection/documents/${Uri.encodeComponent(id)}'),
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': 'Bearer $token',
+      },
+      body: jsonEncode({'data': doc, 'replaceMode': true, 'upsert': true}),
+    );
+    _decode(resp);
+  }
+
+  /// 删除单文档。
+  Future<void> deleteDoc(String collection, String id) async {
+    final token = await _ensureToken();
+    final resp = await _inner.delete(
+      Uri.parse(
+          '${CloudBaseConfig.gateway}$_dbBase/collections/$collection/documents/${Uri.encodeComponent(id)}'),
+      headers: {'Authorization': 'Bearer $token'},
+    );
+    _decode(resp);
+  }
+
+  // ---------- 云存储（E2E 密文直传） ----------
+
+  /// 上传字节到 objectId（先取上传信息再 PUT；字节已是密文，云端零知识）。
+  Future<void> uploadBytes(String objectId, Uint8List bytes) async {
+    final token = await _ensureToken();
+    // 1) 取上传信息。
+    final infoResp = await _inner.post(
+      Uri.parse('${CloudBaseConfig.gateway}/v1/storages/get-objects-upload-info'),
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': 'Bearer $token',
+      },
+      body: jsonEncode([
+        {'objectId': objectId}
+      ]),
+    );
+    final arr = _decode(infoResp);
+    final list = (arr as dynamic)['data'] as List<dynamic>? ??
+        arr['list'] as List<dynamic>? ??
+        const [];
+    if (list.isEmpty) throw CbException('获取上传凭证失败');
+    final info = list.first as Map<String, dynamic>;
+    if (info['code'] != null) {
+      throw CbException(info['message'] as String? ?? '获取上传凭证失败');
+    }
+    // 2) PUT 直传 COS。
+    final putResp = await _inner.put(
+      Uri.parse(info['uploadUrl'] as String),
+      headers: {
+        'Authorization': info['authorization'] as String,
+        'x-cos-security-token': info['token'] as String,
+        'x-cos-meta-fileid': info['cloudObjectMeta'] as String,
+        'Content-Type': 'application/octet-stream',
+      },
+      body: bytes,
+    );
+    if (putResp.statusCode >= 300) {
+      throw CbException('文件上传失败（${putResp.statusCode}）');
+    }
+  }
+
+  /// 取临时下载 URL。
+  Future<String?> downloadUrl(String objectId) async {
+    final token = await _ensureToken();
+    final resp = await _inner.post(
+      Uri.parse(
+          '${CloudBaseConfig.gateway}/v1/storages/get-objects-download-info'),
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': 'Bearer $token',
+      },
+      body: jsonEncode([
+        {'objectId': objectId}
+      ]),
+    );
+    final arr = _decode(resp);
+    final list = (arr as dynamic)['data'] as List<dynamic>? ??
+        arr['list'] as List<dynamic>? ??
+        const [];
+    if (list.isEmpty) return null;
+    final info = list.first as Map<String, dynamic>;
+    if (info['code'] != null) return null;
+    return info['downloadUrl'] as String?;
+  }
+
+  /// 下载字节（密文）。
+  Future<Uint8List?> downloadBytes(String objectId) async {
+    final url = await downloadUrl(objectId);
+    if (url == null) return null;
+    final resp = await _inner.get(Uri.parse(url));
+    if (resp.statusCode == 404) return null;
+    if (resp.statusCode != 200) throw CbException('文件下载失败');
+    return resp.bodyBytes;
+  }
+}

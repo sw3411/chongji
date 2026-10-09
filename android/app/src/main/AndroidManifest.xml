@@ -33,6 +33,16 @@
             </intent-filter>
         </activity>
 
+        <!-- 桌面小组件 -->
+        <receiver android:name=".HomeWidgetProvider" android:exported="false">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_home_info" />
+        </receiver>
+
         <!-- flutter_local_notifications：定时通知接收器与开机重排（缺它们则定时通知不响） -->
         <receiver android:exported="false"
             android:name="com.dexterous.flutterlocalnotifications.ScheduledNotificationReceiver" />

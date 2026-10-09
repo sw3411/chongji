@@ -9,6 +9,7 @@ class Pet {
     this.breed,
     this.birthday,
     this.adoptionDate,
+    this.targetWeight,
     this.gender = PetGender.unknown,
     this.neutered = false,
     this.avatarPath,
@@ -25,6 +26,9 @@ class Pet {
 
   /// 生日（年龄与生日纪念日的依据）。
   final DateTime? birthday;
+
+  /// 目标体重（kg，减肥/增重管理用；null=未设置）。
+  final double? targetWeight;
 
   /// 到家日期（到家纪念日的依据，可与生日不同）。
   final DateTime? adoptionDate;
@@ -98,6 +102,7 @@ class Pet {
         'breed': breed,
         'birthday': birthday?.toIso8601String(),
         'adoptionDate': adoptionDate?.toIso8601String(),
+        'targetWeight': targetWeight,
         'gender': gender.name,
         'neutered': neutered,
         'avatarPath': avatarPath,
@@ -118,6 +123,7 @@ class Pet {
         adoptionDate: json['adoptionDate'] == null
             ? null
             : DateTime.parse(json['adoptionDate'] as String),
+        targetWeight: (json['targetWeight'] as num?)?.toDouble(),
         gender: PetGender.fromName(json['gender'] as String?),
         neutered: json['neutered'] as bool? ?? false,
         avatarPath: json['avatarPath'] as String?,

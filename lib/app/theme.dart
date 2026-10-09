@@ -51,14 +51,14 @@ class ChongjiPalette {
   static const light = ChongjiPalette(
     canvas: AppTheme.lightBg,
     surface: AppTheme.lightSurface,
-    surfaceAlt: Color(0xFFEFF2F6),
+    surfaceAlt: Color(0xFFF0EDE6),
     textPrimary: AppTheme.ink,
     textSecondary: AppTheme.inkSecondary,
     textTertiary: AppTheme.inkTertiary,
     accent: AppTheme.green,
     accentText: AppTheme.lAccentText,
     accentSoft: Color(0x1F17724B),
-    buttonBg: AppTheme.lAccentText,
+    buttonBg: AppTheme.brandGreen,
     divider: AppTheme.lightDivider,
   );
 
@@ -97,10 +97,17 @@ class AppTheme {
 
   // ---------- v5 色板 ----------
 
-  /// 主色：鲜薄荷绿（清爽活力系唯一强调色）。
-  /// 装饰/图标/选中态用 [green]（白底 3.2:1 合规非文字位）；
-  /// 文字级强调用 [lAccentText]/[dAccentText]（≥4.5:1 实测达标）。
+  /// 主色双档（v8 Starbucks 式四档绿）：
+  /// [green] Accent=实底 CTA/中央钮/选中态；[brandGreen] 品牌深绿=
+  /// 渐变深端/大标题品牌时刻。文字级强调用 lAccentText/dAccentText。
   static const Color green = Color(0xFF21A36B);
+  static const Color brandGreen = Color(0xFF007A56);
+
+  /// 金色：仪式时刻专属（生日/到家纪念日/周年里程碑）。
+  static const Color gold = Color(0xFFCBA258);
+
+  /// 文字级金（奶油画布 4.48:1）。
+  static const Color goldText = Color(0xFF8A6D2F);
 
   static const Color greenLight = Color(0xFF57C08F);
 
@@ -128,19 +135,19 @@ class AppTheme {
   static const Color sakura = rose;
 
   /// 中央钮 / 品牌元素渐变。
-  static const List<Color> primaryGradient = [Color(0xFF2EB878), Color(0xFF178455)];
+  static const List<Color> primaryGradient = [Color(0xFF2EB878), Color(0xFF007A56)];
 
   /// 场景卡渐变（首页/健康页数据大卡）。
-  static const List<Color> sceneGradientLight = [Color(0xFF35B47E), Color(0xFF178455)];
+  static const List<Color> sceneGradientLight = [Color(0xFF35B47E), Color(0xFF007A56)];
   static const List<Color> sceneGradientDark = [Color(0xFF1E4435), Color(0xFF153328)];
 
   /// 页面顶部环境光渐变（极淡，过渡进画布）。
-  static const List<Color> headerGradientLight = [Color(0xFFFFFFFF), Color(0xFFF7F8FA)];
-  static const List<Color> headerGradientDark = [Color(0xFF464040), Color(0xFF3B3535)];
+  static const List<Color> headerGradientLight = [Color(0xFFFFFFFF), Color(0xFFF7F5F2)];
+  static const List<Color> headerGradientDark = [Color(0xFF232824), Color(0xFF171B18)];
 
   /// 毛玻璃表面（悬浮底导用）。
   static Color glassSurface(bool dark) =>
-      dark ? const Color(0xCC1D1A17) : const Color(0xCCFFFFFF);
+      dark ? const Color(0xCC20241F) : const Color(0xCCFFFFFF);
   static Color glassBorder(bool dark) =>
       dark ? const Color(0x1FFFFFFF) : const Color(0x14000000);
 
@@ -155,13 +162,13 @@ class AppTheme {
   static const Color lightSurface = Color(0xFFF7F5F2);
   static const Color lightDivider = Color(0xFFECE8E1);
 
-  /// 深色：#3B3535 画布 + 三档微亮表面。文字对比度实测（/#3B3535 底）
-  /// ：dInk 10.7 / dInkSecondary 5.6 / dInkTertiary≈4.8 / dAccentText
-  /// (D29273) 4.64 —— 正文级全部 ≥4.5。
-  static const Color darkBg = Color(0xFF3B3535);
-  static const Color darkSurface = Color(0xFF453E3E);
-  static const Color darkSurfaceAlt = Color(0xFF4C4545);
-  static const Color darkDivider = Color(0xFF4A4343);
+  /// 深色（v8 Spotify 化）：绿黑炭三档，UI 退后、照片与数据发光。
+  /// 对比度实测（/#171B18 底）：dInk 15.5 / dInkSecondary 8.1 /
+  /// dInkTertiary 7.1 / dAccentText 8.9 / gold 7.3。
+  static const Color darkBg = Color(0xFF171B18);
+  static const Color darkSurface = Color(0xFF212622);
+  static const Color darkSurfaceAlt = Color(0xFF2B312C);
+  static const Color darkDivider = Color(0xFF333A34);
   static const Color dInk = Color(0xFFF5F1ED);
   static const Color dInkSecondary = Color(0xFFB8AFA6);
   static const Color dInkTertiary = Color(0xFFADA49B);
@@ -177,11 +184,12 @@ class AppTheme {
   static const Color infoBlue = Color(0xFF7FA0B5);
 
   /// 卡片圆角：全局唯一圆角体系（场景卡 24，其余 20）。
-  /// 组件内微缩档：cardRadius-4（芯片/小卡）、cardRadius-8（点击区）。
-  static const double cardRadius = 22;
+  /// 组件内微缩档：chipRadius（选择芯片）、cardRadius-8（点击区）。
+  static const double cardRadius = 20;
+  static const double chipRadius = 10;
 
   /// 输入框圆角（与 cardRadius 同族但独立一档）。
-  static const double fieldRadius = 16;
+  static const double fieldRadius = 14;
 
   /// 极轻投影：仅悬浮元素（FAB/底导）使用，卡片一律不用。
   static List<BoxShadow> softShadow([Color base = const Color(0x0A3D2E26)]) => [
@@ -238,6 +246,14 @@ class AppTheme {
   static ThemeData _common(ThemeData base) {
     final cs = base.colorScheme;
     return base.copyWith(
+      // 全局统一页面转场：淡入 + 16px 上浮 + 微缩放（现代 app 通行的
+      // fade-through 细节，go_router 的 MaterialPage 会走到这里）。
+      pageTransitionsTheme: const PageTransitionsTheme(
+        builders: {
+          TargetPlatform.android: _ExpressiveTransitionBuilder(),
+          TargetPlatform.iOS: _ExpressiveTransitionBuilder(),
+        },
+      ),
       appBarTheme: AppBarTheme(
         backgroundColor: base.scaffoldBackgroundColor,
         surfaceTintColor: Colors.transparent,
@@ -249,16 +265,22 @@ class AppTheme {
           letterSpacing: -0.3,
           color: cs.onSurface,
         ),
-        iconTheme: IconThemeData(color: cs.onSurfaceVariant, size: 22),
+        iconTheme: IconThemeData(color: cs.onSurfaceVariant, size: 20),
       ),
       cardTheme: CardThemeData(
         color: cs.surface,
-        // 白瓷片：零投影零描边，靠画布底色差分层。
+        // 白瓷片：零投影。v8 浅色瓷片(纯白)与奶油画布色差仅 ~7/255，
+        // 轮廓近乎不可见——浅色补 1px 发丝描边（潮汐式"靠描边不靠
+        // 影子"语言）；深色沿用白 6% 描边。
         elevation: 0,
         shadowColor: Colors.transparent,
         surfaceTintColor: Colors.transparent,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(cardRadius),
+          side: base.brightness == Brightness.light
+              ? const BorderSide(color: lightDivider, width: 1)
+              : BorderSide(
+                  color: Colors.white.withValues(alpha: 0.06), width: 1),
         ),
         margin: EdgeInsets.zero,
       ),
@@ -362,16 +384,16 @@ class AppTheme {
   /// 大标题：页面主视觉与汇总大数字。
   static TextStyle largeTitle(Color color, {double size = 22}) => TextStyle(
         fontSize: size,
-        fontWeight: FontWeight.w700,
+        fontWeight: FontWeight.w600,
         letterSpacing: -0.4,
         height: 1.12,
         color: color,
       );
 
-  /// 区块大标题：17/w700。
+  /// 区块大标题：17/w600（v8：标题降一档，让内容当主角）。
   static TextStyle title(Color color) => TextStyle(
         fontSize: 17,
-        fontWeight: FontWeight.w700,
+        fontWeight: FontWeight.w600,
         letterSpacing: -0.2,
         height: 1.2,
         color: color,
@@ -462,4 +484,37 @@ class AppTheme {
   static const bannerShadow = <Shadow>[
     Shadow(blurRadius: 6, color: Colors.black54),
   ];
+}
+
+/// 全局页面转场：新页淡入 + 轻微上浮 + 从 98% 微放大到 100%。
+/// 返回时动画自动反向（渐出下沉），对话框/底部弹层不受影响。
+class _ExpressiveTransitionBuilder extends PageTransitionsBuilder {
+  const _ExpressiveTransitionBuilder();
+
+  @override
+  Widget buildTransitions<T>(
+    PageRoute<T> route,
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+    Widget child,
+  ) {
+    return AnimatedBuilder(
+      animation: animation,
+      child: child,
+      builder: (context, child) {
+        final t = Curves.easeOutCubic.transform(animation.value);
+        return Opacity(
+          opacity: t,
+          child: Transform.translate(
+            offset: Offset(0, (1 - t) * 16),
+            child: Transform.scale(
+              scale: 0.98 + 0.02 * t,
+              child: child,
+            ),
+          ),
+        );
+      },
+    );
+  }
 }

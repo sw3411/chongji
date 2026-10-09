@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:phosphor_flutter/phosphor_flutter.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -34,7 +35,7 @@ class _DietPageState extends ConsumerState<DietPage> {
       return PageScaffold(
         title: '饮食',
         body: EmptyView(
-          icon: Icons.pets,
+          icon: PhosphorIconsDuotone.pawPrint,
           title: '先添加一只宠物吧',
           action: FilledButton(
             onPressed: () => context.push('/pet/new'),
@@ -66,7 +67,7 @@ class _DietPageState extends ConsumerState<DietPage> {
       actions: [
         const SyncButton(),
         IconButton(
-          icon: const Icon(Icons.tune_outlined),
+          icon: const Icon(PhosphorIconsDuotone.slidersHorizontal),
           tooltip: '饮食偏好',
           onPressed: () => context.push('/diet/preferences'),
         ),
@@ -86,13 +87,27 @@ class _DietPageState extends ConsumerState<DietPage> {
                       Text('每日热量参考',
                           style: AppTheme.label(cs.onSurfaceVariant)),
                       const Spacer(),
-                      Text(
-                        estimate == null
-                            ? '记录体重后可估算'
-                            : '约 ${estimate.round()} kcal',
-                        style:
-                            AppTheme.bigNumber(cs.primary, size: 20),
-                      ),
+                      // 数值主角 + 单位弱化：kcal 小一号降级，避免整串同权重。
+                      estimate == null
+                          ? Text('记录体重后可估算',
+                              style:
+                                  AppTheme.subhead(cs.onSurfaceVariant))
+                          : Row(
+                              crossAxisAlignment: CrossAxisAlignment.baseline,
+                              textBaseline: TextBaseline.alphabetic,
+                              children: [
+                                Text('约 ',
+                                    style: AppTheme.subhead(
+                                        cs.onSurfaceVariant)),
+                                Text('${estimate.round()}',
+                                    style: AppTheme.bigNumber(cs.primary,
+                                        size: 20)),
+                                const SizedBox(width: 2),
+                                Text('kcal',
+                                    style: AppTheme.footnote(
+                                        cs.onSurfaceVariant)),
+                              ],
+                            ),
                     ],
                   ),
                   const SizedBox(height: 8),
@@ -121,7 +136,7 @@ class _DietPageState extends ConsumerState<DietPage> {
                     height: 18,
                     child: CircularProgressIndicator(strokeWidth: 2),
                   )
-                : const Icon(Icons.auto_awesome),
+                : const Icon(PhosphorIconsDuotone.sparkle),
             label: Text(_generating
                 ? _progressLabel
                 : 'AI 生成喂食计划（单日 / 一周 / 月度循环）'),
@@ -182,14 +197,14 @@ class _DietPageState extends ConsumerState<DietPage> {
                   style: Theme.of(context).textTheme.titleMedium),
             ),
             ListTile(
-              leading: const Icon(Icons.today_outlined),
+              leading: const Icon(PhosphorIconsDuotone.calendarBlank),
               title: const Text('只生成明天',
                   style: TextStyle(fontWeight: FontWeight.w600)),
               subtitle: const Text('单日计划，先试试效果', style: TextStyle(fontSize: 12)),
               onTap: () => Navigator.pop(context, 'day'),
             ),
             ListTile(
-              leading: const Icon(Icons.date_range_outlined),
+              leading: const Icon(PhosphorIconsDuotone.calendarBlank),
               title: const Text('未来一周',
                   style: TextStyle(fontWeight: FontWeight.w600)),
               subtitle: const Text('连续 7 天，每天一份专属计划',
@@ -197,7 +212,7 @@ class _DietPageState extends ConsumerState<DietPage> {
               onTap: () => Navigator.pop(context, 'week'),
             ),
             ListTile(
-              leading: Icon(Icons.calendar_month_outlined,
+              leading: Icon(PhosphorIconsDuotone.calendarBlank,
                   color: Theme.of(context).colorScheme.primary),
               title: const Text('一个月（周循环）',
                   style: TextStyle(fontWeight: FontWeight.w600)),
@@ -392,7 +407,7 @@ class _PlanCard extends ConsumerWidget {
                   const Spacer(),
                   if (p.totalKcal != null)
                     Text('${p.totalKcal!.round()} kcal',
-                        style: AppTheme.bigNumber(cs.primary, size: 18)),
+                        style: AppTheme.bigNumber(cs.primary, size: 20)),
                 ],
               ),
               const SizedBox(height: 10),
@@ -450,7 +465,7 @@ class _PlanDetail extends StatelessWidget {
             const Spacer(),
             if (plan.totalKcal != null)
               Text('${plan.totalKcal!.round()} kcal',
-                  style: AppTheme.bigNumber(cs.primary, size: 22)),
+                  style: AppTheme.bigNumber(cs.primary, size: 20)),
           ],
         ),
         if (plan.waterMl != null)
@@ -541,7 +556,7 @@ class _PlanDetail extends StatelessWidget {
             Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Icon(Icons.warning_amber_outlined,
+                Icon(PhosphorIconsDuotone.warning,
                     size: 16, color: AppTheme.warnAmber),
                 const SizedBox(width: 6),
                 Expanded(

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:phosphor_flutter/phosphor_flutter.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:uuid/uuid.dart';
@@ -30,7 +31,10 @@ class _PetFormPageState extends ConsumerState<PetFormPage> {
   final _nameController = TextEditingController();
   final _breedController = TextEditingController();
   final _weightController = TextEditingController();
+  final _targetWeightController = TextEditingController();
   final _notesController = TextEditingController();
+  String _snap = '';
+  String _snapState = '';
 
   PetSpecies _species = PetSpecies.dog;
   PetGender _gender = PetGender.unknown;
@@ -57,6 +61,9 @@ class _PetFormPageState extends ConsumerState<PetFormPage> {
     final pet = await ref.read(petRepoProvider).getById(widget.existingId!);
     if (pet != null && mounted) {
       _nameController.text = pet.name;
+      if (pet.targetWeight != null) {
+        _targetWeightController.text = pet.targetWeight!.toStringAsFixed(1);
+      }
       _breedController.text = pet.breed ?? '';
       _notesController.text = pet.notes ?? '';
       setState(() {
@@ -68,14 +75,28 @@ class _PetFormPageState extends ConsumerState<PetFormPage> {
         _avatarPath = pet.avatarPath;
         _loaded = true;
       });
+      _snap = _controllersSnapshot();
+      _snapState = _stateSnapshot();
     }
   }
+
+  String _controllersSnapshot() => FormExitGuard.snapshot([
+        _nameController,
+        _breedController,
+        _weightController,
+        _targetWeightController,
+        _notesController,
+      ]);
+
+  String _stateSnapshot() =>
+      '$_species|$_gender|$_neutered|$_birthday|$_adoptionDate|$_avatarPath';
 
   @override
   void dispose() {
     _nameController.dispose();
     _breedController.dispose();
     _weightController.dispose();
+    _targetWeightController.dispose();
     _notesController.dispose();
     super.dispose();
   }
@@ -88,18 +109,18 @@ class _PetFormPageState extends ConsumerState<PetFormPage> {
           mainAxisSize: MainAxisSize.min,
           children: [
             ListTile(
-              leading: const Icon(Icons.photo_camera_outlined),
+              leading: const Icon(PhosphorIconsDuotone.camera),
               title: const Text('拍照'),
               onTap: () => Navigator.pop(context, 'camera'),
             ),
             ListTile(
-              leading: const Icon(Icons.photo_outlined),
+              leading: const Icon(PhosphorIconsDuotone.image),
               title: const Text('从相册选择'),
               onTap: () => Navigator.pop(context, 'gallery'),
             ),
             if (_avatarPath != null)
               ListTile(
-                leading: const Icon(Icons.delete_outline),
+                leading: const Icon(PhosphorIconsDuotone.trashSimple),
                 title: const Text('移除头像'),
                 onTap: () => Navigator.pop(context, 'remove'),
               ),
@@ -129,6 +150,7 @@ class _PetFormPageState extends ConsumerState<PetFormPage> {
   }
 
   Future<void> _save() async {
+    if (_saving) return; // 防重入：异步期间重复点击不重复保存
     if (!_formKey.currentState!.validate()) return;
     if (_isEdit &&
         !await ensureWritable(ref, context, widget.existingId)) {
@@ -157,6 +179,7 @@ class _PetFormPageState extends ConsumerState<PetFormPage> {
         gender: _gender,
         neutered: _neutered,
         avatarPath: _avatarPath,
+        targetWeight: double.tryParse(_targetWeightController.text.trim()),
         notes:
             _notesController.text.trim().isEmpty ? null : _notesController.text.trim(),
         createdAt: existing?.createdAt ?? now,
@@ -183,15 +206,19 @@ class _PetFormPageState extends ConsumerState<PetFormPage> {
       }
 
       autoPushIfNeeded(ref, _isEdit ? widget.existingId : null);
-      // 重排生日/到家纪念日提醒。
-      final settings = ref.read(appSettingsProvider);
-      await NotificationService.syncPetReminders(
-        pet,
-        await ref.read(healthRepoProvider).getByPet(pet.id),
-        enabled: settings.reminderEnabled,
-        daysBefore: settings.reminderDaysBefore,
-      );
-      await rescheduleDailyDigest(ref.read);
+      // 重排生日/到家纪念日提醒——辅助链路，失败绝不阻塞保存收尾。
+      try {
+        final settings = ref.read(appSettingsProvider);
+        await NotificationService.syncPetReminders(
+          pet,
+          await ref.read(healthRepoProvider).getByPet(pet.id),
+          enabled: settings.reminderEnabled,
+          daysBefore: settings.reminderDaysBefore,
+        );
+      } catch (_) {}
+      try {
+        await rescheduleDailyDigest(ref.read);
+      } catch (_) {}
 
       if (mounted) {
         showAutoToast(context, _isEdit ? '已保存' : '${pet.name} 已加入家庭 🎉');
@@ -211,7 +238,10 @@ class _PetFormPageState extends ConsumerState<PetFormPage> {
     final cs = Theme.of(context).colorScheme;
     if (!_loaded) return Scaffold(body: loadingView);
 
-    return Scaffold(
+    return FormExitGuard(
+      dirty: () =>
+          _controllersSnapshot() != _snap || _stateSnapshot() != _snapState,
+      child: Scaffold(
       appBar: AppBar(
         title: Text(_isEdit ? '编辑档案' : '添加宠物'),
         actions: [
@@ -233,7 +263,7 @@ class _PetFormPageState extends ConsumerState<PetFormPage> {
                   children: [
                     PetAvatar(
                       path: _avatarPath,
-                      speciesIcon: Icons.pets,
+                      speciesIcon: PhosphorIconsDuotone.pawPrint,
                       size: 104,
                     ),
                     Positioned(
@@ -247,7 +277,7 @@ class _PetFormPageState extends ConsumerState<PetFormPage> {
                           shape: BoxShape.circle,
                           border: Border.all(color: cs.surface, width: 2),
                         ),
-                        child: const Icon(Icons.edit,
+                        child: const Icon(PhosphorIconsDuotone.pencilSimple,
                             size: 16, color: Colors.white),
                       ),
                     ),
@@ -280,11 +310,11 @@ class _PetFormPageState extends ConsumerState<PetFormPage> {
                     spacing: 8,
                     runSpacing: 8,
                     children: [
-                      (PetSpecies.dog, '狗', AppTheme.okGreen, Icons.pets),
+                      (PetSpecies.dog, '狗', AppTheme.okGreen, PhosphorIconsDuotone.pawPrint),
                       (PetSpecies.cat, '猫', AppTheme.warnAmber,
-                          Icons.pets_outlined),
+                          PhosphorIconsDuotone.pawPrint),
                       (PetSpecies.other, '其他', AppTheme.infoBlue,
-                          Icons.help_outline),
+                          PhosphorIconsDuotone.question),
                     ]
                         .map((e) => SelectChip(
                               e.$2,
@@ -383,6 +413,20 @@ class _PetFormPageState extends ConsumerState<PetFormPage> {
               ),
               const SizedBox(height: 12),
             ],
+            FormSection(
+              label: '目标体重（可选，体重曲线显示参考线）',
+              child: TextFormField(
+                controller: _targetWeightController,
+                keyboardType:
+                    const TextInputType.numberWithOptions(decimal: true),
+                decoration: const InputDecoration(
+                  labelText: '目标体重（kg）',
+                  hintText: '如 5.0',
+                ),
+                style: AppTheme.body(cs.onSurface),
+              ),
+            ),
+            const SizedBox(height: 12),
 
             FormSection(
               label: '备注（可选）',
@@ -410,6 +454,7 @@ class _PetFormPageState extends ConsumerState<PetFormPage> {
           ],
         ),
       ),
+    ),
     );
   }
 }
@@ -444,7 +489,7 @@ class _BreedField extends StatelessWidget {
         labelText: '品种',
         hintText: '${breeds.length}+ 常见品种，点此选择或搜索',
         suffixIcon: IconButton(
-          icon: const Icon(Icons.search),
+          icon: const Icon(PhosphorIconsDuotone.magnifyingGlass),
           onPressed: () => _openPicker(context),
         ),
       ),
@@ -500,11 +545,11 @@ class _BreedPickerSheetState extends State<_BreedPickerSheet> {
               onChanged: (v) => setState(() => _query = v),
               decoration: InputDecoration(
                 hintText: '搜索品种，如「可卡」「灵」',
-                prefixIcon: const Icon(Icons.search, size: 20),
+                prefixIcon: const Icon(PhosphorIconsDuotone.magnifyingGlass, size: 20),
                 suffixIcon: _query.isEmpty
                     ? null
                     : IconButton(
-                        icon: const Icon(Icons.close, size: 18),
+                        icon: const Icon(PhosphorIconsDuotone.x, size: 20),
                         onPressed: () {
                           _searchController.clear();
                           setState(() => _query = '');
@@ -519,7 +564,7 @@ class _BreedPickerSheetState extends State<_BreedPickerSheet> {
                 padding: const EdgeInsets.symmetric(vertical: 20),
                 child: Column(
                   children: [
-                    Icon(Icons.search_off, size: 40, color: cs.outline),
+                    Icon(PhosphorIconsDuotone.magnifyingGlass, size: 40, color: cs.outline),
                     const SizedBox(height: 8),
                     Text('库中没有找到「$query」',
                         style: AppTheme.subhead(cs.onSurfaceVariant)),
@@ -554,7 +599,7 @@ class _BreedPickerSheetState extends State<_BreedPickerSheet> {
                 width: double.infinity,
                 child: TextButton.icon(
                   onPressed: () => Navigator.pop(context, query),
-                  icon: const Icon(Icons.edit_outlined, size: 18),
+                  icon: const Icon(PhosphorIconsDuotone.pencilSimple, size: 20),
                   label: Text('不在库中？使用「$query」'),
                 ),
               ),
@@ -587,15 +632,15 @@ class _DateField extends StatelessWidget {
     final cs = Theme.of(context).colorScheme;
     return InkWell(
       onTap: onPick,
-      borderRadius: BorderRadius.circular(16),
+      borderRadius: BorderRadius.circular(AppTheme.cardRadius - 6),
       child: InputDecorator(
         decoration: InputDecoration(
           labelText: label,
           helperText: date == null ? hint : null,
           suffixIcon: date == null
-              ? const Icon(Icons.calendar_today_outlined, size: 20)
+              ? const Icon(PhosphorIconsDuotone.calendarBlank, size: 20)
               : IconButton(
-                  icon: const Icon(Icons.close, size: 18),
+                  icon: const Icon(PhosphorIconsDuotone.x, size: 20),
                   tooltip: '清除',
                   onPressed: onClear,
                 ),

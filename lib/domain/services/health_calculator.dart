@@ -128,6 +128,36 @@ class HealthCalculator {
 
   /// 品种典型体重区间文本（找不到返回 null）。
   static String? breedRangeLabel(Pet pet) => findBreed(pet.breed, pet.species)?.rangeLabel;
+
+  /// 体重异常波动预警（本地规则，不依赖 AI）：
+  /// 30 天窗口内体重记录 ≥2 条且首尾跌幅 >5% 或涨幅 >8% 时返回提示文案。
+  /// 成年猫狗短期体重骤变常与饮食/内分泌/寄生虫相关，值得提醒就医。
+  static String? weightAlert(List<HealthRecord> records, {DateTime? now}) {
+    final n = now ?? DateTime.now();
+    final windowStart = DateTime(n.year, n.month, n.day)
+        .subtract(const Duration(days: 30));
+    final weights = records
+        .where((r) =>
+            r.type == HealthRecordType.weight &&
+            r.value != null &&
+            !r.date.isBefore(windowStart))
+        .toList()
+      ..sort((a, b) => a.date.compareTo(b.date));
+    if (weights.length < 2) return null;
+    final first = weights.first.value!;
+    final last = weights.last.value!;
+    if (first <= 0) return null;
+    final delta = (last - first) / first;
+    if (delta <= -0.05) {
+      return '近 30 天体重下降 ${(delta * 100).abs().toStringAsFixed(1)}%，'
+          '建议关注食欲与精神状态，必要时就医检查';
+    }
+    if (delta >= 0.08) {
+      return '近 30 天体重上涨 ${(delta * 100).toStringAsFixed(1)}%，'
+          '注意控制食量与零食，避免超重';
+    }
+    return null;
+  }
 }
 
 /// 首页到期项视图模型。
@@ -172,7 +202,8 @@ List<DueItem> buildDueItems(
     // 生日之外的到期项只显示未来 60 天与已过期 30 天内的。
     if (days > 60 || days < -30) continue;
     items.add(DueItem(
-      title: '${type.label}到期',
+      // 副行已带「M月D日 到期」，标题不重复"到期"二字。
+      title: type.label,
       date: due,
       daysLeft: days,
       kind: type.name,

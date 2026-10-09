@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:phosphor_flutter/phosphor_flutter.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -41,7 +42,7 @@ class PetDetailPage extends ConsumerWidget {
         title: Text(p0.name),
         actions: [
           IconButton(
-            icon: const Icon(Icons.edit_outlined),
+            icon: const Icon(PhosphorIconsDuotone.pencilSimple),
             tooltip: '编辑档案',
             onPressed: () => context.push('/pet/${p0.id}/edit'),
           ),
@@ -62,7 +63,7 @@ class PetDetailPage extends ConsumerWidget {
               PetAvatar(
                 path: p0.avatarPath,
                 speciesIcon:
-                    p0.species == PetSpecies.cat ? Icons.pets : Icons.pets,
+                    p0.species == PetSpecies.cat ? PhosphorIconsDuotone.pawPrint : PhosphorIconsDuotone.pawPrint,
                 size: 84,
               ),
               const SizedBox(width: 18),
@@ -130,36 +131,36 @@ class PetDetailPage extends ConsumerWidget {
             child: Column(
               children: [
                 ListTile(
-                  leading: const Icon(Icons.monitor_heart_outlined),
+                  leading: const Icon(PhosphorIconsDuotone.heartbeat),
                   title: Text('健康记录',
                       style: AppTheme.cardTitle(cs.onSurface)),
                   subtitle: Text('体重 / 疫苗 / 驱虫 / 就诊',
                       style: AppTheme.footnote(cs.onSurfaceVariant)),
-                  trailing: const Icon(Icons.chevron_right),
+                  trailing: const Icon(PhosphorIconsDuotone.caretRight),
                   onTap: () {
                     ref.read(currentPetIdProvider.notifier).select(petId);
                     context.push('/health');
                   },
                 ),
                 ListTile(
-                  leading: const Icon(Icons.restaurant_outlined),
+                  leading: const Icon(PhosphorIconsDuotone.bowlFood),
                   title: Text('饮食与喂食计划',
                       style: AppTheme.cardTitle(cs.onSurface)),
                   subtitle: Text('偏好设置 + AI 计划',
                       style: AppTheme.footnote(cs.onSurfaceVariant)),
-                  trailing: const Icon(Icons.chevron_right),
+                  trailing: const Icon(PhosphorIconsDuotone.caretRight),
                   onTap: () {
                     ref.read(currentPetIdProvider.notifier).select(petId);
                     context.push('/diet');
                   },
                 ),
                 ListTile(
-                  leading: const Icon(Icons.photo_camera_back_outlined),
+                  leading: const Icon(PhosphorIconsDuotone.camera),
                   title:
                       Text('时刻', style: AppTheme.cardTitle(cs.onSurface)),
                   subtitle: Text('照片时间线',
                       style: AppTheme.footnote(cs.onSurfaceVariant)),
-                  trailing: const Icon(Icons.chevron_right),
+                  trailing: const Icon(PhosphorIconsDuotone.caretRight),
                   onTap: () => context.go('/timeline'),
                 ),
               ],
@@ -202,8 +203,18 @@ class PetDetailPage extends ConsumerWidget {
           ),
         );
         if (confirmed == true) {
-          await NotificationService.cancelPet(pet.id);
+          try {
+            await NotificationService.cancelPet(pet.id);
+          } catch (_) {} // 通知取消失败不阻塞删除
           await ref.read(petRepoProvider).hardDelete(pet.id);
+          // 清理家庭绑定与本地密钥：防止下次同步把宠物从云端拉回来。
+          try {
+            final space = await ref.read(cloudSpaceRepoProvider).getByPet(pet.id);
+            if (space != null) {
+              await ref.read(spaceSyncProvider).leaveSpace(space);
+            }
+            await rescheduleDailyDigest(ref.read);
+          } catch (_) {}
           if (context.mounted) {
             showAutoToast(context, '已删除');
             context.go('/home');

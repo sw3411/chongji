@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="launch_bg_light">#FFF7F5F2</color>
+    <!-- 深色底色声明（实际值在 values-night 覆盖；此处兜底防 lint MissingDefaultResource） -->
+    <color name="launch_bg_dark">#FF171B18</color>
+</resources>

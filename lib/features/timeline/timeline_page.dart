@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:phosphor_flutter/phosphor_flutter.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_staggered_grid_view/flutter_staggered_grid_view.dart';
 import 'package:go_router/go_router.dart';
@@ -28,6 +29,9 @@ class _TimelinePageState extends ConsumerState<TimelinePage> {
   final _scrollController = ScrollController();
   int _limit = _pageSize;
   bool _loadingMore = false;
+
+  /// 类型筛选（null = 全部）。只列出有记录的类型，点不出空结果。
+  MomentType? _filter;
 
   @override
   void initState() {
@@ -81,8 +85,12 @@ class _TimelinePageState extends ConsumerState<TimelinePage> {
         ref.watch(allMomentsProvider).valueOrNull ?? const <Moment>[];
     final pets = ref.watch(petsProvider).valueOrNull ?? const <Pet>[];
     final sorted = [...moments]..sort((a, b) => b.date.compareTo(a.date));
-    final visible = sorted.take(_limit).toList();
-    final hasMore = _limit < sorted.length;
+    // 有数据的类型集合：筛选条只显示这些，保证点按必有内容。
+    final presentTypes = {for (final m in sorted) m.type};
+    final filtered =
+        _filter == null ? sorted : sorted.where((m) => m.type == _filter).toList();
+    final visible = filtered.take(_limit).toList();
+    final hasMore = _limit < filtered.length;
     final groups = _groupMonths(visible);
 
     String petName(String id) {
@@ -98,11 +106,11 @@ class _TimelinePageState extends ConsumerState<TimelinePage> {
       floatingActionButton: FloatingActionButton(
         onPressed: () => context.push('/moment/new'),
         tooltip: '记录时刻',
-        child: const Icon(Icons.add),
+        child: const Icon(PhosphorIconsDuotone.plus),
       ),
       body: sorted.isEmpty
           ? EmptyView(
-              icon: Icons.photo_camera_back_outlined,
+              icon: PhosphorIconsDuotone.camera,
               title: '还没有时刻',
               subtitle: '生日、游玩、美容、纪念日…\n用照片记录值得纪念的日子 📸',
               action: FilledButton(
@@ -116,6 +124,40 @@ class _TimelinePageState extends ConsumerState<TimelinePage> {
                 controller: _scrollController,
                 physics: const AlwaysScrollableScrollPhysics(),
                 slivers: [
+                  // 类型筛选条：全部 + 有记录的类型。
+                  if (presentTypes.length > 1 || _filter != null)
+                    SliverToBoxAdapter(
+                      child: SizedBox(
+                        height: 52,
+                        child: ListView(
+                          scrollDirection: Axis.horizontal,
+                          padding: const EdgeInsets.fromLTRB(16, 6, 16, 6),
+                          children: [
+                            SelectChip(
+                              '全部',
+                              selected: _filter == null,
+                              onSelected: (_) => setState(() {
+                                _filter = null;
+                                _limit = _pageSize;
+                              }),
+                            ),
+                            const SizedBox(width: 8),
+                            for (final t in MomentType.values)
+                              if (presentTypes.contains(t)) ...[
+                                SelectChip(
+                                  t.label,
+                                  selected: _filter == t,
+                                  onSelected: (_) => setState(() {
+                                    _filter = t;
+                                    _limit = _pageSize;
+                                  }),
+                                ),
+                                const SizedBox(width: 8),
+                              ],
+                          ],
+                        ),
+                      ),
+                    ),
                   for (final (label, items) in groups) ...[
                     SliverPersistentHeader(
                       pinned: true,
@@ -128,6 +170,7 @@ class _TimelinePageState extends ConsumerState<TimelinePage> {
                         mainAxisSpacing: 12,
                         childCount: items.length,
                         itemBuilder: (context, i) => _MomentCell(
+                          entranceIndex: i,
                           moment: items[i],
                           petName: petName(items[i].petId),
                         ),
@@ -204,7 +247,7 @@ class _LoadMoreCell extends StatelessWidget {
         height: 48,
         decoration: BoxDecoration(
           color: cs.surfaceContainerHighest.withValues(alpha: 0.4),
-          borderRadius: BorderRadius.circular(12),
+          borderRadius: BorderRadius.circular(10),
         ),
         child: Center(
           child: loading
@@ -221,19 +264,54 @@ class _LoadMoreCell extends StatelessWidget {
 }
 
 /// 瀑布流单卡：封面图随内容自然高度（单列大图流）。
-class _MomentCell extends StatelessWidget {
-  const _MomentCell({required this.moment, required this.petName});
+/// 已播放入场动画的时刻 id（滚动回收重建时不重播）。
+final _entrancePlayed = <String>{};
+
+class _MomentCell extends StatefulWidget {
+  const _MomentCell({
+    required this.moment,
+    required this.petName,
+    this.entranceIndex = 0,
+  });
 
   final Moment moment;
   final String petName;
 
+  /// 页内序号（驱动首屏交错节奏）。
+  final int entranceIndex;
+
+  @override
+  State<_MomentCell> createState() => _MomentCellState();
+}
+
+class _MomentCellState extends State<_MomentCell> {
+  bool _shown = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final id = widget.moment.id;
+    if (_entrancePlayed.contains(id)) {
+      _shown = true; // 滚动回来的旧项：直接就位不重播。
+    } else {
+      _entrancePlayed.add(id);
+      Future.delayed(
+          Duration(milliseconds: 45 * widget.entranceIndex.clamp(0, 7)), () {
+        if (mounted) setState(() => _shown = true);
+      });
+    }
+  }
+
+  Moment get moment => widget.moment;
+  String get petName => widget.petName;
+
   static IconData _iconOf(MomentType type) => switch (type) {
-        MomentType.birthday => Icons.cake,
-        MomentType.outing => Icons.park,
-        MomentType.grooming => Icons.content_cut,
-        MomentType.adoption => Icons.home,
-        MomentType.anniversary => Icons.favorite,
-        MomentType.custom => Icons.pets,
+        MomentType.birthday => PhosphorIconsDuotone.cake,
+        MomentType.outing => PhosphorIconsDuotone.tree,
+        MomentType.grooming => PhosphorIconsDuotone.scissors,
+        MomentType.adoption => PhosphorIconsDuotone.house,
+        MomentType.anniversary => PhosphorIconsDuotone.heart,
+        MomentType.custom => PhosphorIconsDuotone.pawPrint,
       };
 
   @override
@@ -242,10 +320,22 @@ class _MomentCell extends StatelessWidget {
     final color = momentTypeColor(moment.type);
     final photos = moment.imagePaths;
 
-    return Card(
-      clipBehavior: Clip.antiAlias,
-      child: GestureDetector(
-        onTap: () => context.push('/moment/${moment.id}/detail'),
+    // 首次入场：淡入 + 14px 上浮（交错 45ms/项，克制不喧宾）。
+    return TweenAnimationBuilder<double>(
+      tween: Tween(begin: 0, end: _shown ? 1 : 0),
+      duration: const Duration(milliseconds: 280),
+      curve: Curves.easeOutCubic,
+      builder: (context, t, child) => Opacity(
+        opacity: t,
+        child: Transform.translate(
+          offset: Offset(0, 14 * (1 - t)),
+          child: child,
+        ),
+      ),
+      child: Card(
+        clipBehavior: Clip.antiAlias,
+        child: GestureDetector(
+          onTap: () => context.push('/moment/${moment.id}/detail'),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -266,12 +356,12 @@ class _MomentCell extends StatelessWidget {
                             horizontal: 7, vertical: 3),
                         decoration: BoxDecoration(
                           color: Colors.black54,
-                          borderRadius: BorderRadius.circular(12),
+                          borderRadius: BorderRadius.circular(10),
                         ),
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            const Icon(Icons.photo_library_outlined,
+                            const Icon(PhosphorIconsDuotone.images,
                                 size: 11, color: Colors.white),
                             const SizedBox(width: 3),
                             Text('${photos.length}',
@@ -347,6 +437,7 @@ class _MomentCell extends StatelessWidget {
           ],
         ),
       ),
+      ),
     );
   }
 }
@@ -362,7 +453,7 @@ class _CoverImage extends StatelessWidget {
     final placeholder = Container(
       height: 160,
       color: Theme.of(context).colorScheme.surfaceContainerHighest,
-      child: const Icon(Icons.image_outlined),
+      child: const Icon(PhosphorIconsDuotone.image),
     );
     if (!ImageStore.exists(path)) return placeholder;
     // 单列大图：按屏宽解码，高度随比例但封顶 1.6 倍屏宽，避免长图刷屏。

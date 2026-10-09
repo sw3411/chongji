@@ -25,6 +25,8 @@ part 'app_database.g.dart';
   DietProfiles,
   MealPlans,
   CloudSpaces,
+  MedicationPlans,
+  MedicationLogs,
   ChatSessions,
   Settings,
 ])
@@ -33,7 +35,7 @@ class AppDatabase extends _$AppDatabase {
       : super(executor ?? driftDatabase(name: 'chongji'));
 
   @override
-  int get schemaVersion => 4;
+  int get schemaVersion => 6;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -57,12 +59,23 @@ class AppDatabase extends _$AppDatabase {
             // v4：AI 对话会话持久化。
             await m.createTable(chatSessions);
           }
+          if (from <= 4) {
+            // v5：家庭云同步——本机设备标识列。
+            await m.addColumn(cloudSpaces, cloudSpaces.deviceId);
+          }
+          if (from <= 5) {
+            // v6：目标体重 + 用药计划与打卡。
+            await m.addColumn(pets, pets.targetWeight);
+            await m.createTable(medicationPlans);
+            await m.createTable(medicationLogs);
+          }
         },
       );
 
   // ---------- 行 → 领域对象 ----------
 
   static Pet toPet(PetRow r) => Pet(
+        targetWeight: r.targetWeight,
         id: r.id,
         name: r.name,
         species: PetSpecies.fromName(r.species),
@@ -79,6 +92,7 @@ class AppDatabase extends _$AppDatabase {
       );
 
   static PetsCompanion toPetsCompanion(Pet p) => PetsCompanion(
+        targetWeight: Value(p.targetWeight),
         id: Value(p.id),
         name: Value(p.name),
         species: Value(p.species.name),
@@ -291,6 +305,7 @@ class AppDatabase extends _$AppDatabase {
   }
 
   static CloudSpace toCloudSpace(CloudSpaceRow r) => CloudSpace(
+        deviceId: r.deviceId,
         petId: r.petId,
         code: r.code,
         endpoint: r.endpoint,
@@ -312,6 +327,7 @@ class AppDatabase extends _$AppDatabase {
         bucket: Value(s.bucket),
         role: Value(s.role),
         memberName: Value(s.memberName),
+        deviceId: Value(s.deviceId),
         accessKey: Value(s.accessKey),
         secretKey: Value(s.secretKey),
         lastVersion: Value(s.lastVersion),

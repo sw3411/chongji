@@ -7,6 +7,7 @@ class CloudSpace {
     required this.bucket,
     required this.role,
     required this.memberName,
+    this.deviceId = '',
     this.accessKey = '',
     this.secretKey = '',
     this.lastVersion = 0,
@@ -26,6 +27,9 @@ class CloudSpace {
   /// 我的角色：manage / edit / view。
   final String role;
   final String memberName;
+
+  /// 本机设备标识（家庭身份；成员表按此匹配）。
+  final String deviceId;
   final String accessKey;
   final String secretKey;
   final int lastVersion;
@@ -34,6 +38,13 @@ class CloudSpace {
 
   bool get canWrite => role == 'manage' || role == 'edit';
   bool get canManage => role == 'manage';
+
+  /// 家庭角色语义：主人 / 成员 / 只读。
+  String get familyRoleLabel => switch (role) {
+        'manage' => '主人',
+        'edit' => '成员',
+        _ => '只读',
+      };
   bool get hasCredentials => accessKey.isNotEmpty && secretKey.isNotEmpty;
 
   String get roleLabel => switch (role) {
@@ -45,6 +56,7 @@ class CloudSpace {
   CloudSpace copyWith({
     String? role,
     String? memberName,
+    String? deviceId,
     String? accessKey,
     String? secretKey,
     int? lastVersion,
@@ -57,6 +69,7 @@ class CloudSpace {
         bucket: bucket,
         role: role ?? this.role,
         memberName: memberName ?? this.memberName,
+        deviceId: deviceId ?? this.deviceId,
         accessKey: accessKey ?? this.accessKey,
         secretKey: secretKey ?? this.secretKey,
         lastVersion: lastVersion ?? this.lastVersion,

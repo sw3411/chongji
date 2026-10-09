@@ -38,8 +38,8 @@ class _CenterButtonState extends State<_CenterButton> {
                       style: Theme.of(sheetContext).textTheme.titleMedium),
                 ),
                 ListTile(
-                  leading: const Icon(PhosphorIconsDuotone.firstAidKit,
-                      size: 24, color: AppTheme.green),
+                  leading: Icon(PhosphorIconsDuotone.firstAidKit,
+                      size: 24, color: sheetContext.palette.accentText),
                   title: const Text('健康记录',
                       style: TextStyle(fontWeight: FontWeight.w600)),
                   subtitle: const Text('体重 / 疫苗 / 驱虫 / 就诊',
@@ -50,8 +50,8 @@ class _CenterButtonState extends State<_CenterButton> {
                   },
                 ),
                 ListTile(
-                  leading: const Icon(PhosphorIconsDuotone.camera,
-                      size: 24, color: AppTheme.green),
+                  leading: Icon(PhosphorIconsDuotone.camera,
+                      size: 24, color: sheetContext.palette.accentText),
                   title: const Text('时刻',
                       style: TextStyle(fontWeight: FontWeight.w600)),
                   subtitle: const Text('游玩 / 美容 / 生日，带照片',
@@ -62,8 +62,8 @@ class _CenterButtonState extends State<_CenterButton> {
                   },
                 ),
                 ListTile(
-                  leading: const Icon(PhosphorIconsDuotone.coins,
-                      size: 24, color: AppTheme.green),
+                  leading: Icon(PhosphorIconsDuotone.coins,
+                      size: 24, color: sheetContext.palette.accentText),
                   title: const Text('消费',
                       style: TextStyle(fontWeight: FontWeight.w600)),
                   subtitle: const Text('为它花的每一笔',
@@ -98,26 +98,44 @@ class _CenterButtonState extends State<_CenterButton> {
           duration: Motion.fast,
           curve: Curves.easeOutBack,
           scale: _pressed ? 0.88 : 1.0,
-          child: Container(
-            width: 44,
-            height: 44,
-            decoration: BoxDecoration(
-              gradient: const LinearGradient(
-                colors: AppTheme.primaryGradient,
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-              ),
-              shape: BoxShape.circle,
-              boxShadow: [
-                BoxShadow(
-                  color: AppTheme.green.withValues(alpha: 0.30),
-                  blurRadius: 10,
-                  offset: const Offset(0, 4),
+          child: Stack(
+            alignment: Alignment.center,
+            clipBehavior: Clip.none,
+            children: [
+              // 按压光晕：常态收敛，按下时扩出的一圈呼吸绿环。
+              AnimatedContainer(
+                duration: Motion.normal,
+                curve: Motion.curve,
+                width: _pressed ? 56 : 44,
+                height: _pressed ? 56 : 44,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: AppTheme.green
+                      .withValues(alpha: _pressed ? 0.20 : 0.0),
                 ),
-              ],
-            ),
-            child: const Icon(PhosphorIconsBold.pawPrint,
-                color: Colors.white, size: 21),
+              ),
+              Container(
+                width: 44,
+                height: 44,
+                decoration: BoxDecoration(
+                  gradient: const LinearGradient(
+                    colors: AppTheme.primaryGradient,
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                  ),
+                  shape: BoxShape.circle,
+                  boxShadow: [
+                    BoxShadow(
+                      color: AppTheme.green.withValues(alpha: 0.30),
+                      blurRadius: 10,
+                      offset: const Offset(0, 4),
+                    ),
+                  ],
+                ),
+                child: const Icon(PhosphorIconsBold.pawPrint,
+                    color: Colors.white, size: 20),
+              ),
+            ],
           ),
         ),
       ),
@@ -170,7 +188,7 @@ class AppShell extends StatelessWidget {
                       : null,
                   child: Icon(
                     selected ? iconFill : icon,
-                    size: 21,
+                    size: 20,
                     color: selected ? cs.primary : cs.onSurfaceVariant,
                   ),
                 ),
@@ -200,15 +218,32 @@ class AppShell extends StatelessWidget {
         minimum: const EdgeInsets.fromLTRB(14, 0, 14, 10),
         child: ClipRRect(
           borderRadius: BorderRadius.circular(20),
-          // 毛玻璃：背景模糊 + 半透明表面 + 发丝描边。
+          // 液态玻璃（iOS 风格）：模糊 + 饱和度增强（底色透过来更鲜艳）
+          // + 顶部镜面高光 + 轻投影悬浮。
           child: BackdropFilter(
-            filter: ImageFilter.blur(sigmaX: 22, sigmaY: 22),
+            // 模糊 + 1.12 倍饱和度（液态玻璃的"底色更鲜艳"观感）。
+            filter: ImageFilter.compose(
+              outer: ImageFilter.blur(sigmaX: 28, sigmaY: 28),
+              inner: const ColorFilter.matrix([
+                0.9155, 0.0480, 0.0365, 0, 0, //
+                0.0480, 0.9155, 0.0365, 0, 0, //
+                0.0480, 0.0365, 0.9030, 0, 0, //
+                0, 0, 0, 1, 0,
+              ]),
+            ),
             child: Container(
               height: 60,
               decoration: BoxDecoration(
                 color: AppTheme.glassSurface(dark),
                 borderRadius: BorderRadius.circular(20),
                 border: Border.all(color: AppTheme.glassBorder(dark)),
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.14),
+                    blurRadius: 24,
+                    offset: const Offset(0, 8),
+                  ),
+                ],
               ),
               child: Row(
                 children: [

@@ -21,31 +21,73 @@ import 'tos_client.dart';
 enum SyncOutcome { upToDate, pulled, pushed }
 
 /// 空间成员（角色由客户端遵循 + manifest 审计兜底）。
+/// 家庭模型：deviceId 是成员身份主键（本机稳定标识），name 仅展示。
 class SpaceMember {
-  SpaceMember({required this.name, required this.role, this.addedAt});
+  SpaceMember({
+    required this.name,
+    required this.role,
+    this.deviceId = '',
+    this.addedAt,
+  });
 
   final String name;
 
-  /// manage / edit / view
+  /// manage=主人 / edit=成员 / view=只读
   final String role;
+  final String deviceId;
   final DateTime? addedAt;
 
   factory SpaceMember.fromJson(Map<String, dynamic> json) => SpaceMember(
         name: json['name'] as String,
         role: json['role'] as String? ?? 'view',
+        deviceId: json['deviceId'] as String? ?? '',
         addedAt: json['addedAt'] == null
             ? null
             : DateTime.parse(json['addedAt'] as String),
       );
 
-  Map<String, dynamic> toJson() =>
-      {'name': name, 'role': role, 'addedAt': addedAt?.toIso8601String()};
+  Map<String, dynamic> toJson() => {
+        'name': name,
+        'role': role,
+        if (deviceId.isNotEmpty) 'deviceId': deviceId,
+        'addedAt': addedAt?.toIso8601String(),
+      };
 
   String get roleLabel => switch (role) {
-        'manage' => '管理',
-        'edit' => '编辑',
-        _ => '查看',
+        'manage' => '主人',
+        'edit' => '成员',
+        _ => '只读',
       };
+}
+
+/// 成员表合并（deviceId 优先匹配、无 deviceId 旧记录按 name 兜底）：
+/// 加入者把自己登记进去；已在表内且无变化则原样返回。
+List<SpaceMember> mergeMember(
+  List<SpaceMember> members,
+  SpaceMember self,
+) {
+  final i = members.indexWhere((m) =>
+      (m.deviceId.isNotEmpty && m.deviceId == self.deviceId) ||
+      (m.deviceId.isEmpty && m.name == self.name));
+  if (i < 0) return [...members, self];
+  final old = members[i];
+  if (old.role == self.role &&
+      old.name == self.name &&
+      old.deviceId == self.deviceId) {
+    return members;
+  }
+  return [
+    for (var k = 0; k < members.length; k++)
+      k == i
+          ? SpaceMember(
+              name: self.name,
+              role: self.role,
+              deviceId:
+                  self.deviceId.isNotEmpty ? self.deviceId : old.deviceId,
+              addedAt: old.addedAt ?? self.addedAt,
+            )
+          : members[k],
+  ];
 }
 
 /// 空间元数据（manifest.enc，用 dataKey 加密）。
@@ -58,6 +100,9 @@ class SpaceManifest {
     required this.updatedAt,
     required this.updatedBy,
     required this.members,
+    this.ownerId = '',
+    this.accessKey = '',
+    this.secretKey = '',
   });
 
   final String code;
@@ -67,6 +112,15 @@ class SpaceManifest {
   final DateTime updatedAt;
   final String updatedBy;
   final List<SpaceMember> members;
+
+  /// 主人的 deviceId；空 = 旧空间（尚未升级家庭模型）。
+  final String ownerId;
+
+  /// 主人预置的写入凭证（家庭内加密共享，成员凭码加入后自动获得写权限）。
+  final String accessKey;
+  final String secretKey;
+
+  bool get hasCredentials => accessKey.isNotEmpty && secretKey.isNotEmpty;
 
   factory SpaceManifest.fromJson(Map<String, dynamic> json) => SpaceManifest(
         code: json['code'] as String,
@@ -79,6 +133,9 @@ class SpaceManifest {
             .whereType<Map<String, dynamic>>()
             .map(SpaceMember.fromJson)
             .toList(),
+        ownerId: json['ownerId'] as String? ?? '',
+        accessKey: json['ak'] as String? ?? '',
+        secretKey: json['sk'] as String? ?? '',
       );
 
   Map<String, dynamic> toJson() => {
@@ -89,6 +146,9 @@ class SpaceManifest {
         'updatedAt': updatedAt.toIso8601String(),
         'updatedBy': updatedBy,
         'members': members.map((m) => m.toJson()).toList(),
+        if (ownerId.isNotEmpty) 'ownerId': ownerId,
+        if (accessKey.isNotEmpty) 'ak': accessKey,
+        if (secretKey.isNotEmpty) 'sk': secretKey,
       };
 
   SpaceManifest copyWith({
@@ -96,8 +156,10 @@ class SpaceManifest {
     DateTime? updatedAt,
     String? updatedBy,
     List<SpaceMember>? members,
-  }) =>
-      SpaceManifest(
+    String? ownerId,
+    String? accessKey,
+    String? secretKey,
+  }) => SpaceManifest(
         code: code,
         petId: petId,
         petName: petName,
@@ -105,6 +167,9 @@ class SpaceManifest {
         updatedAt: updatedAt ?? this.updatedAt,
         updatedBy: updatedBy ?? this.updatedBy,
         members: members ?? this.members,
+        ownerId: ownerId ?? this.ownerId,
+        accessKey: accessKey ?? this.accessKey,
+        secretKey: secretKey ?? this.secretKey,
       );
 }
 
@@ -215,8 +280,16 @@ class SpaceSync {
       version: 1,
       updatedAt: DateTime.now(),
       updatedBy: space.memberName,
+      ownerId: space.deviceId,
+      accessKey: space.accessKey,
+      secretKey: space.secretKey,
       members: [
-        SpaceMember(name: space.memberName, role: 'manage', addedAt: DateTime.now()),
+        SpaceMember(
+          name: space.memberName,
+          role: 'manage',
+          deviceId: space.deviceId,
+          addedAt: DateTime.now(),
+        ),
       ],
     );
     final client = _clientOf(space);
@@ -231,6 +304,7 @@ class SpaceSync {
       bucket: space.bucket,
       role: 'manage',
       memberName: space.memberName,
+      deviceId: space.deviceId,
       accessKey: space.accessKey,
       secretKey: space.secretKey,
       lastVersion: manifest.version,
@@ -250,6 +324,7 @@ class SpaceSync {
     required String passphrase,
     required String memberName,
     required String role,
+    String deviceId = '',
     String accessKey = '',
     String secretKey = '',
   }) async {
@@ -275,6 +350,7 @@ class SpaceSync {
       bucket: bucket,
       role: role,
       memberName: memberName,
+      deviceId: deviceId,
       accessKey: accessKey,
       secretKey: secretKey,
       lastVersion: manifest.version,
@@ -282,6 +358,90 @@ class SpaceSync {
       createdAt: DateTime.now(),
     ));
     return petId;
+  }
+
+  /// 凭邀请码加入家庭：邀请串自带 endpoint/bucket/暗号/密码，
+  /// 解锁后从 manifest 取主人预置的写入凭证——家人无需填任何服务器信息。
+  /// 加入即自动登记成员表（推送 manifest）。
+  Future<String> joinFamily({
+    required String invite,
+    required String memberName,
+    required String deviceId,
+  }) async {
+    final inv = parseInvite(invite);
+    if (inv == null) throw TosException('邀请码不正确，请完整复制后再试');
+    final anon = TosClient(
+        endpoint: inv.endpoint, bucket: inv.bucket, accessKey: '', secretKey: '');
+    final SecretKey dataKey;
+    try {
+      dataKey = await unlockKeyring(anon, inv.code, inv.passphrase);
+    } on SpaceAuthException {
+      throw TosException('家庭密码不正确：请复制主人「邀请家人」面板里最新的邀请码');
+    }
+    final manifest = await fetchManifest(anon, inv.code, dataKey);
+    if (manifest.petId.isEmpty) throw TosException('家庭数据不完整');
+    final ak = manifest.accessKey;
+    final sk = manifest.secretKey;
+    if (ak.isEmpty || sk.isEmpty) {
+      throw TosException('该家庭由旧版云空间创建，请主人打开「家庭与同步」升级后再邀请');
+    }
+    final petId = await joinSpace(
+      endpoint: inv.endpoint,
+      bucket: inv.bucket,
+      code: inv.code,
+      passphrase: inv.passphrase,
+      memberName: memberName,
+      role: 'edit',
+      deviceId: deviceId,
+      accessKey: ak,
+      secretKey: sk,
+    );
+    // 自登记进成员表（幂等：已在表中则不重复推）。
+    try {
+      final space = await _spaces.getByPet(petId);
+      if (space != null) {
+        final client = _clientOf(space);
+        final m = await fetchManifest(client, space.code, dataKey);
+        final merged = mergeMember(m.members,
+            SpaceMember(name: memberName, role: 'edit', deviceId: deviceId, addedAt: DateTime.now()));
+        if (!identical(merged, m.members)) {
+          final next = m.copyWith(
+            version: m.version + 1,
+            updatedAt: DateTime.now(),
+            updatedBy: memberName,
+            members: merged,
+          );
+          await client.put(manifestObjectKey(space.code),
+              await SpaceCrypto.encryptJson(dataKey, next.toJson()));
+          await _spaces.updateSynced(petId, next.version);
+        }
+      }
+    } catch (_) {} // 登记失败不阻塞加入，后续同步会再尝试
+    return petId;
+  }
+
+  /// 旧空间升级为家庭：主人把 ownerId/写入凭证补进 manifest（懒升级）。
+  Future<void> upgradeToFamily(CloudSpace space) async {
+    if (!space.canManage) throw TosException('只有主人可以升级');
+    if (!space.hasCredentials) throw TosException('本机缺少写入密钥');
+    final dataKey = await loadDataKey(space.code);
+    if (dataKey == null) throw SpaceAuthException('本机空间密钥丢失');
+    final client = _clientOf(space);
+    final m = await fetchManifest(client, space.code, dataKey);
+    final self = SpaceMember(
+        name: space.memberName, role: 'manage', deviceId: space.deviceId);
+    final next = m.copyWith(
+      version: m.version + 1,
+      updatedAt: DateTime.now(),
+      updatedBy: space.memberName,
+      ownerId: space.deviceId,
+      accessKey: space.accessKey,
+      secretKey: space.secretKey,
+      members: mergeMember(m.members, self),
+    );
+    await client.put(manifestObjectKey(space.code),
+        await SpaceCrypto.encryptJson(dataKey, next.toJson()));
+    await _spaces.updateSynced(space.petId, next.version);
   }
 
   // ---------- keyring / manifest ----------
@@ -663,4 +823,42 @@ Future<String> applySnapshotIn(
     }
   }
   return remotePet.id;
+}
+
+// ---------- 家庭邀请码（纯函数，可单测） ----------
+
+/// 邀请码 = "CJINV1-" + base64url(json{e,b,c,p})：
+/// e=endpoint b=bucket c=家庭暗号 p=家庭密码。家人粘贴即可加入，
+/// 无需再手填任何服务器信息。
+String buildInvite({
+  required String endpoint,
+  required String bucket,
+  required String code,
+  required String passphrase,
+}) {
+  final raw = jsonEncode({'e': endpoint, 'b': bucket, 'c': code, 'p': passphrase});
+  final b64 = base64Url.encode(utf8.encode(raw)).replaceAll('=', '');
+  return 'CJINV1-$b64';
+}
+
+/// 解析邀请码；不是家庭邀请串则返回 null（可能是裸暗号，走手动路径）。
+({String endpoint, String bucket, String code, String passphrase})?
+    parseInvite(String text) {
+  final t = text.trim();
+  final i = t.indexOf('CJINV1-');
+  if (i < 0) return null;
+  var b64 = t.substring(i + 'CJINV1-'.length).split(RegExp(r'[^A-Za-z0-9_-]')).first;
+  b64 += '=' * ((4 - b64.length % 4) % 4);
+  try {
+    final m = jsonDecode(utf8.decode(base64Url.decode(b64)))
+        as Map<String, dynamic>;
+    final e = m['e'] as String? ?? '';
+    final b = m['b'] as String? ?? '';
+    final c = m['c'] as String? ?? '';
+    final p = m['p'] as String? ?? '';
+    if (e.isEmpty || b.isEmpty || c.isEmpty || p.isEmpty) return null;
+    return (endpoint: e, bucket: b, code: c, passphrase: p);
+  } catch (_) {
+    return null;
+  }
 }

@@ -1,11 +1,28 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:phosphor_flutter/phosphor_flutter.dart';
 
 import '../../app/providers.dart';
 import '../../app/theme.dart';
 import '../../core/ai/ai_client.dart';
 import '../../core/ai/ai_config.dart';
 import '../../shared/widgets/common.dart';
+
+/// 常用 OpenAI 兼容服务商预设：点一下填好地址与模型，只剩 Key 要填。
+class _AiPreset {
+  const _AiPreset(this.name, this.url, this.model);
+  final String name;
+  final String url;
+  final String model;
+}
+
+const _aiPresets = [
+  _AiPreset('DeepSeek', 'https://api.deepseek.com/v1', 'deepseek-chat'),
+  _AiPreset('智谱 GLM', 'https://open.bigmodel.cn/api/paas/v4', 'glm-4-flash'),
+  _AiPreset('OpenAI', 'https://api.openai.com/v1', 'gpt-4o-mini'),
+  _AiPreset('Ollama 本地', 'http://localhost:11434/v1', 'qwen2.5:7b'),
+];
 
 /// AI 设置：API 地址 / Key / 模型 + 测试连接。
 /// 兼容 OpenAI / DeepSeek / GLM / Ollama 等 OpenAI 兼容服务。
@@ -22,6 +39,7 @@ class _AiSettingsPageState extends ConsumerState<AiSettingsPage> {
   late final TextEditingController _model;
   bool _enabled = false;
   bool _testing = false;
+  String? _activePreset;
 
   @override
   void initState() {
@@ -31,6 +49,10 @@ class _AiSettingsPageState extends ConsumerState<AiSettingsPage> {
     _apiKey = TextEditingController(text: config.apiKey);
     _model = TextEditingController(text: config.model);
     _enabled = config.enabled;
+    _activePreset = _aiPresets
+        .where((p) => p.url == config.baseUrl)
+        .firstOrNull
+        ?.name;
   }
 
   @override
@@ -91,7 +113,45 @@ class _AiSettingsPageState extends ConsumerState<AiSettingsPage> {
             value: _enabled,
             onChanged: (v) => setState(() => _enabled = v),
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 4),
+          // 快速填充：点服务商即填地址+模型，只需再填 Key。
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('快速填充',
+                    style: AppTheme.caption(cs.onSurfaceVariant)),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    for (final preset in _aiPresets)
+                      ActionChip(
+                        label: Text(preset.name),
+                        avatar: _activePreset == preset.name
+                            ? Icon(PhosphorIconsDuotone.check,
+                                size: 16, color: cs.primary)
+                            : null,
+                        backgroundColor: _activePreset == preset.name
+                            ? cs.primary.withValues(alpha: 0.10)
+                            : null,
+                        onPressed: () {
+                          setState(() {
+                            _activePreset = preset.name;
+                            _baseUrl.text = preset.url;
+                            _model.text = preset.model;
+                          });
+                          HapticFeedback.selectionClick();
+                        },
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 4),
           TextFormField(
             controller: _baseUrl,
             decoration: const InputDecoration(
@@ -100,6 +160,11 @@ class _AiSettingsPageState extends ConsumerState<AiSettingsPage> {
               helperText: '也支持 DeepSeek / GLM / Moonshot / 本地 Ollama',
             ),
             style: AppTheme.body(cs.onSurface),
+            onChanged: (v) => setState(() =>
+                _activePreset = _aiPresets
+                    .where((p) => p.url == v.trim())
+                    .firstOrNull
+                    ?.name),
           ),
           const SizedBox(height: 16),
           TextFormField(
@@ -120,11 +185,6 @@ class _AiSettingsPageState extends ConsumerState<AiSettingsPage> {
               hintText: 'gpt-4o-mini / deepseek-chat / glm-4-flash',
             ),
             style: AppTheme.body(cs.onSurface),
-          ),
-          const SizedBox(height: 12),
-          Text(
-            '常用地址示例：\n· OpenAI：https://api.openai.com/v1\n· DeepSeek：https://api.deepseek.com/v1\n· 智谱 GLM：https://open.bigmodel.cn/api/paas/v4\n· Ollama 本地：http://localhost:11434/v1',
-            style: AppTheme.caption(cs.onSurfaceVariant),
           ),
           const SizedBox(height: 20),
           Row(

@@ -1,5 +1,6 @@
 import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
+import 'package:phosphor_flutter/phosphor_flutter.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -24,6 +25,8 @@ class ExpensesPage extends ConsumerStatefulWidget {
 
 class _ExpensesPageState extends ConsumerState<ExpensesPage> {
   late DateTime _month;
+  /// 分类钻取：点占比行只看该分类明细（再点取消）。
+  ExpenseCategory? _drillCategory;
 
   @override
   void initState() {
@@ -56,7 +59,12 @@ class _ExpensesPageState extends ConsumerState<ExpensesPage> {
       actions: [
         const SyncButton(),
         IconButton(
-          icon: const Icon(Icons.file_download_outlined),
+          icon: const Icon(PhosphorIconsDuotone.calendarBlank),
+          tooltip: '年度账单',
+          onPressed: () => context.push('/expenses/yearbook'),
+        ),
+        IconButton(
+          icon: const Icon(PhosphorIconsDuotone.downloadSimple),
           tooltip: '导出 CSV',
           onPressed: () async {
             await ref
@@ -66,14 +74,14 @@ class _ExpensesPageState extends ConsumerState<ExpensesPage> {
           },
         ),
         IconButton(
-          icon: const Icon(Icons.add),
+          icon: const Icon(PhosphorIconsDuotone.plus),
           tooltip: '记一笔',
           onPressed: () => context.push('/expense/new'),
         ),
       ],
       body: expenses.isEmpty
           ? EmptyView(
-              icon: Icons.account_balance_wallet_outlined,
+              icon: PhosphorIconsDuotone.wallet,
               title: '还没有消费记录',
               subtitle: '粮、零食、医疗、美容…\n为它花的每一笔都记下来',
               action: FilledButton(
@@ -90,7 +98,7 @@ class _ExpensesPageState extends ConsumerState<ExpensesPage> {
                 Row(
                   children: [
                     IconButton(
-                      icon: const Icon(Icons.chevron_left),
+                      icon: const Icon(PhosphorIconsDuotone.caretLeft),
                       onPressed: () => setState(() =>
                           _month = DateTime(_month.year, _month.month - 1)),
                     ),
@@ -101,7 +109,7 @@ class _ExpensesPageState extends ConsumerState<ExpensesPage> {
                       ),
                     ),
                     IconButton(
-                      icon: const Icon(Icons.chevron_right),
+                      icon: const Icon(PhosphorIconsDuotone.caretRight),
                       onPressed: _isCurrentMonth()
                           ? null
                           : () => setState(() =>
@@ -113,7 +121,8 @@ class _ExpensesPageState extends ConsumerState<ExpensesPage> {
                 Center(
                   child: Text(
                     Money.format(total),
-                    style: AppTheme.largeTitle(cs.onSurface),
+                    // 大数字专属排印：Manrope 细字重 + 等宽。
+                    style: AppTheme.displayNumber(cs.onSurface, size: 40),
                   ),
                 ),
                 const SizedBox(height: 4),
@@ -134,92 +143,79 @@ class _ExpensesPageState extends ConsumerState<ExpensesPage> {
                           Text('分类占比',
                               style: AppTheme.label(cs.onSurfaceVariant)),
                           const SizedBox(height: 12),
-                          SizedBox(
-                            height: 140,
-                            child: Row(
-                              children: [
-                                SizedBox(
-                                  width: 126,
-                                  child: PieChart(
-                                    PieChartData(
-                                      sectionsSpace: 2,
-                                      centerSpaceRadius: 32,
-                                      sections: [
-                                        for (final s in slices.take(6))
-                                          PieChartSectionData(
-                                            value: s.total.toDouble(),
-                                            color: expenseCategoryColor(
-                                                s.category),
-                                            radius: 13,
-                                            showTitle: false,
-                                          ),
+                          // 横向条形图：8 分类也可读（分类名/条/金额一列）。
+                          for (final s in slices.take(8))
+                            Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 4),
+                              child: InkWell(
+                                borderRadius: BorderRadius.circular(8),
+                                onTap: () => setState(() =>
+                                    _drillCategory =
+                                        _drillCategory == s.category
+                                            ? null
+                                            : s.category),
+                                child: Row(
+                                  children: [
+                                  SizedBox(
+                                    width: 62,
+                                    child: Text(
+                                      s.category.label,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: AppTheme.footnote(
+                                          _drillCategory == s.category
+                                              ? context.palette.accentText
+                                              : cs.onSurface),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: ClipRRect(
+                                      borderRadius: BorderRadius.circular(4),
+                                      child: LinearProgressIndicator(
+                                        value: total == 0
+                                            ? 0
+                                            : (s.total / total)
+                                                .clamp(0.0, 1.0),
+                                        minHeight: 8,
+                                        backgroundColor:
+                                            cs.outlineVariant.withValues(
+                                                alpha: 0.4),
+                                        color:
+                                            expenseCategoryColor(s.category),
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  SizedBox(
+                                    width: 110,
+                                    child: Row(
+                                      mainAxisAlignment: MainAxisAlignment.end,
+                                      children: [
+                                        Text(
+                                          total == 0
+                                              ? ''
+                                              : '${(s.total / total * 100).round()}%',
+                                          style: AppTheme.captionSm(
+                                              cs.onSurfaceVariant),
+                                        ),
+                                        const SizedBox(width: 6),
+                                        Text(
+                                          '¥${(s.total / 100).toStringAsFixed(0)}',
+                                          style: AppTheme.footnote(
+                                                  cs.onSurface)
+                                              .copyWith(
+                                                  fontFeatures: const [
+                                                FontFeature.tabularFigures()
+                                              ]),
+                                        ),
                                       ],
                                     ),
                                   ),
+                                ],
                                 ),
-                                const SizedBox(width: 12),
-                                Expanded(
-                                  child: Column(
-                                    mainAxisAlignment: MainAxisAlignment.center,
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      for (final s in slices.take(5))
-                                        Padding(
-                                          padding:
-                                              const EdgeInsets.symmetric(
-                                                  vertical: 3),
-                                          child: Row(
-                                            children: [
-                                              Container(
-                                                width: 8,
-                                                height: 8,
-                                                decoration: BoxDecoration(
-                                                  color:
-                                                      expenseCategoryColor(
-                                                          s.category),
-                                                  shape: BoxShape.circle,
-                                                ),
-                                              ),
-                                              const SizedBox(width: 6),
-                                              // 分类名单行省略，金额自适应缩放，杜绝换行。
-                                              Flexible(
-                                                child: Text(
-                                                  s.category.label,
-                                                  maxLines: 1,
-                                                  overflow:
-                                                      TextOverflow.ellipsis,
-                                                  style: AppTheme.footnote(
-                                                      cs.onSurface),
-                                                ),
-                                              ),
-                                              const SizedBox(width: 6),
-                                              FittedBox(
-                                                fit: BoxFit.scaleDown,
-                                                child: Text(
-                                                  '${Money.formatCompact(s.total)}·${s.pct.toStringAsFixed(0)}%',
-                                                  maxLines: 1,
-                                                  style: AppTheme.footnote(
-                                                          cs.onSurfaceVariant)
-                                                      .copyWith(
-                                                    fontWeight:
-                                                        FontWeight.w700,
-                                                    fontFeatures: const [
-                                                      FontFeature
-                                                          .tabularFigures()
-                                                    ],
-                                                  ),
-                                                ),
-                                              ),
-                                            ],
-                                          ),
-                                        ),
-                                    ],
-                                  ),
-                                ),
-                              ],
+                              ),
                             ),
-                          ),
                         ],
                       ),
                     ),
@@ -290,6 +286,30 @@ class _ExpensesPageState extends ConsumerState<ExpensesPage> {
                     ),
                   ),
                 ],
+                // 钻取筛选：显示当前分类与清除入口。
+                if (_drillCategory != null)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: Row(
+                      children: [
+                        Icon(PhosphorIconsDuotone.funnel,
+                            size: 14, color: context.palette.accentText),
+                        const SizedBox(width: 6),
+                        Text('只看「${_drillCategory!.label}」· '
+                            '${monthExpenses.where((e) => e.category == _drillCategory).length} 笔',
+                            style: AppTheme.footnote(
+                                context.palette.accentText)),
+                        const Spacer(),
+                        InkWell(
+                          onTap: () =>
+                              setState(() => _drillCategory = null),
+                          child: Text('清除',
+                              style: AppTheme.footnote(
+                                  context.palette.textSecondary)),
+                        ),
+                      ],
+                    ),
+                  ),
                 const SectionTitle('明细'),
                 Card(
                   child: Column(
@@ -303,6 +323,9 @@ class _ExpensesPageState extends ConsumerState<ExpensesPage> {
                             ),
                           ]
                         : monthExpenses
+                            .where((e) => _drillCategory == null
+                                ? true
+                                : e.category == _drillCategory)
                             .map((e) => _ExpenseRow(
                                 expense: e, petName: _petName(e.petId, pets)))
                             .toList(),
@@ -346,26 +369,41 @@ class _ExpenseRow extends StatelessWidget {
         height: 40,
         decoration: BoxDecoration(
           color: color.withValues(alpha: 0.12),
-          borderRadius: BorderRadius.circular(12),
+          borderRadius: BorderRadius.circular(10),
         ),
         child: Icon(
           switch (expense.category) {
-            ExpenseCategory.food => Icons.rice_bowl_outlined,
-            ExpenseCategory.treats => Icons.cookie_outlined,
-            ExpenseCategory.medical => Icons.local_hospital_outlined,
-            ExpenseCategory.grooming => Icons.content_cut_outlined,
-            ExpenseCategory.toys => Icons.toys_outlined,
-            ExpenseCategory.supplies => Icons.shopping_bag_outlined,
-            ExpenseCategory.insurance => Icons.shield_outlined,
-            ExpenseCategory.other => Icons.more_horiz,
+            ExpenseCategory.food => PhosphorIconsDuotone.bowlFood,
+            ExpenseCategory.treats => PhosphorIconsDuotone.cookie,
+            ExpenseCategory.medical => PhosphorIconsDuotone.hospital,
+            ExpenseCategory.grooming => PhosphorIconsDuotone.scissors,
+            ExpenseCategory.toys => PhosphorIconsDuotone.puzzlePiece,
+            ExpenseCategory.supplies => PhosphorIconsDuotone.bag,
+            ExpenseCategory.insurance => PhosphorIconsDuotone.shieldCheck,
+            ExpenseCategory.other => PhosphorIconsDuotone.dotsThree,
           },
           size: 20,
           color: color,
         ),
       ),
-      title: Text(expense.title, style: AppTheme.cardTitle(cs.onSurface)),
+      title: Row(
+        children: [
+          Flexible(
+            child: Text(expense.title,
+                style: AppTheme.cardTitle(cs.onSurface),
+                maxLines: 1, overflow: TextOverflow.ellipsis),
+          ),
+          // 就诊关联标记：这笔消费来自就诊记录。
+          if (expense.relatedRecordId != null) ...[
+            const SizedBox(width: 5),
+            Icon(PhosphorIconsDuotone.stethoscope,
+                size: 14, color: cs.primary),
+          ],
+        ],
+      ),
       subtitle: Text(
         '${expense.category.label}'
+        '${expense.relatedRecordId != null ? " · 来自就诊记录" : ""}'
         '${petName.isEmpty ? "" : " · $petName"}'
         '${expense.notes == null || expense.notes!.isEmpty ? "" : " · ${expense.notes}"}',
         style: AppTheme.footnote(cs.onSurfaceVariant),
@@ -374,7 +412,7 @@ class _ExpenseRow extends StatelessWidget {
       ),
       trailing: Text(
         Money.format(expense.amount),
-        style: AppTheme.bigNumber(cs.onSurface, size: 15),
+        style: AppTheme.bigNumber(cs.onSurface, size: 16),
       ),
     );
   }

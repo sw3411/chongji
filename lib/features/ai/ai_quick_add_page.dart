@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
+import 'package:phosphor_flutter/phosphor_flutter.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../app/providers.dart';
 import '../../app/theme.dart';
 import '../../core/ai/ai_client.dart';
+import '../../core/ai/quick_add_local.dart';
 import '../../core/ai/ai_service.dart';
 import '../../core/utils/formatters.dart';
 import '../../core/utils/money.dart';
@@ -52,9 +54,21 @@ class _AiQuickAddPageState extends ConsumerState<AiQuickAddPage> {
     });
     try {
       final pets = ref.read(petsProvider).valueOrNull ?? const <Pet>[];
+      final names = pets.map((p) => p.name).toList();
+      if (!ref.read(aiConfigProvider).isReady) {
+        // 本地规则兜底：常见句式直接解析（无 AI 也可用）。
+        final local = QuickAddLocalParser.parse(text, names);
+        if (local == null) {
+          setState(() => _error = '这句话没认出来。本地模式支持：疫苗 / 驱虫 / 体重 / '
+              '就诊 / 美容 / 游玩 / 生日 / 花费，加上「昨天 / N天前」等时间词更准');
+          return;
+        }
+        setState(() => _draft = local);
+        return;
+      }
       final draft = await ref
           .read(aiServiceProvider)
-          .quickAdd(text, pets.map((p) => p.name).toList());
+          .quickAdd(text, names);
       setState(() => _draft = draft);
     } on AiException catch (e) {
       setState(() => _error = e.message);
@@ -117,14 +131,89 @@ class _AiQuickAddPageState extends ConsumerState<AiQuickAddPage> {
     return Scaffold(
       appBar: AppBar(title: const Text('AI 一句话记录')),
       body: !config.isReady
-          ? EmptyView(
-              icon: Icons.key_outlined,
-              title: 'AI 还没有配置',
-              subtitle: '配置 API 后即可用一句话快速记录',
-              action: FilledButton(
-                onPressed: () => context.push('/settings/ai'),
-                child: const Text('去配置'),
-              ),
+          ? ListView(
+              padding: const EdgeInsets.all(16),
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: context.palette.accentSoft.withValues(alpha: 0.4),
+                    borderRadius: BorderRadius.circular(AppTheme.fieldRadius),
+                  ),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Icon(PhosphorIconsDuotone.sparkle,
+                          size: 20, color: context.palette.accentText),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          '未配置 AI，先用本地规则解析：支持 疫苗 / 驱虫 / 体重 / '
+                          '就诊 / 美容 / 游玩 / 生日 / 花费，与「昨天 / N天前」时间词。',
+                          style:
+                              AppTheme.footnote(context.palette.textPrimary),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 14),
+                Text('说说发生了什么', style: AppTheme.title(cs.onSurface)),
+                const SizedBox(height: 6),
+                Text('解析成记录草稿，确认后保存',
+                    style: AppTheme.subhead(cs.onSurfaceVariant)),
+                const SizedBox(height: 16),
+                TextField(
+                  controller: _inputController,
+                  maxLines: 2,
+                  textInputAction: TextInputAction.done,
+                  onSubmitted: (_) => _parse(),
+                  decoration: const InputDecoration(
+                    hintText: '今天带豆豆打了狂犬疫苗花了200',
+                  ),
+                  style: AppTheme.body(cs.onSurface),
+                ),
+                const SizedBox(height: 14),
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton(
+                    onPressed: _parsing ? null : _parse,
+                    child:
+                        _parsing ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)) : const Text('解析'),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                TextButton(
+                  onPressed: () => context.push('/settings/ai'),
+                  child: const Text('配置 AI 可解析更自由的说法'),
+                ),
+                if (_error != null) ...[
+                  const SizedBox(height: 8),
+                  Text(_error!, style: AppTheme.footnote(AppTheme.warnRed)),
+                ],
+                if (_draft != null) ...[
+                  const SizedBox(height: 14),
+                  _DraftCard(draft: _draft!),
+                  const SizedBox(height: 14),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton(
+                          onPressed: () => setState(() => _draft = null),
+                          child: const Text('不对，重新说'),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: FilledButton(
+                          onPressed: _confirm,
+                          child: const Text('确认保存'),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ],
             )
           : ListView(
               padding: const EdgeInsets.all(16),
@@ -152,7 +241,7 @@ class _AiQuickAddPageState extends ConsumerState<AiQuickAddPage> {
                           height: 18,
                           child: CircularProgressIndicator(strokeWidth: 2),
                         )
-                      : const Icon(Icons.auto_awesome),
+                      : const Icon(PhosphorIconsDuotone.sparkle),
                   label: Text(_parsing ? '解析中…' : '解析'),
                 ),
                 const SizedBox(height: 12),

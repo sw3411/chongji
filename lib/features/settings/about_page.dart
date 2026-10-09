@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:phosphor_flutter/phosphor_flutter.dart';
 
 import '../../app/theme.dart';
 import '../../core/constants/app_info.dart';
@@ -21,18 +22,23 @@ class AboutPage extends StatelessWidget {
               width: 84,
               height: 84,
               decoration: const BoxDecoration(
-                color: AppTheme.green,
+                gradient: LinearGradient(
+                  colors: AppTheme.primaryGradient,
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                ),
                 shape: BoxShape.circle,
               ),
-              child: const Icon(Icons.pets, color: Colors.white, size: 42),
+              child: const Icon(PhosphorIconsDuotone.pawPrint,
+                  color: Colors.white, size: 42),
             ),
           ),
           const SizedBox(height: 16),
           Center(child: Text(AppInfo.appName, style: AppTheme.title(cs.onSurface))),
           const SizedBox(height: 4),
           Center(
-              child:
-                  Text('v0.1.0', style: AppTheme.caption(cs.onSurfaceVariant))),
+              child: Text('${AppInfo.appTagline} · v${AppInfo.appVersion}',
+                  style: AppTheme.caption(cs.onSurfaceVariant))),
           const SizedBox(height: 32),
           Card(
             child: Padding(
@@ -43,7 +49,8 @@ class AboutPage extends StatelessWidget {
                   Text('隐私说明', style: AppTheme.cardTitle(cs.onSurface)),
                   const SizedBox(height: 8),
                   Text(
-                    '· 所有数据只保存在你的手机本地，无账号、无云端。\n'
+                    '· 数据保存在手机本地；加入家庭后仅同步你选择的宠物，'
+                    '端到端加密直传你的对象存储，不经任何中间服务器。\n'
                     '· AI 功能会把相关宠物数据发送到你自行配置的 API 服务商；不配置则完全不发送。\n'
                     '· 备份文件包含照片，请妥善保管。',
                     style: AppTheme.subhead(cs.onSurfaceVariant),

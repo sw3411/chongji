@@ -1,5 +1,8 @@
 import 'package:fl_chart/fl_chart.dart';
+import 'dart:ui' as ui;
+
 import 'package:flutter/material.dart';
+import 'package:phosphor_flutter/phosphor_flutter.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
 
 import '../../app/theme.dart';
@@ -7,7 +10,10 @@ import '../../domain/models/enums.dart';
 
 /// Tab 页统一骨架：环境光渐变头部 + 大标题 + 动作区。
 /// 五个底部 Tab 共用同一头部节奏（与首页问候头一致）。
-class PageScaffold extends StatelessWidget {
+/// 页面骨架：环境光渐变头 + 大标题。
+/// 滚动感知顶栏：内容上滚时标题区渐现液态玻璃条（iOS 大标题坍缩
+/// 的材质版——玻璃浮现 + 底缘发丝线，静止在顶部时完全透明）。
+class PageScaffold extends StatefulWidget {
   const PageScaffold({
     super.key,
     required this.title,
@@ -22,11 +28,18 @@ class PageScaffold extends StatelessWidget {
   final Widget? floatingActionButton;
 
   @override
+  State<PageScaffold> createState() => _PageScaffoldState();
+}
+
+class _PageScaffoldState extends State<PageScaffold> {
+  double _glass = 0; // 0=透明，1=全玻璃
+
+  @override
   Widget build(BuildContext context) {
     final dark = Theme.of(context).brightness == Brightness.dark;
     return Scaffold(
       backgroundColor: dark ? AppTheme.darkBg : AppTheme.lightBg,
-      floatingActionButton: floatingActionButton,
+      floatingActionButton: widget.floatingActionButton,
       body: Container(
         decoration: BoxDecoration(
           gradient: LinearGradient(
@@ -40,28 +53,81 @@ class PageScaffold extends StatelessWidget {
         ),
         child: Column(
           children: [
-            SafeArea(
-              bottom: false,
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(20, 10, 8, 6),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: AppTheme.largeTitle(
-                            context.palette.textPrimary,
-                            size: 19),
+            Stack(
+              children: [
+                // 玻璃浮层：叠在标题行 z 序之下、覆盖标题行整高。
+                Positioned.fill(
+                  child: IgnorePointer(
+                    child: ClipRect(
+                      child: BackdropFilter(
+                        filter: ui.ImageFilter.blur(
+                            sigmaX: 18, sigmaY: 18),
+                        child: Opacity(
+                          opacity: _glass,
+                          child: Container(
+                            decoration: BoxDecoration(
+                              color: (dark
+                                      ? AppTheme.darkBg
+                                      : AppTheme.lightBg)
+                                  .withValues(alpha: 0.72),
+                              border: Border(
+                                bottom: BorderSide(
+                                  color: context.palette.divider
+                                      .withValues(
+                                          alpha: 0.9),
+                                  width: 0.8,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
                       ),
                     ),
-                    ...?actions,
-                  ],
+                  ),
                 ),
+                SafeArea(
+                  bottom: false,
+                  child: AnimatedContainer(
+                    duration: Motion.fast,
+                    curve: Motion.curve,
+                    padding: EdgeInsets.fromLTRB(
+                        20, 10 - 4 * _glass, 8, 6 - 2 * _glass),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: AnimatedDefaultTextStyle(
+                            duration: Motion.fast,
+                            curve: Motion.curve,
+                            style: AppTheme.largeTitle(
+                                context.palette.textPrimary,
+                                size: 20 - 4 * _glass),
+                            child: Text(
+                              widget.title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        ),
+                        ...?widget.actions,
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            Expanded(
+              child: NotificationListener<ScrollUpdateNotification>(
+                onNotification: (n) {
+                  final t =
+                      (n.metrics.pixels / 80).clamp(0.0, 1.0);
+                  if ((t - _glass).abs() > 0.01) {
+                    setState(() => _glass = t);
+                  }
+                  return false;
+                },
+                child: widget.body,
               ),
             ),
-            Expanded(child: body),
           ],
         ),
       ),
@@ -70,6 +136,38 @@ class PageScaffold extends StatelessWidget {
 }
 
 /// 表单底部常驻保存栏：悬浮瓷片 + 全宽按钮（长表单保存不随滚动消失）。
+/// 星巴克式签名按压：按下 scale 0.95，松开回弹（150ms easeOut）。
+class PressScale extends StatefulWidget {
+  const PressScale({super.key, required this.child, this.scale = 0.95});
+
+  final Widget child;
+  final double scale;
+
+  @override
+  State<PressScale> createState() => _PressScaleState();
+}
+
+class _PressScaleState extends State<PressScale> {
+  bool _down = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return Listener(
+      onPointerDown: (_) => setState(() => _down = true),
+      onPointerUp: (_) => setState(() => _down = false),
+      onPointerCancel: (_) => setState(() => _down = false),
+      child: AnimatedScale(
+        scale: _down ? widget.scale : 1.0,
+        duration: Motion.fast,
+        // 按下快速收（easeOut）；释放带一点过冲回弹（easeOutBack），
+        // M3 Expressive 弹簧手感的轻量实现。
+        curve: _down ? Curves.easeOut : Curves.easeOutBack,
+        child: widget.child,
+      ),
+    );
+  }
+}
+
 class FormSaveBar extends StatelessWidget {
   const FormSaveBar({
     super.key,
@@ -96,15 +194,17 @@ class FormSaveBar extends StatelessWidget {
               ? Border.all(color: Colors.white.withValues(alpha: 0.06))
               : null,
         ),
-        child: FilledButton(
-          onPressed: onPressed,
-          child: loading
-              ? const SizedBox(
-                  width: 20,
-                  height: 20,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                )
-              : Text(label),
+        child: PressScale(
+          child: FilledButton(
+            onPressed: onPressed,
+            child: loading
+                ? const SizedBox(
+                    width: 20,
+                    height: 20,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : Text(label),
+          ),
         ),
       ),
     );
@@ -128,25 +228,37 @@ class EmptyView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
+    final p = context.palette;
     return Center(
       child: Padding(
         padding: const EdgeInsets.all(32),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(icon, size: 56, color: cs.outline),
+            // v8：柔彩图标芯片替代裸描边图标
+            Container(
+              width: 72,
+              height: 72,
+              decoration: BoxDecoration(
+                color: p.accentSoft.withValues(alpha: 0.45),
+                shape: BoxShape.circle,
+              ),
+              child: Icon(icon, size: 32, color: p.accentText),
+            ),
             const SizedBox(height: 16),
-            Text(title, style: Theme.of(context).textTheme.titleMedium),
+            Text(title, style: AppTheme.cardTitle(p.textPrimary)),
             if (subtitle != null) ...[
               const SizedBox(height: 8),
               Text(
                 subtitle!,
                 textAlign: TextAlign.center,
-                style: AppTheme.subhead(cs.onSurfaceVariant),
+                style: AppTheme.subhead(p.textSecondary),
               ),
             ],
-            if (action != null) ...[const SizedBox(height: 20), action!],
+            if (action != null) ...[
+              const SizedBox(height: 20),
+              PressScale(child: action!),
+            ],
           ],
         ),
       ),
@@ -215,11 +327,12 @@ Color recordTypeColor(HealthRecordType type) => switch (type) {
 
 /// 时刻类型的徽标配色。
 Color momentTypeColor(MomentType type) => switch (type) {
-      MomentType.birthday => AppTheme.rose,
+      // 仪式时刻（生日/到家/纪念日）统一金色（v8：金色=奖励感）。
+      MomentType.birthday => AppTheme.gold,
+      MomentType.adoption => AppTheme.gold,
+      MomentType.anniversary => AppTheme.gold,
       MomentType.outing => AppTheme.sage,
       MomentType.grooming => AppTheme.steel,
-      MomentType.adoption => AppTheme.ochre,
-      MomentType.anniversary => AppTheme.mauve,
       MomentType.custom => AppTheme.taupe,
     };
 
@@ -237,36 +350,36 @@ Color expenseCategoryColor(ExpenseCategory c) => switch (c) {
 
 /// 各类记录的展示图标（日历/列表共用）。
 IconData recordTypeIcon(HealthRecordType type) => switch (type) {
-      HealthRecordType.weight => Icons.scale,
-      HealthRecordType.bcs => Icons.accessibility_new,
-      HealthRecordType.vaccine => Icons.vaccines,
-      HealthRecordType.dewormIn => Icons.medication_liquid,
-      HealthRecordType.dewormOut => Icons.shower,
-      HealthRecordType.vetVisit => Icons.local_hospital,
-      HealthRecordType.medication => Icons.medication,
-      HealthRecordType.surgery => Icons.healing,
-      HealthRecordType.symptom => Icons.sick,
-      HealthRecordType.other => Icons.notes,
+      HealthRecordType.weight => PhosphorIconsDuotone.scales,
+      HealthRecordType.bcs => PhosphorIconsDuotone.personArmsSpread,
+      HealthRecordType.vaccine => PhosphorIconsDuotone.syringe,
+      HealthRecordType.dewormIn => PhosphorIconsDuotone.pill,
+      HealthRecordType.dewormOut => PhosphorIconsDuotone.drop,
+      HealthRecordType.vetVisit => PhosphorIconsDuotone.hospital,
+      HealthRecordType.medication => PhosphorIconsDuotone.pill,
+      HealthRecordType.surgery => PhosphorIconsDuotone.firstAidKit,
+      HealthRecordType.symptom => PhosphorIconsDuotone.smileySad,
+      HealthRecordType.other => PhosphorIconsDuotone.notePencil,
     };
 
 IconData momentTypeIcon(MomentType type) => switch (type) {
-      MomentType.birthday => Icons.cake,
-      MomentType.outing => Icons.park,
-      MomentType.grooming => Icons.content_cut,
-      MomentType.adoption => Icons.home,
-      MomentType.anniversary => Icons.favorite,
-      MomentType.custom => Icons.pets,
+      MomentType.birthday => PhosphorIconsDuotone.cake,
+      MomentType.outing => PhosphorIconsDuotone.tree,
+      MomentType.grooming => PhosphorIconsDuotone.scissors,
+      MomentType.adoption => PhosphorIconsDuotone.house,
+      MomentType.anniversary => PhosphorIconsDuotone.heart,
+      MomentType.custom => PhosphorIconsDuotone.pawPrint,
     };
 
 IconData expenseCategoryIcon(ExpenseCategory c) => switch (c) {
-      ExpenseCategory.food => Icons.rice_bowl,
-      ExpenseCategory.treats => Icons.cookie,
-      ExpenseCategory.medical => Icons.local_hospital,
-      ExpenseCategory.grooming => Icons.content_cut,
-      ExpenseCategory.toys => Icons.toys,
-      ExpenseCategory.supplies => Icons.shopping_bag,
-      ExpenseCategory.insurance => Icons.shield,
-      ExpenseCategory.other => Icons.more_horiz,
+      ExpenseCategory.food => PhosphorIconsDuotone.bowlFood,
+      ExpenseCategory.treats => PhosphorIconsDuotone.cookie,
+      ExpenseCategory.medical => PhosphorIconsDuotone.hospital,
+      ExpenseCategory.grooming => PhosphorIconsDuotone.scissors,
+      ExpenseCategory.toys => PhosphorIconsDuotone.puzzlePiece,
+      ExpenseCategory.supplies => PhosphorIconsDuotone.bag,
+      ExpenseCategory.insurance => PhosphorIconsDuotone.shieldCheck,
+      ExpenseCategory.other => PhosphorIconsDuotone.dotsThree,
     };
 
 /// 强视觉选择芯片（表单选项专用）：
@@ -293,30 +406,31 @@ class SelectChip extends StatelessWidget {
     final p = context.palette;
     final base = color ?? Theme.of(context).colorScheme.primary;
     final fg = selected ? base : p.textPrimary;
-    return InkWell(
-      onTap: onSelected == null ? null : () => onSelected!(true),
-      borderRadius: BorderRadius.circular(AppTheme.cardRadius - 4),
-      child: AnimatedContainer(
-        duration: Motion.fast,
-        curve: Motion.curve,
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
-        decoration: BoxDecoration(
-          color: selected
-              ? base.withValues(alpha: 0.13)
-              : (Theme.of(context).brightness == Brightness.dark
-                  ? Colors.white.withValues(alpha: 0.05)
-                  : p.surface),
-          borderRadius: BorderRadius.circular(AppTheme.cardRadius - 4),
-        ),
+    return PressScale(
+      child: InkWell(
+        onTap: onSelected == null ? null : () => onSelected!(true),
+        borderRadius: BorderRadius.circular(AppTheme.chipRadius),
+        child: AnimatedContainer(
+          duration: Motion.fast,
+          curve: Motion.curve,
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+          decoration: BoxDecoration(
+            color: selected
+                ? base.withValues(alpha: 0.13)
+                : (Theme.of(context).brightness == Brightness.dark
+                    ? Colors.white.withValues(alpha: 0.05)
+                    : p.surface),
+            borderRadius: BorderRadius.circular(AppTheme.chipRadius),
+          ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
             if (icon != null) ...[
-              Icon(icon, size: 15, color: fg),
+              Icon(icon, size: 16, color: fg),
               const SizedBox(width: 4),
             ],
             if (selected) ...[
-              Icon(Icons.check_rounded, size: 15, color: fg),
+              Icon(PhosphorIconsDuotone.check, size: 16, color: fg),
               const SizedBox(width: 2),
             ],
             Text(
@@ -328,6 +442,7 @@ class SelectChip extends StatelessWidget {
               ),
             ),
           ],
+        ),
         ),
       ),
     );
@@ -443,7 +558,7 @@ class DueBadge extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
       decoration: BoxDecoration(
         color: c.withValues(alpha: 0.12),
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(10),
       ),
       child: Text(
         label,
@@ -477,7 +592,7 @@ class InfoRow extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           if (icon != null) ...[
-            Icon(icon, size: 18, color: cs.outline),
+            Icon(icon, size: 20, color: cs.outline),
             const SizedBox(width: 10),
           ],
           SizedBox(
@@ -533,7 +648,7 @@ class MetricTile extends StatelessWidget {
                   value,
                   style: AppTheme.bigNumber(
                     accent ? cs.primary : cs.onSurface,
-                    size: 21,
+                    size: 20,
                   ),
                 ),
               ),
@@ -674,7 +789,7 @@ class _SkeletonViewState extends State<_SkeletonView>
           width: width,
           decoration: BoxDecoration(
             color: block,
-            borderRadius: BorderRadius.circular(12),
+            borderRadius: BorderRadius.circular(10),
           ),
         );
     return FadeTransition(
@@ -807,6 +922,54 @@ class WhatsAppRow extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+/// 表单返回保护：dirty() 为真（有未保存修改）时，返回需二次确认。
+/// 各表单在 load 完成后拍快照，返回时对比。
+class FormExitGuard extends StatelessWidget {
+  const FormExitGuard({super.key, required this.dirty, required this.child});
+
+  final bool Function() dirty;
+  final Widget child;
+
+  /// 控制器文本快照（load 完成时拍、返回时比）。
+  static String snapshot(Iterable<TextEditingController> ctrls) =>
+      ctrls.map((c) => c.text).join('\u0000');
+
+  @override
+  Widget build(BuildContext context) {
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) async {
+        if (didPop) return;
+        if (!dirty()) {
+          Navigator.of(context).pop();
+          return;
+        }
+        final ok = await showDialog<bool>(
+          context: context,
+          builder: (dialogCtx) => AlertDialog(
+            title: const Text('放弃这次编辑？'),
+            content: const Text('当前填写的内容还没有保存。'),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialogCtx, false),
+                child: const Text('继续编辑'),
+              ),
+              FilledButton(
+                style: FilledButton.styleFrom(
+                    backgroundColor: AppTheme.warnRed),
+                onPressed: () => Navigator.pop(dialogCtx, true),
+                child: const Text('放弃'),
+              ),
+            ],
+          ),
+        );
+        if (ok == true && context.mounted) Navigator.of(context).pop();
+      },
+      child: child,
     );
   }
 }

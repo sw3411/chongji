@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:phosphor_flutter/phosphor_flutter.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -27,6 +28,8 @@ class _MomentFormPageState extends ConsumerState<MomentFormPage> {
   final _titleController = TextEditingController();
   final _notesController = TextEditingController();
   final _locationController = TextEditingController();
+  String _snap = '';
+  int _snapImages = 0;
 
   MomentType _type = MomentType.custom;
   DateTime _date = DateTime.now();
@@ -43,6 +46,17 @@ class _MomentFormPageState extends ConsumerState<MomentFormPage> {
     _load();
   }
 
+  static const _momentIcons = <MomentType, IconData>{
+    MomentType.birthday: PhosphorIconsDuotone.cake,
+    MomentType.outing: PhosphorIconsDuotone.airplaneTakeoff,
+    MomentType.grooming: PhosphorIconsDuotone.scissors,
+    MomentType.adoption: PhosphorIconsDuotone.houseLine,
+    MomentType.anniversary: PhosphorIconsDuotone.heart,
+    MomentType.custom: PhosphorIconsDuotone.pawPrint,
+  };
+  static IconData _momentIcon(MomentType t) =>
+      _momentIcons[t] ?? PhosphorIconsDuotone.camera;
+
   Future<void> _load() async {
     final pet = ref.read(currentPetProvider);
     _petId = pet?.id ?? '';
@@ -58,7 +72,12 @@ class _MomentFormPageState extends ConsumerState<MomentFormPage> {
         _locationController.text = m.location ?? '';
       }
     }
-    if (mounted) setState(() => _loading = false);
+    if (mounted) {
+      _snap = FormExitGuard.snapshot(
+          [_titleController, _notesController, _locationController]);
+      _snapImages = _imagePaths.length;
+      setState(() => _loading = false);
+    }
   }
 
   @override
@@ -190,13 +209,40 @@ class _MomentFormPageState extends ConsumerState<MomentFormPage> {
     if (_loading) return Scaffold(body: loadingView);
     final pets = ref.watch(petsProvider).valueOrNull ?? const <Pet>[];
 
-    return Scaffold(
+    return FormExitGuard(
+      dirty: () =>
+          FormExitGuard.snapshot(
+                  [_titleController, _notesController, _locationController]) !=
+              _snap ||
+              _imagePaths.length != _snapImages,
+      child: Scaffold(
       appBar: AppBar(
         title: Text(_isEdit ? '编辑时刻' : '记录时刻'),
+        // 时刻类型身份芯片：随选中类型联动（与各表单同语言）。
+        leading: Padding(
+          padding: const EdgeInsets.only(left: 14),
+          child: Center(
+            child: Container(
+              width: 32,
+              height: 32,
+              decoration: BoxDecoration(
+                color: Theme.of(context).colorScheme.primary
+                    .withValues(alpha: 0.10),
+                shape: BoxShape.circle,
+              ),
+              child: Icon(
+                _momentIcon(_type),
+                size: 16,
+                color: Theme.of(context).colorScheme.primary,
+              ),
+            ),
+          ),
+        ),
+        leadingWidth: 52,
         actions: [
           if (_isEdit)
             IconButton(
-              icon: const Icon(Icons.delete_outline),
+              icon: const Icon(PhosphorIconsDuotone.trashSimple),
               tooltip: '删除时刻',
               onPressed: () {
                 HapticFeedback.heavyImpact();
@@ -250,11 +296,11 @@ class _MomentFormPageState extends ConsumerState<MomentFormPage> {
                   const SizedBox(height: 16),
                   InkWell(
                     onTap: _pickDate,
-                    borderRadius: BorderRadius.circular(16),
+                    borderRadius: BorderRadius.circular(AppTheme.cardRadius - 6),
                     child: InputDecorator(
                       decoration: InputDecoration(
                         labelText: '日期',
-                        suffixIcon: Icon(Icons.calendar_today_outlined,
+                        suffixIcon: Icon(PhosphorIconsDuotone.calendarBlank,
                             size: 20, color: cs.primary),
                       ),
                       child: Text(
@@ -333,8 +379,8 @@ class _MomentFormPageState extends ConsumerState<MomentFormPage> {
                                     color: Colors.black54,
                                     shape: BoxShape.circle,
                                   ),
-                                  child: const Icon(Icons.close,
-                                      size: 14, color: Colors.white),
+                                  child: const Icon(PhosphorIconsDuotone.x,
+                                      size: 16, color: Colors.white),
                                 ),
                               ),
                             ),
@@ -350,10 +396,10 @@ class _MomentFormPageState extends ConsumerState<MomentFormPage> {
                         decoration: BoxDecoration(
                           color:
                               cs.surfaceContainerHighest.withValues(alpha: 0.5),
-                          borderRadius: BorderRadius.circular(12),
+                          borderRadius: BorderRadius.circular(10),
                           border: Border.all(color: cs.outlineVariant),
                         ),
-                        child: Icon(Icons.add_photo_alternate_outlined,
+                        child: Icon(PhosphorIconsDuotone.plusCircle,
                             color: cs.onSurfaceVariant),
                       ),
                     ),
@@ -365,6 +411,7 @@ class _MomentFormPageState extends ConsumerState<MomentFormPage> {
           ],
         ),
       ),
+    ),
     );
   }
 }

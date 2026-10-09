@@ -1,6 +1,8 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:phosphor_flutter/phosphor_flutter.dart';
+import 'package:image/image.dart' as img;
 import 'package:image_picker/image_picker.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
@@ -40,8 +42,8 @@ class ImageStore {
     return result;
   }
 
-  /// 从相册选原图（不压缩，保留 EXIF），读出拍摄时间/GPS 后原样存入图片目录。
-  /// 用于时刻表单的"按照片自动填日期/位置"。
+  /// 从相册选原图（保留 EXIF）：先读出拍摄时间/GPS 供表单自动填充，
+  /// 再把存档副本重编码压缩（EXIF 信息已提走，存档不再需要）。
   static Future<List<(String, PhotoExif)>> pickFromGalleryWithExif(
       {int maxCount = 9}) async {
     final picker = ImagePicker();
@@ -50,7 +52,7 @@ class ImageStore {
     final result = <(String, PhotoExif)>[];
     for (final f in files.take(maxCount)) {
       final exif = await PhotoExifReader.read(f.path);
-      final saved = await _save(f);
+      final saved = await _saveCompressed(f);
       if (saved != null) result.add((saved, exif));
     }
     return result;
@@ -80,6 +82,32 @@ class ImageStore {
       return target;
     } catch (_) {
       return null;
+    }
+  }
+
+  /// 本地重编码压缩存档（最长边 [maxDim]、质量 [quality]）：
+  /// 与相册通道的 imageQuality 同规格，供"必须拿原图"的流程用。
+  /// 解码失败时回退原样保存，保证不丢图。
+  static Future<String?> _saveCompressed(XFile file,
+      {int maxDim = 1600, int quality = 82}) async {
+    try {
+      final decoded = img.decodeImage(await file.readAsBytes());
+      if (decoded == null) return _save(file);
+      var out = decoded;
+      if (decoded.width > maxDim || decoded.height > maxDim) {
+        out = img.copyResize(
+          decoded,
+          width: decoded.width >= decoded.height ? maxDim : null,
+          height: decoded.height > decoded.width ? maxDim : null,
+        );
+      }
+      final dir = await _imageDir();
+      final target = p.join(dir.path, '${_uuid.v4()}.jpg');
+      await File(target).writeAsBytes(img.encodeJpg(out, quality: quality),
+          flush: true);
+      return target;
+    } catch (_) {
+      return _save(file);
     }
   }
 
@@ -129,7 +157,7 @@ class PetAvatar extends StatelessWidget {
   const PetAvatar({
     super.key,
     this.path,
-    this.speciesIcon = Icons.pets,
+    this.speciesIcon = PhosphorIconsDuotone.pawPrint,
     this.size = 56,
     this.padding = 0,
   });
@@ -220,7 +248,7 @@ class LocalImage extends StatelessWidget {
           color: cs.surfaceContainerHighest.withValues(alpha: 0.5),
           borderRadius: BorderRadius.circular(borderRadius),
         ),
-        child: Icon(Icons.image_outlined,
+        child: Icon(PhosphorIconsDuotone.image,
             size: size == null ? 24 : size! * 0.3, color: cs.outline),
       );
 }

@@ -187,4 +187,44 @@ void main() {
       expect(items2.where((i) => i.kind == 'weight').isEmpty, isTrue);
     });
   });
+group('weightAlert 体重骤变预警', () {
+  HealthRecord w(DateTime d, double v) => HealthRecord(
+        id: '', petId: 'p', type: HealthRecordType.weight,
+        date: d, value: v, createdAt: d, updatedAt: d);
+
+  test('跌幅超5%触发下降预警', () {
+    final n = DateTime(2026, 9, 23);
+    final alert = HealthCalculator.weightAlert(
+      [w(DateTime(2026, 8, 25), 30.0), w(DateTime(2026, 9, 20), 28.2)],
+      now: n,
+    );
+    expect(alert, isNotNull);
+    expect(alert, contains('下降'));
+  });
+
+  test('涨幅超8%触发上涨预警', () {
+    final alert = HealthCalculator.weightAlert(
+      [w(DateTime(2026, 9, 1), 20.0), w(DateTime(2026, 9, 22), 22.0)],
+      now: DateTime(2026, 9, 23),
+    );
+    expect(alert, contains('上涨'));
+  });
+
+  test('正常波动不预警', () {
+    final alert = HealthCalculator.weightAlert(
+      [w(DateTime(2026, 9, 1), 20.0), w(DateTime(2026, 9, 22), 20.5)],
+      now: DateTime(2026, 9, 23),
+    );
+    expect(alert, isNull);
+  });
+
+  test('窗口外记录不参与/单条不预警', () {
+    final alert = HealthCalculator.weightAlert(
+      [w(DateTime(2026, 5, 1), 20.0), w(DateTime(2026, 9, 22), 30.0)],
+      now: DateTime(2026, 9, 23),
+    );
+    expect(alert, isNull);
+  });
+});
+
 }

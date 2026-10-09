@@ -1,0 +1,1015 @@
+import 'dart:math';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:phosphor_flutter/phosphor_flutter.dart';
+
+import '../../app/image_store.dart';
+import '../../app/providers.dart';
+import '../../app/theme.dart';
+import '../../core/cloud/space_crypto.dart';
+import '../../core/cloud/tos_defaults.dart';
+import '../../core/cloud/space_sync.dart';
+import '../../core/cloud/tos_client.dart';
+import '../../domain/models/cloud_space.dart';
+import '../../domain/models/pet.dart';
+import '../../shared/widgets/common.dart';
+
+/// 家庭与同步：每只宠物一个家庭——主人创建后凭「邀请码」让家人加入，
+/// 共享并共同管理这只宠物的全部数据（端到端加密，无服务器）。
+class FamilyPage extends ConsumerStatefulWidget {
+  const FamilyPage({super.key});
+
+  @override
+  ConsumerState<FamilyPage> createState() => _FamilyPageState();
+}
+
+class _FamilyPageState extends ConsumerState<FamilyPage> {
+  bool _busy = false;
+
+  Future<T?> _run<T>(Future<T> Function() fn) async {
+    setState(() => _busy = true);
+    try {
+      return await fn();
+    } on TosException catch (e) {
+      if (mounted) showAutoToast(context, e.message);
+    } on SpaceAuthException catch (e) {
+      if (mounted) showAutoToast(context, e.message);
+    } catch (e) {
+      if (mounted) showAutoToast(context, '操作失败：$e');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+    return null;
+  }
+
+  // ---------- 家庭密码本机记忆（主人重建邀请码用） ----------
+
+  static const _passKey = 'familyPass';
+
+  Future<Map<String, dynamic>> _passMap() async {
+    final json = await ref.read(settingsRepoProvider).getJson(_passKey);
+    return json ?? <String, dynamic>{};
+  }
+
+  Future<String?> _getPass(String code) async =>
+      (await _passMap())[code] as String?;
+
+  Future<void> _savePass(String code, String pass) async {
+    final m = await _passMap();
+    m[code] = pass;
+    await ref.read(settingsRepoProvider).setJson(_passKey, m);
+  }
+
+  // ---------- 创建家庭 ----------
+
+  Future<void> _createDialog(Pet pet) async {
+    final identity = await ensureIdentity(ref.read);
+    if (!mounted) return;
+    final c = List.generate(5, (_) => TextEditingController());
+    c[0].text = identity.name;
+    // 自建 TOS 高级配置：默认全部留空（客户端不再内置任何凭证）。
+    c[1].text = TosDefaults.bucket;
+    c[2].text = TosDefaults.endpoint;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setDialog) => AlertDialog(
+        title: Text('为「${pet.name}」创建家庭'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              TextField(
+                  controller: c[0],
+                  decoration: const InputDecoration(labelText: '你的昵称')),
+              const SizedBox(height: 6),
+              Text('数据端到端加密后存入内置对象存储，家人凭邀请码加入。',
+                  style: AppTheme.footnote(context.palette.textTertiary)),
+              Theme(
+                data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+                child: ExpansionTile(
+                  tilePadding: EdgeInsets.zero,
+                  dense: true,
+                  title: Text('高级（TOS 配置，已内置默认）',
+                      style: AppTheme.footnote(context.palette.textSecondary)),
+                  children: [
+                    TextField(
+                        controller: c[1],
+                        decoration: const InputDecoration(
+                            labelText: 'Bucket 名')),
+                    const SizedBox(height: 8),
+                    TextField(
+                        controller: c[2],
+                        decoration: const InputDecoration(
+                            labelText: 'S3 兼容 Endpoint')),
+                    const SizedBox(height: 8),
+                    TextField(
+                        controller: c[3],
+                        decoration:
+                            const InputDecoration(labelText: 'AccessKey')),
+                    const SizedBox(height: 8),
+                    TextField(
+                        controller: c[4],
+                        obscureText: true,
+                        decoration:
+                            const InputDecoration(labelText: 'SecretKey')),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('取消')),
+          FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('创建')),
+        ],
+      ),
+      ),
+    );
+    if (ok != true || !mounted) return;
+    final endpoint = c[2].text.trim();
+    final bucket = c[1].text.trim();
+    final ak = c[3].text.trim();
+    final sk = c[4].text.trim();
+    if (endpoint.isEmpty || bucket.isEmpty || ak.isEmpty || sk.isEmpty) {
+      showAutoToast(context, '请填完整 TOS 信息');
+      return;
+    }
+    final identity2 = await ensureIdentity(ref.read, wantName: c[0].text);
+    final pass = _randomPass();
+    final recovery = await _run(() => ref.read(spaceSyncProvider).createSpace(
+          CloudSpace(
+            petId: pet.id,
+            code: '',
+            endpoint: endpoint,
+            bucket: bucket,
+            role: 'manage',
+            memberName: identity2.name,
+            deviceId: identity2.id,
+            accessKey: ak,
+            secretKey: sk,
+            createdAt: DateTime.now(),
+          ),
+          pass,
+          pet,
+        ));
+    if (recovery == null || !mounted) return;
+    final space = await ref.read(cloudSpaceRepoProvider).getByPet(pet.id);
+    if (space != null) await _savePass(space.code, pass);
+    if (space != null && mounted) {
+      await _showInviteSheet(space, pass, recovery: recovery, justCreated: true);
+    }
+  }
+
+  static String _randomPass() {
+    const chars = 'abcdefghjkmnpqrstuvwxyz23456789';
+    final r = Random.secure();
+    return String.fromCharCodes(
+        [for (var i = 0; i < 8; i++) chars.codeUnitAt(r.nextInt(chars.length))]);
+  }
+
+  // ---------- 邀请面板（主人） ----------
+
+  Future<void> _showInviteSheet(
+    CloudSpace space,
+    String pass, {
+    String? recovery,
+    bool justCreated = false,
+  }) async {
+    final invite = buildInvite(
+      endpoint: space.endpoint,
+      bucket: space.bucket,
+      code: space.code,
+      passphrase: pass,
+    );
+    await showModalBottomSheet<void>(
+      context: context,
+      builder: (sheet) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(justCreated ? '家庭已创建 🎉' : '邀请家人',
+                  style: AppTheme.title(context.palette.textPrimary)),
+              const SizedBox(height: 6),
+              Text('把邀请码发给家人，他们在「家庭与同步 → 加入家庭」粘贴即可，'
+                  '无需填写任何服务器信息。',
+                  style: AppTheme.subhead(context.palette.textSecondary)),
+              const SizedBox(height: 16),
+              _copyTile(context, '复制邀请码', invite, PhosphorIconsDuotone.envelopeSimple),
+              const SizedBox(height: 8),
+              _copyTile(context, '家庭密码', pass, PhosphorIconsDuotone.password),
+              if (recovery != null) ...[
+                const SizedBox(height: 8),
+                _copyTile(context, '恢复码（仅此一次，务必保存）', recovery,
+                    PhosphorIconsDuotone.shieldCheck),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  static Widget _copyTile(
+      BuildContext context, String label, String value, IconData icon) {
+    return InkWell(
+      borderRadius: BorderRadius.circular(14),
+      onTap: () {
+        Clipboard.setData(ClipboardData(text: value));
+        HapticFeedback.selectionClick();
+        showAutoToast(context, '已复制');
+      },
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        decoration: BoxDecoration(
+          color: context.palette.surface,
+          borderRadius: BorderRadius.circular(14),
+        ),
+        child: Row(
+          children: [
+            Icon(icon, size: 20, color: context.palette.accentText),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                value.length > 40
+                    ? '${value.substring(0, 24)}…${value.substring(value.length - 12)}'
+                    : value,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: AppTheme.cardTitle(context.palette.textPrimary)
+                    .copyWith(fontFeatures: const []),
+              ),
+            ),
+            Text('复制',
+                style: AppTheme.footnote(context.palette.accentText)),
+          ],
+        ),
+      ),
+    );
+  }
+
+  // ---------- 凭码加入家庭 ----------
+
+  Future<void> _joinDialog() async {
+    final identity = await ensureIdentity(ref.read);
+    if (!mounted) return;
+    final inviteCtl = TextEditingController();
+    final nameCtl = TextEditingController(text: identity.name);
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('加入家庭'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+                controller: inviteCtl,
+                maxLines: 3,
+                decoration: const InputDecoration(
+                    labelText: '粘贴邀请码（CJINV1-…）',
+                    hintText: '向宠物主人索取')),
+            const SizedBox(height: 10),
+            TextField(
+                controller: nameCtl,
+                decoration: const InputDecoration(labelText: '你的昵称')),
+          ],
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('取消')),
+          FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('加入')),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    final inv = parseInvite(inviteCtl.text);
+    if (inv == null) {
+      showAutoToast(context, '邀请码不正确，请完整复制');
+      return;
+    }
+    final identity2 = await ensureIdentity(ref.read, wantName: nameCtl.text);
+    final petId = await _run(() => ref.read(spaceSyncProvider).joinFamily(
+          invite: inviteCtl.text.trim(),
+          memberName: identity2.name,
+          deviceId: identity2.id,
+        ));
+    if (petId == null || !mounted) return;
+    showAutoToast(context, '已加入家庭，数据已同步到本机 🐾');
+    await _savePass(inv.code, inv.passphrase);
+  }
+
+  // ---------- 家庭详情 ----------
+
+  Future<void> _familySheet(Pet pet, CloudSpace space) async {
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (sheetCtx) => DraggableScrollableSheet(
+        expand: false,
+        initialChildSize: 0.6,
+        builder: (sheetCtx, scroll) => _FamilySheet(
+          scrollController: scroll,
+          pet: pet,
+          space: space,
+          passLoader: () => _getPass(space.code),
+          onInvite: (pass) => _showInviteSheet(space, pass),
+          run: _run,
+          savePass: (p) => _savePass(space.code, p),
+        ),
+      ),
+    );
+    if (mounted) setState(() {});
+  }
+
+  // ---------- 构建 ----------
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    final pets = ref.watch(petsProvider).valueOrNull ?? const <Pet>[];
+    final spaces = ref.watch(cloudSpacesProvider).valueOrNull ?? const <CloudSpace>[];
+    CloudSpace? spaceOf(Pet pet) {
+      for (final s in spaces) {
+        if (s.petId == pet.id) return s;
+      }
+      return null;
+    }
+
+    return PageScaffold(
+      title: '家庭与同步',
+      body: ListView(
+        padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
+        children: [
+          // 加入家庭
+          InkWell(
+            borderRadius: BorderRadius.circular(AppTheme.cardRadius),
+            onTap: _busy ? null : _joinDialog,
+            child: Container(
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: p.accentSoft.withValues(alpha: 0.35),
+                borderRadius: BorderRadius.circular(AppTheme.cardRadius),
+              ),
+              child: Row(
+                children: [
+                  Icon(PhosphorIconsDuotone.userCirclePlus,
+                      size: 24, color: p.accentText),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('加入家庭',
+                            style: AppTheme.cardTitle(p.textPrimary)),
+                        const SizedBox(height: 2),
+                        Text('粘贴主人发的邀请码，共同管理 TA',
+                            style: AppTheme.footnote(p.textSecondary)),
+                      ],
+                    ),
+                  ),
+                  Icon(PhosphorIconsDuotone.caretRight, color: p.textTertiary),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 20),
+          Text('我的宠物家庭', style: AppTheme.label(p.textTertiary)),
+          const SizedBox(height: 10),
+          for (final pet in pets)
+            _FamilyCard(
+              pet: pet,
+              space: spaceOf(pet),
+              busy: _busy,
+              onCreate: () => _createDialog(pet),
+              onOpen: () async {
+                final s = spaceOf(pet);
+                if (s != null) await _familySheet(pet, s);
+              },
+            ),
+          const SizedBox(height: 20),
+          // 旧版手动加入（兼容旧空间）
+          ExpansionTile(
+            tilePadding: EdgeInsets.zero,
+            title: Text('旧版手动加入（旧云空间）',
+                style: AppTheme.footnote(p.textTertiary)),
+            children: [_LegacyJoin(run: _run, savePass: _savePass)],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 单个宠物的家庭卡。
+class _FamilyCard extends StatelessWidget {
+  const _FamilyCard({
+    required this.pet,
+    required this.space,
+    required this.onCreate,
+    required this.onOpen,
+    this.busy = false,
+  });
+
+  final Pet pet;
+  final CloudSpace? space;
+  final VoidCallback onCreate;
+  final VoidCallback onOpen;
+  final bool busy;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    final has = space != null;
+    final synced = space?.lastSyncAt;
+    final syncText = synced == null
+        ? '尚未同步'
+        : '已同步 ${synced.month}/${synced.day} ${synced.hour.toString().padLeft(2, '0')}:${synced.minute.toString().padLeft(2, '0')}';
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(AppTheme.cardRadius),
+        onTap: has ? onOpen : (busy ? null : onCreate),
+        child: Container(
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: p.surface,
+            borderRadius: BorderRadius.circular(AppTheme.cardRadius),
+          ),
+          child: Row(
+            children: [
+              PetAvatar(
+                path: pet.avatarPath,
+                speciesIcon: PhosphorIconsDuotone.pawPrint,
+                size: 44,
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Text('${pet.name}的家',
+                            style: AppTheme.cardTitle(p.textPrimary)),
+                        const SizedBox(width: 8),
+                        if (has)
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 8, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: space!.role == 'manage'
+                                  ? p.accentSoft
+                                  : p.textTertiary.withValues(alpha: 0.12),
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: Text(
+                              space!.familyRoleLabel,
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w600,
+                                color: space!.role == 'manage'
+                                    ? p.accentText
+                                    : p.textSecondary,
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      has
+                          ? syncText
+                          : '创建家庭，邀请家人共同记录${pet.name}的日常',
+                      style: AppTheme.footnote(p.textSecondary),
+                    ),
+                  ],
+                ),
+              ),
+              Icon(
+                has ? PhosphorIconsDuotone.caretRight : PhosphorIconsDuotone.plus,
+                color: has ? p.textTertiary : p.accentText,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 家庭详情面板：主人（邀请/成员管理/改密码/升级/退出）与成员（成员列表/退出）。
+class _FamilySheet extends ConsumerStatefulWidget {
+  const _FamilySheet({
+    required this.scrollController,
+    required this.pet,
+    required this.space,
+    required this.passLoader,
+    required this.onInvite,
+    required this.run,
+    required this.savePass,
+  });
+
+  final ScrollController scrollController;
+  final Pet pet;
+  final CloudSpace space;
+  final Future<String?> Function() passLoader;
+  final void Function(String pass) onInvite;
+  final Future<T?> Function<T>(Future<T> Function() fn) run;
+  final Future<void> Function(String pass) savePass;
+
+  @override
+  ConsumerState<_FamilySheet> createState() => _FamilySheetState();
+}
+
+class _FamilySheetState extends ConsumerState<_FamilySheet> {
+  SpaceManifest? _manifest;
+  bool _loadingManifest = true;
+
+  CloudSpace get space => widget.space;
+  bool get isOwner => space.role == 'manage';
+
+  @override
+  void initState() {
+    super.initState();
+    _loadManifest();
+  }
+
+  Future<void> _loadManifest() async {
+    try {
+      final dataKey = await SpaceSync.loadDataKey(space.code);
+      if (dataKey == null) throw SpaceAuthException('本机空间密钥丢失');
+      final client = TosClient(
+        endpoint: space.endpoint,
+        bucket: space.bucket,
+        accessKey: '',
+        secretKey: '',
+      );
+      final m = await SpaceSync.fetchManifest(client, space.code, dataKey);
+      if (mounted) setState(() => _manifest = m);
+    } catch (_) {}
+    if (mounted) setState(() => _loadingManifest = false);
+  }
+
+  Future<void> _invite() async {
+    var pass = await widget.passLoader();
+    if (!mounted) return;
+    while (true) {
+      if (pass == null || pass.isEmpty) {
+        pass = await _askPass();
+        if (pass == null || pass.isEmpty || !mounted) return;
+      }
+      // 生成邀请码前先验证：密码必须能解开云端 keyring，
+      // 防止拼出携带错误密码的邀请串。
+      final verified = await widget.run(() async {
+        final client = TosClient(
+          endpoint: space.endpoint,
+          bucket: space.bucket,
+          accessKey: '',
+          secretKey: '',
+        );
+        await SpaceSync.unlockKeyring(client, space.code, pass!);
+      });
+      if (verified != null) break;
+      if (!mounted) return;
+      pass = null; // 验证失败 → 重新询问
+    }
+    await widget.savePass(pass);
+    if (mounted) widget.onInvite(pass);
+  }
+
+  Future<String?> _askPass() {
+    final ctl = TextEditingController();
+    return showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('输入家庭密码'),
+        content: TextField(
+            controller: ctl,
+            obscureText: true,
+            decoration: const InputDecoration(labelText: '创建家庭时设置的密码')),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(context), child: const Text('取消')),
+          FilledButton(
+              onPressed: () => Navigator.pop(context, ctl.text.trim()),
+              child: const Text('确定')),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _kick(SpaceMember m) async {
+    final sure = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text('移除成员「${m.name}」？'),
+        content: const Text('对方本机数据保留，但不再出现在成员列表。\n'
+            '如需彻底切断其写入权限，请在 TOS 控制台更换该 Bucket 的 AK/SK。'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('取消')),
+          FilledButton(
+              style: FilledButton.styleFrom(
+                  backgroundColor: AppTheme.warnRed),
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('移除')),
+        ],
+      ),
+    );
+    if (sure != true || _manifest == null) return;
+    await widget.run(() async {
+      await ref.read(spaceSyncProvider).updateMembers(
+            space,
+            _manifest!.members.where((x) => !(x.deviceId == m.deviceId && x.deviceId.isNotEmpty) && !(x.deviceId.isEmpty && x.name == m.name)).toList(),
+          );
+      await _loadManifest();
+    });
+  }
+
+  Future<void> _changePass() async {
+    final ctl = TextEditingController();
+    final recovery = await widget.run(() async {
+      final pass = await _askNewPass(ctl);
+      if (pass == null) throw TosException('');
+      return ref.read(spaceSyncProvider).changePassphrase(space, pass);
+    });
+    // _askNewPass 弹窗取消时 recovery 为 null 但无错误——这里统一静默。
+    if (recovery is String && mounted) {
+      await widget.savePass(ctl.text.trim());
+      widget.onInvite(ctl.text.trim());
+    }
+  }
+
+  Future<String?> _askNewPass(TextEditingController ctl) async =>
+      showDialog<String>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('修改家庭密码'),
+          content: TextField(
+              controller: ctl,
+              obscureText: true,
+              decoration: const InputDecoration(labelText: '新密码（≥6位）')),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(context), child: const Text('取消')),
+            FilledButton(
+                onPressed: () {
+                  if (ctl.text.trim().length < 6) return;
+                  Navigator.pop(context, ctl.text.trim());
+                },
+                child: const Text('确定')),
+          ],
+        ),
+      );
+
+  Future<void> _upgrade() async {
+    await widget
+        .run(() => ref.read(spaceSyncProvider).upgradeToFamily(space));
+    await _loadManifest();
+    if (mounted) showAutoToast(context, '已升级为家庭，现在可以邀请家人了 🎉');
+  }
+
+  Future<void> _leave() async {
+    final sure = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(isOwner ? '退出并解散「${widget.pet.name}的家」？' : '退出家庭？'),
+        content: Text(isOwner
+            ? '云端数据保留 30 天内可由恢复码重新加入；家人将无法继续同步。'
+            : '本机数据保留，仅停止与该家庭的同步。'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('取消')),
+          FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('退出')),
+        ],
+      ),
+    );
+    if (sure != true) return;
+    await widget.run(() => ref.read(spaceSyncProvider).leaveSpace(space));
+    if (mounted) Navigator.pop(context);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    final legacy = isOwner && (_manifest?.ownerId.isEmpty ?? true);
+    return ListView(
+      controller: widget.scrollController,
+      padding: const EdgeInsets.fromLTRB(24, 4, 24, 24),
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text('${widget.pet.name}的家',
+                  style: AppTheme.title(p.textPrimary)),
+            ),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              decoration: BoxDecoration(
+                color: isOwner ? p.accentSoft : p.textTertiary.withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Text(space.familyRoleLabel,
+                  style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: isOwner ? p.accentText : p.textSecondary)),
+            ),
+          ],
+        ),
+        const SizedBox(height: 14),
+        if (legacy)
+          _actionTile(
+            icon: PhosphorIconsDuotone.arrowSquareOut,
+            title: '升级为家庭',
+            subtitle: '旧版空间：升级后家人凭邀请码即可加入',
+            onTap: _upgrade,
+          ),
+        if (isOwner) ...[
+          _actionTile(
+            icon: PhosphorIconsDuotone.userCirclePlus,
+            title: '邀请家人',
+            subtitle: '复制邀请码发给家人',
+            onTap: _invite,
+          ),
+          _actionTile(
+            icon: PhosphorIconsDuotone.password,
+            title: '修改家庭密码',
+            subtitle: '修改后需把新邀请码重新发给家人',
+            onTap: _changePass,
+          ),
+        ],
+        const SizedBox(height: 12),
+        Text('成员', style: AppTheme.label(p.textTertiary)),
+        const SizedBox(height: 8),
+        if (_loadingManifest)
+          const Padding(
+            padding: EdgeInsets.all(16),
+            child: Center(
+                child: SizedBox(
+                    width: 20,
+                    height: 20,
+                    child: CircularProgressIndicator(strokeWidth: 2))),
+          )
+        else if (_manifest == null)
+          Padding(
+            padding: const EdgeInsets.all(12),
+            child: Text('成员列表加载失败，下拉重试',
+                style: AppTheme.footnote(p.textTertiary)),
+          )
+        else
+          Container(
+            decoration: BoxDecoration(
+              color: p.surface,
+              borderRadius: BorderRadius.circular(AppTheme.cardRadius),
+            ),
+            child: Column(
+              children: [
+                for (var i = 0; i < _manifest!.members.length; i++) ...[
+                  if (i > 0)
+                    Divider(height: 1, indent: 56, color: p.divider),
+                  ListTile(
+                    leading: CircleAvatar(
+                      radius: 17,
+                      backgroundColor: _memberTint(i).withValues(alpha: 0.18),
+                      child: Text(
+                        _manifest!.members[i].name.isNotEmpty
+                            ? _manifest!.members[i].name.substring(0, 1)
+                            : '?',
+                        style: TextStyle(
+                            color: _memberTint(i),
+                            fontWeight: FontWeight.w600),
+                      ),
+                    ),
+                    title: Text(_manifest!.members[i].name,
+                        style: AppTheme.cardTitle(p.textPrimary)),
+                    subtitle: Text(_manifest!.members[i].roleLabel,
+                        style: AppTheme.footnote(p.textSecondary)),
+                    trailing: isOwner &&
+                            !_isSelf(_manifest!.members[i])
+                        ? IconButton(
+                            icon: Icon(PhosphorIconsDuotone.minusCircle,
+                                size: 20, color: AppTheme.warnRed),
+                            tooltip: '移除',
+                            onPressed: () => _kick(_manifest!.members[i]),
+                          )
+                        : (_isSelf(_manifest!.members[i])
+                            ? Text('我',
+                                style: AppTheme.footnote(p.textTertiary))
+                            : null),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        const SizedBox(height: 12),
+        Text('高级', style: AppTheme.label(p.textTertiary)),
+        const SizedBox(height: 8),
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+          decoration: BoxDecoration(
+            color: p.surface,
+            borderRadius: BorderRadius.circular(AppTheme.cardRadius),
+          ),
+          child: Column(
+            children: [
+              _metaRow('家庭码', space.code),
+              _metaRow('Bucket', '${space.bucket} @ ${space.endpoint}'),
+              if (space.accessKey.isNotEmpty)
+                _metaRow('写入密钥',
+                    '${space.accessKey.substring(0, 4)}****（家人共享）'),
+            ],
+          ),
+        ),
+        const SizedBox(height: 20),
+        OutlinedButton.icon(
+          onPressed: _leave,
+          icon: const Icon(PhosphorIconsDuotone.signOut, size: 20),
+          label: Text(isOwner ? '解散家庭' : '退出家庭'),
+          style: OutlinedButton.styleFrom(
+            foregroundColor: AppTheme.warnRed,
+            side: BorderSide(color: AppTheme.warnRed.withValues(alpha: 0.4)),
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// 成员柔彩家族（Notion 式）：按序号轮转，成员各有一色。
+  Color _memberTint(int i) => switch (i % 4) {
+        0 => AppTheme.sage,
+        1 => AppTheme.ochre,
+        2 => AppTheme.steel,
+        _ => AppTheme.mauve,
+      };
+
+  bool _isSelf(SpaceMember m) =>
+      (m.deviceId.isNotEmpty && m.deviceId == space.deviceId) ||
+      (m.deviceId.isEmpty && m.name == space.memberName);
+
+  Widget _metaRow(String k, String v) => Padding(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            SizedBox(
+              width: 64,
+              child: Text(k, style: AppTheme.footnote(context.palette.textTertiary)),
+            ),
+            Expanded(
+              child: Text(v,
+                  style: AppTheme.footnote(context.palette.textSecondary)),
+            ),
+          ],
+        ),
+      );
+
+  Widget _actionTile({
+    required IconData icon,
+    required String title,
+    required String subtitle,
+    required VoidCallback onTap,
+  }) =>
+      Padding(
+        padding: const EdgeInsets.only(bottom: 10),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(14),
+          onTap: onTap,
+          child: Container(
+            padding: const EdgeInsets.all(13),
+            decoration: BoxDecoration(
+              color: context.palette.accentSoft.withValues(alpha: 0.3),
+              borderRadius: BorderRadius.circular(14),
+            ),
+            child: Row(
+              children: [
+                Icon(icon, size: 20, color: context.palette.accentText),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(title,
+                          style: AppTheme.cardTitle(
+                              context.palette.textPrimary)),
+                      const SizedBox(height: 2),
+                      Text(subtitle,
+                          style:
+                              AppTheme.footnote(context.palette.textSecondary)),
+                    ],
+                  ),
+                ),
+                Icon(PhosphorIconsDuotone.caretRight,
+                    color: context.palette.textTertiary),
+              ],
+            ),
+          ),
+        ),
+      );
+}
+
+/// 旧版手动加入（endpoint/bucket/AK/SK/暗号/密码 全手填）。
+class _LegacyJoin extends ConsumerStatefulWidget {
+  const _LegacyJoin({required this.run, required this.savePass});
+
+  final Future<T?> Function<T>(Future<T> Function() fn) run;
+  final Future<void> Function(String code, String pass) savePass;
+
+  @override
+  ConsumerState<_LegacyJoin> createState() => _LegacyJoinState();
+}
+
+class _LegacyJoinState extends ConsumerState<_LegacyJoin> {
+  final _c = List.generate(7, (_) => TextEditingController());
+  var _role = 'edit';
+
+  @override
+  void initState() {
+    super.initState();
+    _c[0].text = TosDefaults.endpoint;
+    _c[1].text = TosDefaults.bucket;
+  }
+
+  @override
+  void dispose() {
+    for (final x in _c) {
+      x.dispose();
+    }
+    super.dispose();
+  }
+
+  Future<void> _join() async {
+    final petId = await widget.run(() => ref.read(spaceSyncProvider).joinSpace(
+          endpoint: _c[0].text.trim(),
+          bucket: _c[1].text.trim(),
+          code: _c[2].text.trim(),
+          passphrase: _c[5].text,
+          memberName: _c[6].text.trim().isEmpty ? '我' : _c[6].text.trim(),
+          role: _role,
+          accessKey: _c[3].text.trim(),
+          secretKey: _c[4].text.trim(),
+        ));
+    if (petId == null || !mounted) return;
+    showAutoToast(context, '已加入，数据已同步到本机 ✅');
+    await widget.savePass(_c[2].text.trim(), _c[5].text);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    const labels = [
+      'S3 兼容 Endpoint',
+      'Bucket 名',
+      '空间暗号（CJ-…）',
+      'AccessKey（可写角色）',
+      'SecretKey',
+      '空间密码',
+      '你的昵称',
+    ];
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          for (var i = 0; i < labels.length; i++) ...[
+            TextField(
+              controller: _c[i],
+              obscureText: i >= 3 && i <= 5,
+              decoration: InputDecoration(labelText: labels[i]),
+            ),
+            const SizedBox(height: 8),
+          ],
+          Wrap(
+            spacing: 8,
+            children: [
+              for (final r in const [('edit', '编辑'), ('view', '查看')])
+                ChoiceChip(
+                  label: Text(r.$2),
+                  selected: _role == r.$1,
+                  onSelected: (v) => setState(() => _role = r.$1),
+                ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          FilledButton(onPressed: _join, child: const Text('加入')),
+        ],
+      ),
+    );
+  }
+}

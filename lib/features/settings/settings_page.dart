@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 import '../../app/providers.dart';
 import '../../app/theme.dart';
 import '../../core/notifications/notification_service.dart';
+import '../../core/utils/system_settings.dart';
 import '../../domain/models/pet.dart';
 import '../../shared/widgets/common.dart';
 
@@ -18,7 +19,6 @@ class SettingsPage extends ConsumerWidget {
     final cs = Theme.of(context).colorScheme;
     final settings = ref.watch(appSettingsProvider);
     final pets = ref.watch(petsProvider).valueOrNull ?? const <Pet>[];
-    final currentPet = ref.watch(currentPetProvider);
     final aiReady = ref.watch(aiConfigProvider).isReady;
 
     return Scaffold(
@@ -32,27 +32,16 @@ class SettingsPage extends ConsumerWidget {
               children: [
                 for (final p in pets)
                   ListTile(
-                    leading: const Icon(Icons.pets_outlined),
+                    leading: const Icon(PhosphorIconsDuotone.pawPrint),
                     title:
                         Text(p.name, style: AppTheme.cardTitle(cs.onSurface)),
                     subtitle: Text('${p.species.label} · ${p.breedLabel}',
                         style: AppTheme.footnote(cs.onSurfaceVariant)),
-                    trailing: const Icon(Icons.chevron_right),
+                    trailing: const Icon(PhosphorIconsDuotone.caretRight),
                     onTap: () => context.push('/pet/${p.id}'),
                   ),
-                if (currentPet != null)
-                  ListTile(
-                    leading: const Icon(PhosphorIconsDuotone.images),
-                    title: Text('首页轮播图',
-                        style: AppTheme.cardTitle(cs.onSurface)),
-                    subtitle: Text('顶图自动轮播 · 每 8 秒一张',
-                        style: AppTheme.footnote(cs.onSurfaceVariant)),
-                    trailing: const Icon(Icons.chevron_right),
-                    onTap: () => context
-                        .push('/settings/carousel', extra: currentPet),
-                  ),
                 ListTile(
-                  leading: const Icon(Icons.add),
+                  leading: const Icon(PhosphorIconsDuotone.plus),
                   title: Text('添加宠物',
                       style: AppTheme.cardTitle(cs.primary)),
                   onTap: () => context.push('/pet/new'),
@@ -65,27 +54,27 @@ class SettingsPage extends ConsumerWidget {
             child: Column(
               children: [
                 ListTile(
-                  leading: const Icon(Icons.auto_awesome_outlined),
+                  leading: const Icon(PhosphorIconsDuotone.sparkle),
                   title: Text('AI 助手设置',
                       style: AppTheme.cardTitle(cs.onSurface)),
                   subtitle: Text(aiReady ? '已配置' : '未配置',
                       style: AppTheme.footnote(
                           aiReady ? AppTheme.okGreen : cs.onSurfaceVariant)),
-                  trailing: const Icon(Icons.chevron_right),
+                  trailing: const Icon(PhosphorIconsDuotone.caretRight),
                   onTap: () => context.push('/settings/ai'),
                 ),
                 ListTile(
-                  leading: const Icon(Icons.chat_outlined),
+                  leading: const Icon(PhosphorIconsDuotone.chatCircle),
                   title: Text('AI 对话',
                       style: AppTheme.cardTitle(cs.onSurface)),
-                  trailing: const Icon(Icons.chevron_right),
+                  trailing: const Icon(PhosphorIconsDuotone.caretRight),
                   onTap: () => context.push('/ai/chat'),
                 ),
                 ListTile(
-                  leading: const Icon(Icons.description_outlined),
+                  leading: const Icon(PhosphorIconsDuotone.fileText),
                   title: Text('健康周报',
                       style: AppTheme.cardTitle(cs.onSurface)),
-                  trailing: const Icon(Icons.chevron_right),
+                  trailing: const Icon(PhosphorIconsDuotone.caretRight),
                   onTap: () => context.push('/ai/weekly'),
                 ),
               ],
@@ -96,7 +85,7 @@ class SettingsPage extends ConsumerWidget {
             child: Column(
               children: [
                 SwitchListTile(
-                  secondary: const Icon(Icons.notifications_outlined),
+                  secondary: const Icon(PhosphorIconsDuotone.bell),
                   title: Text('到期提醒',
                       style: AppTheme.cardTitle(cs.onSurface)),
                   subtitle: Text('疫苗 / 驱虫 / 称重 / 体型 / 生日',
@@ -107,7 +96,7 @@ class SettingsPage extends ConsumerWidget {
                       final granted = await NotificationService.requestPermission();
                       if (!granted) {
                         if (context.mounted) {
-                          showAutoToast(context, '请在系统设置中允许通知权限');
+                          showNotificationPermissionDialog(context);
                         }
                         return;
                       }
@@ -136,7 +125,7 @@ class SettingsPage extends ConsumerWidget {
                             await NotificationService.requestPermission();
                         if (!granted) {
                           if (context.mounted) {
-                            showAutoToast(context, '请在系统设置中允许通知权限');
+                            showNotificationPermissionDialog(context);
                           }
                           return;
                         }
@@ -193,7 +182,7 @@ class SettingsPage extends ConsumerWidget {
           const SectionTitle('外观'),
           Card(
             child: ListTile(
-              leading: const Icon(Icons.dark_mode_outlined),
+              leading: const Icon(PhosphorIconsDuotone.moon),
               title: Text('深色模式', style: AppTheme.cardTitle(cs.onSurface)),
               trailing: SegmentedButton<ThemeModeEntry>(
                 showSelectedIcon: false,
@@ -215,28 +204,28 @@ class SettingsPage extends ConsumerWidget {
             child: Column(
               children: [
                 ListTile(
-                  leading: const Icon(Icons.account_balance_wallet_outlined),
+                  leading: const Icon(PhosphorIconsDuotone.wallet),
                   title: Text('消费账本',
                       style: AppTheme.cardTitle(cs.onSurface)),
                   subtitle: Text('主粮零食医疗…笔笔清楚',
                       style: AppTheme.footnote(cs.onSurfaceVariant)),
-                  trailing: const Icon(Icons.chevron_right),
+                  trailing: const Icon(PhosphorIconsDuotone.caretRight),
                   onTap: () => context.push('/expenses'),
                 ),
                 ListTile(
-                  leading: const Icon(Icons.cloud_outlined),
-                  title: Text('云空间（多设备共享）',
+                  leading: const Icon(PhosphorIconsDuotone.cloud),
+                  title: Text('家庭与同步',
                       style: AppTheme.cardTitle(cs.onSurface)),
                   subtitle: Text('按宠物共享给家人，查看/编辑/管理',
                       style: AppTheme.footnote(cs.onSurfaceVariant)),
-                  trailing: const Icon(Icons.chevron_right),
+                  trailing: const Icon(PhosphorIconsDuotone.caretRight),
                   onTap: () => context.push('/settings/cloud'),
                 ),
                 ListTile(
-                  leading: const Icon(Icons.backup_outlined),
+                  leading: const Icon(PhosphorIconsDuotone.cloudArrowUp),
                   title: Text('备份与恢复',
                       style: AppTheme.cardTitle(cs.onSurface)),
-                  trailing: const Icon(Icons.chevron_right),
+                  trailing: const Icon(PhosphorIconsDuotone.caretRight),
                   onTap: () => context.push('/settings/backup'),
                 ),
               ],
@@ -245,9 +234,9 @@ class SettingsPage extends ConsumerWidget {
           const SectionTitle('关于'),
           Card(
             child: ListTile(
-              leading: const Icon(Icons.info_outline),
+              leading: const Icon(PhosphorIconsDuotone.info),
               title: Text('关于宠迹', style: AppTheme.cardTitle(cs.onSurface)),
-              trailing: const Icon(Icons.chevron_right),
+              trailing: const Icon(PhosphorIconsDuotone.caretRight),
               onTap: () => context.push('/settings/about'),
             ),
           ),

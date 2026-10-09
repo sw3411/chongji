@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:cryptography/cryptography.dart';
@@ -12,12 +13,11 @@ import 'space_sync.dart';
 
 /// CloudBase 云端家庭同步引擎（复用 E2E 加密模型，无任何 AK/SK）。
 ///
-/// 云端布局（与 TOS 版同构，但鉴权=登录用户、校验=服务端）：
-/// - 集合 `families`：每宠物一篇（明文元数据：code/petId/petName/
-///   version/updatedAt/updatedBy/members）——服务端可校验邀请码有效性
-/// - 集合 `family_keyrings`：{code, wrapped}（明文 keyring，内含密文 dataKey）
-/// - 存储对象 `spaces/{code}/data.enc`：宠物快照（dataKey 加密）
-/// - 存储对象 `spaces/{code}/img/{name}.enc`：图片（dataKey 加密）
+/// 云端布局（PG bytea 方案：密文全部入库，云端依旧零知识）：
+/// - 表 `families`：code/petId/petName/version/members（明文元数据，
+///   服务端可校验邀请码）+ data_enc（快照密文 base64）
+/// - 表 `family_keyrings`：wrapped（密码/恢复码包裹的 dataKey）
+/// - 表 `family_images`：(code,name) → bytes（图片密文 base64）
 ///
 /// 与 TOS 版的核心差异：
 /// 1. 无 AK/SK——上传/下载走登录用户的临时 COS 凭证
@@ -70,22 +70,27 @@ class CbSpaceSync {
       'pass': await SpaceCrypto.wrapKey(dataKey, passphrase),
       'recovery': await SpaceCrypto.wrapKey(dataKey, recovery),
     };
-    await _cb.addDoc(keyringsCol, {
+    await _cb.pgInsert(keyringsCol, {
       'code': code,
       'wrapped': keyringBody,
-      'ownerId': _cb.sub,
+      'ownerUid': _cb.sub,
       'createdAt': DateTime.now().toIso8601String(),
     });
 
-    // 2) 元数据（服务端可校验的存在性证明）。
-    await _cb.addDoc(familiesCol, {
+    // 2) 快照密文（E2E：本机加密后 base64 入库）。
+    final snapshot = await collectSnapshot(_db, space.petId);
+    final enc = await SpaceCrypto.encryptJson(dataKey, snapshot.toJson());
+    final b64 = base64Encode(enc);
+
+    // 3) 元数据 + 密文一体写入（服务端可校验存在性）。
+    await _cb.pgInsert(familiesCol, {
       'code': code,
       'petId': space.petId,
       'petName': (pet as dynamic).name as String? ?? '',
       'version': 1,
       'updatedAt': DateTime.now().toIso8601String(),
       'updatedBy': space.memberName,
-      'ownerId': _cb.sub,
+      'ownerUid': _cb.sub,
       'members': [
         {
           'name': space.memberName,
@@ -94,11 +99,12 @@ class CbSpaceSync {
           'addedAt': DateTime.now().toIso8601String(),
         }
       ],
+      'dataEnc': b64,
+      'imageCount': snapshot.imageNames.length,
     });
 
-    // 3) 快照 + 图片（E2E 密文）。
-    final snapshot = await collectSnapshot(_db, space.petId);
-    await _pushSnapshot(code, dataKey, 1, space.memberName, snapshot);
+    // 4) 图片密文逐张入库。
+    await _uploadImages(code, dataKey, snapshot);
 
     await saveDataKey(code, dataKey);
     await _spaces.upsert(CloudSpace(
@@ -133,14 +139,13 @@ class CbSpaceSync {
     }
 
     // 1) 服务端校验：家庭存在 + keyring 存在。
-    final fams = await _cb.query(familiesCol, {'code': inv.code}, limit: 1);
-    if (fams.isEmpty) throw CbException('家庭不存在或邀请码已失效');
-    final rings =
-        await _cb.query(keyringsCol, {'code': inv.code}, limit: 1);
-    if (rings.isEmpty) throw CbException('家庭密钥数据缺失');
+    final fam = await _cb.pgGetByCode(familiesCol, inv.code);
+    if (fam == null) throw CbException('家庭不存在或邀请码已失效');
+    final ring = await _cb.pgGetByCode(keyringsCol, inv.code);
+    if (ring == null) throw CbException('家庭密钥数据缺失');
 
     // 2) 解 dataKey（先密码后恢复码）。
-    final wrapped = rings.first['wrapped'] as Map<String, dynamic>;
+    final wrapped = ring['wrapped'] as Map<String, dynamic>;
     SecretKey dataKey;
     try {
       dataKey = await SpaceCrypto.unwrapKey(
@@ -154,12 +159,11 @@ class CbSpaceSync {
       }
     }
 
-    // 3) 拉快照落库。
-    final snapBytes =
-        await _cb.downloadBytes('spaces/${inv.code}/data.enc');
-    if (snapBytes == null) throw CbException('家庭数据不存在');
+    // 3) 拉快照（families.dataEnc base64）落库。
+    final b64 = fam['dataEnc'] as String?;
+    if (b64 == null || b64.isEmpty) throw CbException('家庭数据不存在');
     final snapshot = SpaceSnapshot.fromJson(
-        await SpaceCrypto.decryptJson(dataKey, snapBytes));
+        await SpaceCrypto.decryptJson(dataKey, base64Decode(b64)));
     final petId = await applySnapshot(_db, snapshot);
     await saveDataKey(inv.code, dataKey);
     await _downloadImages(inv.code, dataKey, snapshot);
@@ -175,7 +179,7 @@ class CbSpaceSync {
       role: 'edit',
       memberName: memberName,
       deviceId: _cb.sub ?? '',
-      lastVersion: fams.first['version'] as int? ?? 1,
+      lastVersion: fam['version'] as int? ?? 1,
       lastSyncAt: DateTime.now(),
       createdAt: DateTime.now(),
     ));
@@ -183,11 +187,10 @@ class CbSpaceSync {
   }
 
   Future<void> _registerMember(String code, String name) async {
-    final fams = await _cb.query(familiesCol, {'code': code}, limit: 1);
-    if (fams.isEmpty) return;
-    final docId = (fams.first['_id'] as dynamic).toString();
+    final fam = await _cb.pgGetByCode(familiesCol, code);
+    if (fam == null) return;
     final members =
-        (fams.first['members'] as List<dynamic>? ?? const []).toList();
+        (fam['members'] as List<dynamic>? ?? const []).toList();
     final uid = _cb.sub ?? '';
     final exists = members.whereType<Map<String, dynamic>>().any(
         (m) => m['uid'] == uid);
@@ -198,7 +201,7 @@ class CbSpaceSync {
         'uid': uid,
         'addedAt': DateTime.now().toIso8601String(),
       });
-      await _cb.setDoc(familiesCol, docId, {
+      await _cb.pgUpdateByCode(familiesCol, code, {
         'members': members,
         'updatedAt': DateTime.now().toIso8601String(),
         'updatedBy': name,
@@ -211,12 +214,12 @@ class CbSpaceSync {
   /// 一键同步（拉取 → 有本地修改且可写则推送）。
   Future<SyncOutcome> sync(CloudSpace space) async {
     var pulled = false;
-    final fams = await _cb.query(familiesCol, {'code': space.code}, limit: 1);
-    if (fams.isEmpty) throw CbException('家庭已被解散');
-    final remoteVersion = fams.first['version'] as int? ?? 0;
+    final fam = await _cb.pgGetByCode(familiesCol, space.code);
+    if (fam == null) throw CbException('家庭已被解散');
+    final remoteVersion = fam['version'] as int? ?? 0;
 
     if (remoteVersion > space.lastVersion) {
-      await _pull(space, fams.first);
+      await _pull(space, fam);
       pulled = true;
     }
     final latest = await _spaces.getByPet(space.petId) ?? space;
@@ -232,11 +235,10 @@ class CbSpaceSync {
   Future<void> _pull(CloudSpace space, Map<String, dynamic> famDoc) async {
     final dataKey = await loadDataKey(space.code);
     if (dataKey == null) throw SpaceAuthException('本机密钥丢失，请重新加入家庭');
-    final snapBytes =
-        await _cb.downloadBytes('spaces/${space.code}/data.enc');
-    if (snapBytes == null) throw CbException('云端数据不存在');
+    final b64 = famDoc['dataEnc'] as String?;
+    if (b64 == null || b64.isEmpty) throw CbException('云端数据不存在');
     final snapshot = SpaceSnapshot.fromJson(
-        await SpaceCrypto.decryptJson(dataKey, snapBytes));
+        await SpaceCrypto.decryptJson(dataKey, base64Decode(b64)));
     await applySnapshot(_db, snapshot);
     await _downloadImages(space.code, dataKey, snapshot);
 
@@ -262,11 +264,18 @@ class CbSpaceSync {
     if (dataKey == null) throw SpaceAuthException('本机密钥丢失，请重新加入家庭');
     final snapshot =
         await collectSnapshot(_db, space.petId);
-    final fams = await _cb.query(familiesCol, {'code': space.code}, limit: 1);
-    if (fams.isEmpty) throw CbException('家庭已被解散');
-    await _pushSnapshot(space.code, dataKey, remoteVersion + 1,
-        space.memberName, snapshot,
-        docId: (fams.first['_id'] as dynamic).toString());
+    // 图片先到（幂等 upsert）。
+    await _uploadImages(space.code, dataKey, snapshot);
+    // 数据 + 版本推进最后。
+    final b64 = base64Encode(
+        await SpaceCrypto.encryptJson(dataKey, snapshot.toJson()));
+    await _cb.pgUpdateByCode(familiesCol, space.code, {
+      'dataEnc': b64,
+      'imageCount': snapshot.imageNames.length,
+      'version': remoteVersion + 1,
+      'updatedAt': DateTime.now().toIso8601String(),
+      'updatedBy': space.memberName,
+    });
     await _spaces.updateSynced(space.petId, remoteVersion + 1);
   }
 
@@ -275,10 +284,9 @@ class CbSpaceSync {
   Future<void> updateMembers(
       CloudSpace space, List<SpaceMember> members) async {
     if (!space.canManage) throw CbException('只有主人可以管理成员');
-    final fams = await _cb.query(familiesCol, {'code': space.code}, limit: 1);
-    if (fams.isEmpty) throw CbException('家庭已被解散');
-    final docId = (fams.first['_id'] as dynamic).toString();
-    await _cb.setDoc(familiesCol, docId, {
+    final fam = await _cb.pgGetByCode(familiesCol, space.code);
+    if (fam == null) throw CbException('家庭已被解散');
+    await _cb.pgUpdateByCode(familiesCol, space.code, {
       'members': [
         for (final m in members)
           {
@@ -288,7 +296,7 @@ class CbSpaceSync {
             'addedAt': m.addedAt?.toIso8601String(),
           }
       ],
-      'version': (fams.first['version'] as int? ?? 0) + 1,
+      'version': (fam['version'] as int? ?? 0) + 1,
       'updatedAt': DateTime.now().toIso8601String(),
       'updatedBy': space.memberName,
     });
@@ -301,17 +309,13 @@ class CbSpaceSync {
     final dataKey = await loadDataKey(space.code);
     if (dataKey == null) throw SpaceAuthException('本机密钥丢失');
     final recovery = SpaceCrypto.generateRecoveryCode();
-    final rings =
-        await _cb.query(keyringsCol, {'code': space.code}, limit: 1);
-    if (rings.isEmpty) throw CbException('密钥数据缺失');
-    await _cb.replaceDoc(keyringsCol,
-        (rings.first['_id'] as dynamic).toString(), {
-      'code': space.code,
+    final ring = await _cb.pgGetByCode(keyringsCol, space.code);
+    if (ring == null) throw CbException('密钥数据缺失');
+    await _cb.pgUpdateByCode(keyringsCol, space.code, {
       'wrapped': {
         'pass': await SpaceCrypto.wrapKey(dataKey, newPass),
         'recovery': await SpaceCrypto.wrapKey(dataKey, recovery),
       },
-      'ownerId': rings.first['ownerId'] ?? '',
     });
     return recovery;
   }
@@ -324,34 +328,18 @@ class CbSpaceSync {
 
   // ---------- 内部 ----------
 
-  Future<void> _pushSnapshot(
-    String code,
-    SecretKey dataKey,
-    int version,
-    String updatedBy,
-    SpaceSnapshot snapshot, {
-    String? docId,
-  }) async {
-    // 1) 先传图片（幂等：云端存在即跳过由 ETag 语义近似——重传成本可接受）。
+  Future<void> _uploadImages(
+      String code, SecretKey dataKey, SpaceSnapshot snapshot) async {
     final dir = await ImageStore.imageDir();
     for (final name in snapshot.imageNames) {
       final local = File('${dir.path}/$name');
       if (!await local.exists()) continue;
-      final obj = imageObjectId(code, name);
-      if (await _cb.downloadUrl(obj) != null) continue;
-      await _cb.uploadBytes(
-          obj, await SpaceCrypto.encryptBytes(dataKey, await local.readAsBytes()));
-    }
-    // 2) 快照密文。
-    await _cb.uploadBytes(
-        'spaces/$code/data.enc',
-        await SpaceCrypto.encryptJson(dataKey, snapshot.toJson()));
-    // 3) 版本推进（最后）。
-    if (docId != null) {
-      await _cb.setDoc(familiesCol, docId, {
-        'version': version,
-        'updatedAt': DateTime.now().toIso8601String(),
-        'updatedBy': updatedBy,
+      final b64 = base64Encode(await SpaceCrypto.encryptBytes(
+          dataKey, await local.readAsBytes()));
+      await _cb.pgInsert('family_images', {
+        'code': code,
+        'name': name,
+        'bytes': b64,
       });
     }
   }
@@ -362,14 +350,18 @@ class CbSpaceSync {
     for (final name in snapshot.imageNames) {
       final target = File('${dir.path}/$name');
       if (await target.exists()) continue;
-      final bytes = await _cb.downloadBytes(imageObjectId(code, name));
-      if (bytes == null) continue;
+      final rows = await _cb.pgQuery('family_images',
+          'code=eq.$code&name=eq.$name', limit: 1);
+      if (rows.isEmpty) continue;
+      final b64 = rows.first['bytes'] as String?;
+      if (b64 == null) continue;
       try {
-        await target
-            .writeAsBytes(await SpaceCrypto.decryptBytes(dataKey, bytes));
+        await target.writeAsBytes(
+            await SpaceCrypto.decryptBytes(dataKey, base64Decode(b64)));
       } catch (_) {}
     }
   }
+
 
   // ---------- 轻量复用（直接引用 space_sync 顶层纯函数） ----------
 

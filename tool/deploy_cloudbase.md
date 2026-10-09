@@ -1,82 +1,76 @@
-# 宠迹 CloudBase 部署手册
+# 宠迹 CloudBase 部署手册（v2 · 已开通）
 
-> 适用：`lib/core/cloud/cb_client.dart` + `cb_space_sync.dart`（已并入代码，未配置时隐藏入口）
+> 环境：`chongji-d7gfdrarq2e6f3220`（ap-shanghai，个人版，2026-10-09 开通，到期 2026-11-09）
+> 代码：`lib/core/cloud/cb_client.dart` + `cb_space_sync.dart`（envId 已填入）
 
-## 前置条件
+## ✅ 已完成（2026-10-09）
 
-- 腾讯云账户余额 ≥ 39.9 元（个人版月费）
-- 已安装 WorkBuddy 的 CloudBase 连接器（或 tcb CLI）
+1. **环境创建**：chongji-d7gfdrarq2e6f3220（个人版 39.9/月，500QPS / 3GB / 200 用户 / 20 万次调用）
+2. **登录方式**：匿名 ✓ 手机验证码 ✓（默认短信通道，无需配签名模板）
+3. **PG 表结构**（迁移 20261009040000 / 20261009041500 / 20261009043100）：
 
-## 一步开通（WorkBuddy 侧）
-
-告诉我「充值好了」，我会依次执行：
-
-1. **创建环境**：`manageEnv(create, alias=chongji, packageId=baas_personal, region=ap-shanghai)` ≈ 1 分钟
-2. **开登录方式**：`manageAppAuth(patchLoginStrategy, {anonymous: true, phone: true})`
-   - 匿名：设备一号一用户，零门槛
-   - 手机验证码：走 CloudBase 默认短信通道，无需自配签名/模板
-3. **建集合 + 索引**（writeNoSqlDatabaseStructure）：
-
-| 集合 | 字段 | 索引 |
+| 表 | 列 | 说明 |
 |---|---|---|
-| `families` | code, petId, petName, version, updatedAt, updatedBy, ownerId, members[] | code 唯一索引 |
-| `family_keyrings` | code, wrapped{pass,recovery}, ownerId | code 唯一索引 |
+| `families` | code(PK), pet_id, pet_name, version, updated_at, updated_by, owner_uid, members(jsonb), **data_enc(bytea)**, image_count | 元数据 + E2E 快照密文 |
+| `family_keyrings` | code(PK→families), wrapped(jsonb), owner_uid | 密码/恢复码包裹的 dataKey |
+| `family_images` | (code,name) PK, bytes(bytea) | 图片密文 |
 
-4. **权限设置**（managePermissions）：两个集合均设为「仅创建者可读写」——
-   家庭文档以 ownerId 判断；成员共写通过邀请加入后服务端 `_openid` 规则放宽（见下方安全规则）
-5. **填 envId**：把 `lib/core/cloud/cb_client.dart` 里的 `CHONGJI_ENV_ID` 替换为实际环境 ID（一次性）
+索引：idx_families_owner / idx_families_pet；RLS：三表对 anon/authenticated 全放开（App 层家庭模型自行管权）。
 
-## 数据安全模型（E2E 保留）
+## ⚠️ 已知问题（平台侧）
+
+**PostgREST schema cache 延迟**：REST API（`/v1/rdb/rest/*`）暂看不到新增列/表（db-side-probe 行、data_enc 列已确认写入 PG，管理端直查可见；REST 报 schema cache 旧）。平台缓存无手动刷新入口，预期小时级自愈。若 24h 后仍复现，提交工单：https://console.cloud.tencent.com/worksheet
+
+**验证脚本**：`/tmp/cb_token.txt` 有探针 token；重跑验证：
+
+```bash
+python3 - <<'EOF'
+import urllib.request, json
+base = 'https://chongji-d7gfdrarq2e6f3220.api.tcloudbasegateway.com'
+op = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+tok = json.loads(op.open(urllib.request.Request(base+'/auth/v1/signin/anonymously',
+    data=b'{}', headers={'Content-Type':'application/json','x-device-id':'verify'}), timeout=15).read())['access_token']
+r = op.open(urllib.request.Request(base+'/v1/rdb/rest/families?select=code&limit=3',
+    headers={'Authorization':f'Bearer {tok}'), timeout=15)
+print(r.read().decode())
+EOF
+```
+看到 `db-side-probe` 即缓存已刷新，可跑完整链路。
+
+## 架构（最终：PG bytea，弃用对象存储）
 
 ```
-客户端                          CloudBase 云端
-──────                          ─────────────
-dataKey(随机256bit) ──加密──→  spaces/{code}/data.enc     （密文，云端零知识）
-     │                          spaces/{code}/img/*.enc    （密文）
-     ├─密码包裹──────────→      family_keyrings.wrapped.pass
-     └─恢复码包裹────────→      family_keyrings.wrapped.recovery
-                                
-families 文档（明文元数据：邀请码/petName/成员昵称/版本）
-  → 服务端可校验「邀请码是否存在」「密码是否正确」
-  → 不含任何健康/消费/照片内容
+App（E2E 加密不变）
+ ├─ dataKey ──加密快照──→ families.data_enc (bytea, base64 经 REST)
+ ├─ dataKey ──加密图片──→ family_images.bytes
+ ├─ 密码/恢复码包裹 ────→ family_keyrings.wrapped
+ └─ 邀请码 CJINV1-{e:cloudbase, b:envId, c:code, p:pass}
+云端只见密文 + 家庭元数据（code/petName/成员昵称/版本）
 ```
 
-## 邀请码格式（与 TOS 版兼容）
+为何弃用 PG Storage（对象存储）：新环境 anon 无法建桶（RLS/网关限制），官方文档确认 pgstore 须先建桶但 API 建桶链路对新环境不通。bytea 方案 3GB 容量对家庭数据绰绰有余（6000 张压缩照片），且事务一致。
 
-`CJINV1-` + base64url(`{e: "cloudbase", b: envId, c: code, p: passphrase}`)
+## App 侧接线（下一步，代码已就绪待 UI）
 
-- e 字段区分后端：`cloudbase` = 新链路；其他值 = 旧 TOS 链路（向后兼容）
+1. `providers.dart` 注册 `cbClientProvider` / `cbSpaceSyncProvider`（懒加载）
+2. 设置页加「云服务登录」区块：匿名一键登录 / 手机验证码（`cb_client.dart` 已实现全流程含 token 自动续期）
+3. `family_page.dart` 分流：`CloudBaseConfig.configured` 时走 `CbSpaceSync`（创建/加入/同步），否则回落 TOS 手动配置
+4. 迁移：已有 TOS 空间可保留（endpoint 字段区分 `cloudbase` / TOS 地址）
 
-## 认证流（App 端已实现）
-
-```
-匿名登录:  POST /auth/v1/signin/anonymously (x-device-id: 设备ID)
-发验证码:  POST /auth/v1/verification {target: ANY, phone_number: "+86 1xx..."}
-验证+登录: POST /auth/v1/verification/verify → verification_token
-           POST /auth/v1/signin {verification_token}
-Token 续期: POST /auth/v1/token {grant_type: refresh_token}（自动，提前5分钟）
-```
-
-## 同步流（App 端已实现）
+## 认证流（已实现于 cb_client.dart）
 
 ```
-创建家庭: keyring写入 → families文档(v=1) → 快照/图片密文上传 → 本机绑定
-加入家庭: 服务端校验code存在 → 解keyring(密码/恢复码) → 拉快照落库 → 成员自登记
-日常同步: 查families.version → 高于本地则拉 → 本地有改动且可写则推（version+1）
+匿名:   POST /auth/v1/signin/anonymously (x-device-id)
+短信:   POST /auth/v1/verification {target:ANY, phone_number}
+登录:   POST /auth/v1/verification/verify → verification_token → /auth/v1/signin
+续期:   POST /auth/v1/token {grant_type:refresh_token}（提前 5 分钟自动）
 ```
 
-## 用量预估（个人版额度内）
+## 验证清单（缓存恢复后）
 
-- 家庭数×每家庭(1快照+照片) ≈ 3GB 存储：约可存 6000 张压缩照片（1600px/JPEG82 ≈ 500KB）
-- 调用：单用户日同步 20 次 × 30 天 × 5 人 ≈ 3000 次/月，远低于 20 万次额度
-- 200 注册用户额度：家人邀请制，足够
-
-## 待环境就绪后的验证清单
-
-- [ ] 匿名登录拿到 sub
-- [ ] 手机验证码收发 + 登录
-- [ ] 创建家庭 → 邀请码生成
-- [ ] 第二台设备/模拟器凭码加入 → 快照+图片落地
-- [ ] 双端各改一条记录 → 互拉互推（LWW）
-- [ ] 成员角色变更（manage→edit→view）权限生效
-- [ ] 忘密码 → 恢复码找回 dataKey
+- [ ] REST 可见 data_enc 列与 family_images 表
+- [ ] 匿名登录 → 创建家庭 → data_enc 落库
+- [ ] 第二设备凭邀请码加入 → 快照解密落库 → 成员自登记
+- [ ] 双端互改 → LWW 同步
+- [ ] 手机验证码真实收发
+- [ ] 删除探针数据（families: db-side-probe, probe-e2e-*）

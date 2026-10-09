@@ -14,8 +14,8 @@ import 'package:http/http.dart' as http;
 class CloudBaseConfig {
   CloudBaseConfig._();
 
-  /// 环境 ID。部署时修改这里（见 tool/deploy_cloudbase.md）。
-  static const String envId = 'CHONGJI_ENV_ID';
+  /// 环境 ID（chongji 环境，上海地域）。
+  static const String envId = 'chongji-d7gfdrarq2e6f3220';
 
   /// 是否已配置（引导设置页据此显示云服务入口）。
   static bool get configured => envId != 'CHONGJI_ENV_ID';
@@ -264,106 +264,146 @@ class CbClient {
     return json;
   }
 
-  // ---------- NoSQL 文档数据库 ----------
+  // ---------- PostgreSQL（PostgREST 风格 REST） ----------
 
-  static const _dbBase = '/v1/database/instances/(default)/databases/(default)';
-
-  /// 查询集合文档（MongoDB 风格 query/order，EJSON 自动处理）。
-  Future<List<Map<String, dynamic>>> query(
-    String collection,
-    Map<String, dynamic> q, {
+  /// 按条件查表（PostgREST 过滤语法：code=eq.xxx）。
+  Future<List<Map<String, dynamic>>> pgQuery(
+    String table,
+    String filter, {
+    String select = '*',
     int limit = 20,
-    List<({String field, bool desc})>? order,
+    String? order,
   }) async {
     final token = await _ensureToken();
     final params = <String, String>{
-      'query': jsonEncode(q),
+      'select': select,
+      if (filter.isNotEmpty) 'code': filter.startsWith('code=eq.') ? filter.substring(8) : '',
       'limit': '$limit',
-      if (order != null && order.isNotEmpty)
-        'order': jsonEncode([
-          for (final o in order)
-            {'field': o.field, 'direction': o.desc ? 'desc' : 'asc'},
-        ]),
+      if (order != null) 'order': order,
     };
+    params.removeWhere((k, v) => v.isEmpty && k != 'select');
     final uri = Uri.parse(
-            '${CloudBaseConfig.gateway}$_dbBase/collections/$collection/documents')
+            '${CloudBaseConfig.gateway}/v1/rdb/rest/$table')
         .replace(queryParameters: params);
     final resp = await _inner.get(uri, headers: {
       'Authorization': 'Bearer $token',
     });
-    final json = _decode(resp);
-    final list = json['list'] as List<dynamic>? ?? const [];
-    return list.whereType<Map<String, dynamic>>().toList();
+    if (resp.statusCode == 401) {
+      onSessionExpired?.call();
+      throw CbException('登录已过期，请重新登录', code: 'unauthorized');
+    }
+    if (resp.statusCode >= 400) {
+      throw CbException('查询失败（${resp.statusCode}）');
+    }
+    final list = jsonDecode(resp.body.isEmpty ? '[]' : resp.body);
+    return (list is List ? list : const [])
+        .whereType<Map<String, dynamic>>()
+        .map(_pgFromDb)
+        .toList();
   }
 
-  /// 按 _id 取单文档；不存在返回 null。
-  Future<Map<String, dynamic>?> getDoc(String collection, String id) async {
-    final token = await _ensureToken();
-    final resp = await _inner.get(
-      Uri.parse(
-          '${CloudBaseConfig.gateway}$_dbBase/collections/$collection/documents/${Uri.encodeComponent(id)}'),
-      headers: {'Authorization': 'Bearer $token'},
-    );
-    if (resp.statusCode == 404) return null;
-    return _decode(resp);
+  /// 按 code 取单行；不存在返回 null。
+  Future<Map<String, dynamic>?> pgGetByCode(String table, String code) async {
+    final rows = await pgQuery(table, 'code=eq.$code', limit: 1);
+    return rows.isEmpty ? null : rows.first;
   }
 
-  /// 插入文档（返回服务端 _id）。
-  Future<String> addDoc(String collection, Map<String, dynamic> doc) async {
-    final json = await _post('$_dbBase/collections/$collection/documents',
-        body: {'data': [doc]});
-    final ids = json['insertedIds'] as List<dynamic>? ?? const [];
-    return ids.isEmpty ? '' : ids.first.toString();
-  }
-
-  /// 更新单文档（$set 合并；upsert 不存在则建）。
-  Future<void> setDoc(
-    String collection,
-    String id,
-    Map<String, dynamic> fields, {
-    bool upsert = true,
+  /// 插入（或 upsert 合并冲突）。body 键为 PG 蛇形列名。
+  Future<void> pgInsert(
+    String table,
+    Map<String, dynamic> row, {
+    bool mergeOnConflict = true,
   }) async {
     final token = await _ensureToken();
-    final resp = await _inner.patch(
-      Uri.parse(
-          '${CloudBaseConfig.gateway}$_dbBase/collections/$collection/documents/${Uri.encodeComponent(id)}'),
+    final resp = await _inner.post(
+      Uri.parse('${CloudBaseConfig.gateway}/v1/rdb/rest/$table'),
       headers: {
         'Content-Type': 'application/json',
         'Authorization': 'Bearer $token',
+        'Prefer': mergeOnConflict
+            ? 'resolution=merge-duplicates'
+            : 'resolution=ignore-duplicates',
       },
-      body: jsonEncode({
-        'data': {'\$set': fields},
-        'upsert': upsert,
-      }),
+      body: jsonEncode([_pgToDb(row)]),
     );
-    _decode(resp);
+    if (resp.statusCode == 401) {
+      onSessionExpired?.call();
+      throw CbException('登录已过期，请重新登录', code: 'unauthorized');
+    }
+    if (resp.statusCode >= 400) {
+      final msg = _tryMessage(resp.body) ?? '写入失败（${resp.statusCode}）';
+      throw CbException(msg);
+    }
   }
 
-  /// 替换整篇文档（replaceMode）。
-  Future<void> replaceDoc(
-      String collection, String id, Map<String, dynamic> doc) async {
+  /// 按 code 更新列。
+  Future<void> pgUpdateByCode(
+      String table, String code, Map<String, dynamic> fields) async {
     final token = await _ensureToken();
     final resp = await _inner.patch(
-      Uri.parse(
-          '${CloudBaseConfig.gateway}$_dbBase/collections/$collection/documents/${Uri.encodeComponent(id)}'),
+      Uri.parse('${CloudBaseConfig.gateway}/v1/rdb/rest/$table')
+          .replace(queryParameters: {'code': 'eq.$code'}),
       headers: {
         'Content-Type': 'application/json',
         'Authorization': 'Bearer $token',
       },
-      body: jsonEncode({'data': doc, 'replaceMode': true, 'upsert': true}),
+      body: jsonEncode(_pgToDb(fields)),
     );
-    _decode(resp);
+    if (resp.statusCode == 401) {
+      onSessionExpired?.call();
+      throw CbException('登录已过期，请重新登录', code: 'unauthorized');
+    }
+    if (resp.statusCode >= 400) {
+      final msg = _tryMessage(resp.body) ?? '更新失败（${resp.statusCode}）';
+      throw CbException(msg);
+    }
   }
 
-  /// 删除单文档。
-  Future<void> deleteDoc(String collection, String id) async {
+  /// 按 code 删除行。
+  Future<void> pgDeleteByCode(String table, String code) async {
     final token = await _ensureToken();
     final resp = await _inner.delete(
-      Uri.parse(
-          '${CloudBaseConfig.gateway}$_dbBase/collections/$collection/documents/${Uri.encodeComponent(id)}'),
+      Uri.parse('${CloudBaseConfig.gateway}/v1/rdb/rest/$table')
+          .replace(queryParameters: {'code': 'eq.$code'}),
       headers: {'Authorization': 'Bearer $token'},
     );
-    _decode(resp);
+    if (resp.statusCode >= 400) {
+      throw CbException('删除失败（${resp.statusCode}）');
+    }
+  }
+
+  /// PG 行 → App 键（蛇形 → 驼峰；members JSONB 已是 JSON）。
+  static Map<String, dynamic> _pgFromDb(Map<String, dynamic> row) {
+    final out = <String, dynamic>{};
+    row.forEach((k, v) {
+      final key = k
+          .split('_')
+          .asMap()
+          .map((i, part) => MapEntry(i, i == 0 ? part : '${part[0].toUpperCase()}${part.substring(1)}'))
+          .values
+          .join();
+      out[key] = v;
+    });
+    return out;
+  }
+
+  /// App 键 → PG 行（驼峰 → 蛇形）。
+  static Map<String, dynamic> _pgToDb(Map<String, dynamic> app) {
+    final out = <String, dynamic>{};
+    app.forEach((k, v) {
+      final key = k.replaceAllMapped(
+          RegExp(r'[A-Z]'), (m) => '_${m.group(0)!.toLowerCase()}');
+      out[key] = v;
+    });
+    return out;
+  }
+
+  static String? _tryMessage(String body) {
+    try {
+      final j = jsonDecode(body);
+      if (j is Map<String, dynamic>) return j['message'] as String?;
+    } catch (_) {}
+    return null;
   }
 
   // ---------- 云存储（E2E 密文直传） ----------

@@ -10,6 +10,7 @@ import '../../app/providers.dart';
 import '../../app/theme.dart';
 import '../../core/cloud/space_crypto.dart';
 import '../../core/cloud/tos_defaults.dart';
+import '../../core/cloud/cb_client.dart';
 import '../../core/cloud/space_sync.dart';
 import '../../core/cloud/tos_client.dart';
 import '../../domain/models/cloud_space.dart';
@@ -67,60 +68,23 @@ class _FamilyPageState extends ConsumerState<FamilyPage> {
   Future<void> _createDialog(Pet pet) async {
     final identity = await ensureIdentity(ref.read);
     if (!mounted) return;
-    final c = List.generate(5, (_) => TextEditingController());
-    c[0].text = identity.name;
-    // 自建 TOS 高级配置：默认全部留空（客户端不再内置任何凭证）。
-    c[1].text = TosDefaults.bucket;
-    c[2].text = TosDefaults.endpoint;
+    final c = TextEditingController();
+    c.text = identity.name;
     final ok = await showDialog<bool>(
       context: context,
-      builder: (context) => StatefulBuilder(
-        builder: (context, setDialog) => AlertDialog(
+      builder: (context) => AlertDialog(
         title: Text('为「${pet.name}」创建家庭'),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              TextField(
-                  controller: c[0],
-                  decoration: const InputDecoration(labelText: '你的昵称')),
-              const SizedBox(height: 6),
-              Text('数据端到端加密后存入内置对象存储，家人凭邀请码加入。',
-                  style: AppTheme.footnote(context.palette.textTertiary)),
-              Theme(
-                data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
-                child: ExpansionTile(
-                  tilePadding: EdgeInsets.zero,
-                  dense: true,
-                  title: Text('高级（TOS 配置，已内置默认）',
-                      style: AppTheme.footnote(context.palette.textSecondary)),
-                  children: [
-                    TextField(
-                        controller: c[1],
-                        decoration: const InputDecoration(
-                            labelText: 'Bucket 名')),
-                    const SizedBox(height: 8),
-                    TextField(
-                        controller: c[2],
-                        decoration: const InputDecoration(
-                            labelText: 'S3 兼容 Endpoint')),
-                    const SizedBox(height: 8),
-                    TextField(
-                        controller: c[3],
-                        decoration:
-                            const InputDecoration(labelText: 'AccessKey')),
-                    const SizedBox(height: 8),
-                    TextField(
-                        controller: c[4],
-                        obscureText: true,
-                        decoration:
-                            const InputDecoration(labelText: 'SecretKey')),
-                  ],
-                ),
-              ),
-            ],
-          ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            TextField(
+                controller: c,
+                decoration: const InputDecoration(labelText: '你的昵称')),
+            const SizedBox(height: 6),
+            Text('数据端到端加密后存入腾讯云开发（CloudBase），家人凭邀请码加入。未登录将自动以匿名身份登录。',
+                style: AppTheme.footnote(context.palette.textTertiary)),
+          ],
         ),
         actions: [
           TextButton(
@@ -131,35 +95,28 @@ class _FamilyPageState extends ConsumerState<FamilyPage> {
               child: const Text('创建')),
         ],
       ),
-      ),
     );
     if (ok != true || !mounted) return;
-    final endpoint = c[2].text.trim();
-    final bucket = c[1].text.trim();
-    final ak = c[3].text.trim();
-    final sk = c[4].text.trim();
-    if (endpoint.isEmpty || bucket.isEmpty || ak.isEmpty || sk.isEmpty) {
-      showAutoToast(context, '请填完整 TOS 信息');
-      return;
-    }
-    final identity2 = await ensureIdentity(ref.read, wantName: c[0].text);
+    final identity2 = await ensureIdentity(ref.read, wantName: c.text);
     final pass = _randomPass();
-    final recovery = await _run(() => ref.read(spaceSyncProvider).createSpace(
-          CloudSpace(
-            petId: pet.id,
-            code: '',
-            endpoint: endpoint,
-            bucket: bucket,
-            role: 'manage',
-            memberName: identity2.name,
-            deviceId: identity2.id,
-            accessKey: ak,
-            secretKey: sk,
-            createdAt: DateTime.now(),
-          ),
-          pass,
-          pet,
-        ));
+    final recovery = await _run(() async {
+      final cb = ref.read(cbClientProvider);
+      if (!cb.isLoggedIn) await cb.signInAnonymously();
+      return ref.read(cbSpaceSyncProvider).createFamily(
+            space: CloudSpace(
+              petId: pet.id,
+              code: '',
+              endpoint: 'cloudbase',
+              bucket: CloudBaseConfig.envId,
+              role: 'manage',
+              memberName: identity2.name,
+              deviceId: cb.sub ?? '',
+              createdAt: DateTime.now(),
+            ),
+            passphrase: pass,
+            pet: pet,
+          );
+    });
     if (recovery == null || !mounted) return;
     final space = await ref.read(cloudSpaceRepoProvider).getByPet(pet.id);
     if (space != null) await _savePass(space.code, pass);
@@ -301,11 +258,22 @@ class _FamilyPageState extends ConsumerState<FamilyPage> {
       return;
     }
     final identity2 = await ensureIdentity(ref.read, wantName: nameCtl.text);
-    final petId = await _run(() => ref.read(spaceSyncProvider).joinFamily(
-          invite: inviteCtl.text.trim(),
-          memberName: identity2.name,
-          deviceId: identity2.id,
-        ));
+    final petId = await _run(() async {
+      if (inv.endpoint == 'cloudbase') {
+        // CloudBase 链路：需先登录（匿名自动兜底），uid 即身份。
+        final cb = ref.read(cbClientProvider);
+        if (!cb.isLoggedIn) await cb.signInAnonymously();
+        return ref.read(cbSpaceSyncProvider).joinFamily(
+              invite: inviteCtl.text.trim(),
+              memberName: identity2.name,
+            );
+      }
+      return ref.read(spaceSyncProvider).joinFamily(
+        invite: inviteCtl.text.trim(),
+        memberName: identity2.name,
+        deviceId: identity2.id,
+      );
+    });
     if (petId == null || !mounted) return;
     showAutoToast(context, '已加入家庭，数据已同步到本机 🐾');
     await _savePass(inv.code, inv.passphrase);
@@ -400,10 +368,10 @@ class _FamilyPageState extends ConsumerState<FamilyPage> {
               },
             ),
           const SizedBox(height: 20),
-          // 旧版手动加入（兼容旧空间）
+          // 旧版手动加入（兼容旧 TOS 空间；新家庭走 CloudBase 无需任何配置）
           ExpansionTile(
             tilePadding: EdgeInsets.zero,
-            title: Text('旧版手动加入（旧云空间）',
+            title: Text('旧版云空间（自建 TOS）手动加入',
                 style: AppTheme.footnote(p.textTertiary)),
             children: [_LegacyJoin(run: _run, savePass: _savePass)],
           ),
@@ -632,10 +600,16 @@ class _FamilySheetState extends ConsumerState<_FamilySheet> {
     );
     if (sure != true || _manifest == null) return;
     await widget.run(() async {
-      await ref.read(spaceSyncProvider).updateMembers(
-            space,
-            _manifest!.members.where((x) => !(x.deviceId == m.deviceId && x.deviceId.isNotEmpty) && !(x.deviceId.isEmpty && x.name == m.name)).toList(),
-          );
+      final next = _manifest!.members
+          .where((x) =>
+              !(x.deviceId == m.deviceId && x.deviceId.isNotEmpty) &&
+              !(x.deviceId.isEmpty && x.name == m.name))
+          .toList();
+      if (space.endpoint == 'cloudbase') {
+        await ref.read(cbSpaceSyncProvider).updateMembers(space, next);
+      } else {
+        await ref.read(spaceSyncProvider).updateMembers(space, next);
+      }
       await _loadManifest();
     });
   }
@@ -645,7 +619,9 @@ class _FamilySheetState extends ConsumerState<_FamilySheet> {
     final recovery = await widget.run(() async {
       final pass = await _askNewPass(ctl);
       if (pass == null) throw TosException('');
-      return ref.read(spaceSyncProvider).changePassphrase(space, pass);
+      return space.endpoint == 'cloudbase'
+        ? ref.read(cbSpaceSyncProvider).changePassphrase(space, pass)
+        : ref.read(spaceSyncProvider).changePassphrase(space, pass);
     });
     // _askNewPass 弹窗取消时 recovery 为 null 但无错误——这里统一静默。
     if (recovery is String && mounted) {
@@ -702,7 +678,9 @@ class _FamilySheetState extends ConsumerState<_FamilySheet> {
       ),
     );
     if (sure != true) return;
-    await widget.run(() => ref.read(spaceSyncProvider).leaveSpace(space));
+    await widget.run(() => space.endpoint == 'cloudbase'
+          ? ref.read(cbSpaceSyncProvider).leaveSpace(space)
+          : ref.read(spaceSyncProvider).leaveSpace(space));
     if (mounted) Navigator.pop(context);
   }
 
@@ -831,10 +809,14 @@ class _FamilySheetState extends ConsumerState<_FamilySheet> {
           child: Column(
             children: [
               _metaRow('家庭码', space.code),
-              _metaRow('Bucket', '${space.bucket} @ ${space.endpoint}'),
-              if (space.accessKey.isNotEmpty)
-                _metaRow('写入密钥',
-                    '${space.accessKey.substring(0, 4)}****（家人共享）'),
+              if (space.endpoint == 'cloudbase')
+                _metaRow('云服务', '腾讯云开发（端到端加密）')
+              else ...[
+                _metaRow('Bucket', '${space.bucket} @ ${space.endpoint}'),
+                if (space.accessKey.isNotEmpty)
+                  _metaRow('写入密钥',
+                      '${space.accessKey.substring(0, 4)}****（家人共享）'),
+              ],
             ],
           ),
         ),

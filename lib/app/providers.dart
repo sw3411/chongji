@@ -8,6 +8,8 @@ import 'package:home_widget/home_widget.dart';
 import 'package:uuid/uuid.dart';
 
 import '../core/ai/ai_client.dart';
+import '../core/cloud/cb_client.dart';
+import '../core/cloud/cb_space_sync.dart';
 import '../core/notifications/notification_service.dart';
 import '../core/ai/ai_config.dart';
 import '../core/ai/ai_service.dart';
@@ -65,6 +67,39 @@ final cloudSpacesProvider = StreamProvider<List<CloudSpace>>(
 final spaceSyncProvider = Provider<SpaceSync>(
     (ref) => SpaceSync(ref.read(dbProvider), ref.read(cloudSpaceRepoProvider)));
 
+// ---------- CloudBase 云服务（登录 + 云端家庭同步） ----------
+
+/// CloudBase HTTP 客户端（单例：token 会话在实例内维护）。
+final cbClientProvider = Provider<CbClient>((ref) {
+  final client = CbClient();
+  // 冷启动恢复上次会话（失败静默——未登录状态）。
+  client.restoreSession();
+  return client;
+});
+
+/// CloudBase 登录态（惰性：首次 watch 触发恢复检查）。
+final cbAuthStateProvider = FutureProvider<bool>((ref) async {
+  final cb = ref.read(cbClientProvider);
+  return cb.isLoggedIn;
+});
+
+/// CloudBase 云端家庭同步引擎。
+final cbSpaceSyncProvider = Provider<CbSpaceSync>((ref) => CbSpaceSync(
+      ref.read(dbProvider),
+      ref.read(cloudSpaceRepoProvider),
+      ref.read(cbClientProvider),
+    ));
+
+/// 统一的同步入口：CloudBase 家庭走云端引擎，TOS 旧空间走原引擎。
+/// （按 endpoint 字段分流：'cloudbase' = 新链路。）
+Future<void> syncSpace(WidgetRef ref, CloudSpace space) async {
+  if (space.endpoint == 'cloudbase') {
+    await ref.read(cbSpaceSyncProvider).sync(space);
+  } else {
+    await ref.read(spaceSyncProvider).sync(space);
+  }
+}
+
 /// 某宠物的云空间角色（null = 未开启共享）。
 String? cloudRoleOf(WidgetRef ref, String? petId) {
   if (petId == null) return null;
@@ -84,9 +119,10 @@ Future<void> autoPushIfNeeded(WidgetRef ref, String? petId) async {
   if (petId == null) return;
   final spaces = ref.read(cloudSpacesProvider).valueOrNull ?? const [];
   for (final s in spaces) {
-    if (s.petId == petId && s.canWrite && s.hasCredentials) {
+    final cbSpace = s.endpoint == 'cloudbase';
+    if (s.petId == petId && s.canWrite && (cbSpace || s.hasCredentials)) {
       try {
-        await ref.read(spaceSyncProvider).sync(s);
+        await syncSpace(ref, s);
       } catch (_) {}
     }
   }
@@ -108,7 +144,11 @@ Future<bool> ensureWritable(
     return false;
   }
   try {
-    await ref.read(spaceSyncProvider).pull(space);
+    if (space.endpoint == 'cloudbase') {
+      await ref.read(cbSpaceSyncProvider).sync(space);
+    } else {
+      await ref.read(spaceSyncProvider).pull(space);
+    }
   } catch (_) {} // 拉取失败不阻塞：冲突留给下次同步合并
   scheduleAutoSync(ref.read, petId ?? '');
   return true;
@@ -146,12 +186,17 @@ Future<void> scheduleAutoSync(
     try {
       final spaces = await read(cloudSpaceRepoProvider).getAll();
       final space = spaces.where((s) => s.petId == petId).firstOrNull;
-      if (space == null || !space.canWrite || !space.hasCredentials) return;
+      if (space == null || !space.canWrite) return;
+      if (space.endpoint != 'cloudbase' && !space.hasCredentials) return;
       if (!await hasLocalChanges(read(dbProvider), petId,
           space.lastSyncAt ?? DateTime(2000))) {
         return;
       }
-      await read(spaceSyncProvider).sync(space);
+      if (space.endpoint == 'cloudbase') {
+        await read(cbSpaceSyncProvider).sync(space);
+      } else {
+        await read(spaceSyncProvider).sync(space);
+      }
     } catch (_) {}
   });
 }

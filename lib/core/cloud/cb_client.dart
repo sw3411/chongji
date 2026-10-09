@@ -421,6 +421,8 @@ class CbClient {
   }
 
   /// PG 行 → App 键（蛇形 → 驼峰；members JSONB 已是 JSON）。
+  /// bytea 列（PostgREST 返回 `\xhex` 字符串）转为 base64 字符串——
+  /// 与写入时（base64 入库）形成闭环，App 层拿到即可直接 base64Decode。
   static Map<String, dynamic> _pgFromDb(Map<String, dynamic> row) {
     final out = <String, dynamic>{};
     row.forEach((k, v) {
@@ -430,9 +432,19 @@ class CbClient {
           .map((i, part) => MapEntry(i, i == 0 ? part : '${part[0].toUpperCase()}${part.substring(1)}'))
           .values
           .join();
-      out[key] = v;
+      out[key] = (v is String && v.startsWith(r'\x')) ? _pgByteaToB64(v) : v;
     });
     return out;
+  }
+
+  /// `\x5a6d...` → base64 字符串（hex 解码即原始字节=写入时的 base64 文本）。
+  static String _pgByteaToB64(String hex) {
+    final h = hex.substring(2); // 去掉 \x 前缀
+    final bytes = <int>[];
+    for (var i = 0; i + 1 < h.length; i += 2) {
+      bytes.add(int.parse(h.substring(i, i + 2), radix: 16));
+    }
+    return utf8.decode(bytes);
   }
 
   /// App 键 → PG 行（驼峰 → 蛇形）。

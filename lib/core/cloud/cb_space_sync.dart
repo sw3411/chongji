@@ -418,8 +418,8 @@ class CbSpaceSync {
     }
     final rowId = '${hit['id']}';
 
-    // 2) 立即标记已用（一次性：并发抢占后到者失败）。
-    await _cb.pgUpdateByCode(pairCodesCol, rowId, {
+    // 2) 立即标记已用（一次性：并发抢占后到者失败）。按主键 id 精确更新。
+    await _cb.pgUpdateWhere(pairCodesCol, 'id=eq.$rowId', {
       'usedAt': DateTime.now().toIso8601String(),
     });
 

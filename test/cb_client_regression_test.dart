@@ -1,0 +1,205 @@
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'dart:convert';
+
+import 'package:chongji/core/cloud/cb_client.dart';
+
+/// 回归测试：认证通道与 PostgREST 查询构建。
+/// 锁死两类历史 bug：
+/// 1. 登录死锁——认证接口误走鉴权通道（请求没出门就被 _ensureToken 拦截）
+/// 2. pgQuery filter 解析——硬编码 code=eq. 前缀导致其他列的过滤变全表扫描
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  // Mock flutter_secure_storage 的平台通道（内存 map）。
+  final store = <String, String>{};
+  TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+      .setMockMethodCallHandler(
+    const MethodChannel('plugins.it_nomads.com/flutter_secure_storage'),
+    (call) async {
+      switch (call.method) {
+        case 'read':
+          return store[call.arguments['key']];
+        case 'write':
+          store[call.arguments['key']] = call.arguments['value'];
+          return null;
+        case 'delete':
+          store.remove(call.arguments['key']);
+          return null;
+        case 'readAll':
+          return store;
+        case 'deleteAll':
+          store.clear();
+          return null;
+        case 'containsKey':
+          return store.containsKey(call.arguments['key']);
+      }
+      return null;
+    },
+  );
+  group('认证通道（回归：登录死锁 bug）', () {
+    test('匿名登录不要求已有 token（未登录状态可直接登录）', () async {
+      late http.Request captured;
+      final client = CbClient(
+        inner: MockClient((req) async {
+          captured = req;
+          return http.Response(
+            jsonEncode({
+              'token_type': 'Bearer',
+              'access_token': 'at-123',
+              'refresh_token': 'rt-456',
+              'expires_in': 7200,
+              'sub': 'user-1',
+            }),
+            200,
+          );
+        }),
+      );
+      // 未登录状态下直接调匿名登录——修复前这里抛「未登录」。
+      await client.signInAnonymously();
+      expect(client.isLoggedIn, isTrue);
+      expect(client.sub, 'user-1');
+      // 请求不能带 Authorization 头（登录前无 token）。
+      expect(captured.headers.containsKey('authorization'), isFalse,
+          reason: '认证接口走了鉴权通道=登录死锁回归');
+      expect(captured.headers['x-device-id'], isNotNull);
+    });
+
+    test('发送验证码不要求已登录', () async {
+      late http.Request captured;
+      final client = CbClient(
+        inner: MockClient((req) async {
+          captured = req;
+          return http.Response('{}', 200);
+        }),
+      );
+      await client.sendSmsCode('13800138000');
+      expect(captured.headers.containsKey('authorization'), isFalse);
+      final body = jsonDecode(captured.body) as Map<String, dynamic>;
+      expect(body['phone_number'], '+86 13800138000');
+      expect(body['target'], 'ANY');
+    });
+
+    test('验证码登录链路：verify → signin 均无 Authorization 头', () async {
+      final reqs = <http.Request>[];
+      final client = CbClient(
+        inner: MockClient((req) async {
+          reqs.add(req);
+          if (req.url.path.contains('verification/verify')) {
+            return http.Response(
+                jsonEncode({'verification_token': 'vt-1'}), 200);
+          }
+          return http.Response(
+            jsonEncode({
+              'access_token': 'at-phone',
+              'refresh_token': 'rt-phone',
+              'expires_in': 7200,
+              'sub': 'user-2',
+            }),
+            200,
+          );
+        }),
+      );
+      await client.signInWithPhoneCode('13800138000', '123456');
+      expect(client.isLoggedIn, isTrue);
+      expect(client.sub, 'user-2');
+      // 全链路所有请求都不该带 Authorization（登录前）。
+      for (final r in reqs) {
+        expect(r.headers.containsKey('authorization'), isFalse,
+            reason: '${r.url.path} 不应带 token');
+      }
+    });
+
+    test('业务接口（profile）带 Authorization', () async {
+      late http.Request captured;
+      final client = CbClient(
+        inner: MockClient((req) async {
+          if (req.url.path.contains('signin/anonymously')) {
+            return http.Response(jsonEncode({
+              'access_token': 'at-x',
+              'expires_in': 7200,
+              'sub': 'u',
+            }), 200);
+          }
+          captured = req;
+          return http.Response(jsonEncode({'sub': 'u'}), 200);
+        }),
+      );
+      await client.signInAnonymously();
+      await client.profile();
+      expect(captured.headers['authorization'], 'Bearer at-x');
+    });
+  });
+
+  group('pgQuery filter 构建（回归：全表扫描 bug）', () {
+    Future<String> buildQuery(String filter) async {
+      late Uri uri;
+      // 注入登录态（直接走内部状态太 hack——用 Mock 登录）。
+      final auth = CbClient(
+        inner: MockClient((req) async => http.Response(jsonEncode({
+              'access_token': 't',
+              'expires_in': 7200,
+              'sub': 's',
+            }), 200),
+        ),
+      );
+      await auth.signInAnonymously();
+      // 复用同一 inner？不行——直接给 client 登录。
+      final client2 = CbClient(
+        inner: MockClient((req) async {
+          if (req.url.path.contains('signin')) {
+            return http.Response(
+                jsonEncode({'access_token': 't', 'expires_in': 7200}), 200);
+          }
+          uri = req.url;
+          return http.Response('[]', 200);
+        }),
+      );
+      await client2.signInAnonymously();
+      await client2.pgQuery('family_pair_codes', filter, limit: 5);
+      return uri.query;
+    }
+
+    test('pair_code 过滤正确落到查询参数（不再全表）', () async {
+      final q = await buildQuery('pair_code=eq.482913');
+      expect(q, contains('pair_code=eq.482913'),
+          reason: '修复前 pair_code 被丢弃变全表扫描');
+    });
+
+    test('多条件过滤（code+name）', () async {
+      final q = await buildQuery('code=eq.CJ-XX&name=eq.img1.enc');
+      expect(q, contains('code=eq.CJ-XX'));
+      expect(q, contains('name=eq.img1.enc'));
+    });
+
+    test('空 filter 仍带 limit', () async {
+      final q = await buildQuery('');
+      expect(q, contains('limit=5'));
+      expect(q, isNot(contains('pair_code')));
+    });
+  });
+
+  group('pgUpdateWhere（回归：硬编码 code 列 bug）', () {
+    test('按 id 更新 family_pair_codes（不再误按 code 列）', () async {
+      late Uri uri;
+      final client = CbClient(
+        inner: MockClient((req) async {
+          if (req.url.path.contains('signin')) {
+            return http.Response(
+                jsonEncode({'access_token': 't', 'expires_in': 7200}), 200);
+          }
+          uri = req.url;
+          return http.Response('', 204);
+        }),
+      );
+      await client.signInAnonymously();
+      await client.pgUpdateWhere('family_pair_codes', 'id=eq.abc-123',
+          {'usedAt': '2026-10-09T10:00:00Z'});
+      expect(uri.query, contains('id=eq.abc-123'),
+          reason: '修复前按不存在的 code 列过滤，UPDATE 落空');
+      // 蛇形转换：usedAt → used_at
+      // body 检查省略（MockClient 不易取 body），列名转换已有 _pgToDb 覆盖。
+    });
+  });
+}

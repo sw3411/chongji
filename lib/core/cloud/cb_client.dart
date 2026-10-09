@@ -283,7 +283,10 @@ class CbClient {
 
   // ---------- PostgreSQL（PostgREST 风格 REST） ----------
 
-  /// 按条件查表（PostgREST 过滤语法：code=eq.xxx）。
+  /// 按条件查表（PostgREST 过滤语法：`col=eq.value`，多条件用 & 连接）。
+  ///
+  /// filter 是完整的查询串（如 `pair_code=eq.123456&used_at=is.null`），
+  /// 原样透传为 query 参数——不再假定列名，避免拼错导致全表扫描。
   Future<List<Map<String, dynamic>>> pgQuery(
     String table,
     String filter, {
@@ -292,13 +295,17 @@ class CbClient {
     String? order,
   }) async {
     final token = await _ensureToken();
-    final params = <String, String>{
-      'select': select,
-      if (filter.isNotEmpty) 'code': filter.startsWith('code=eq.') ? filter.substring(8) : '',
-      'limit': '$limit',
-      if (order != null) 'order': order,
-    };
-    params.removeWhere((k, v) => v.isEmpty && k != 'select');
+    // 解析 filter 为参数 map（& 分隔，每段 col=op.value）。
+    final params = <String, String>{'select': select, 'limit': '$limit'};
+    if (filter.isNotEmpty) {
+      for (final seg in filter.split('&')) {
+        if (seg.isEmpty) continue;
+        final eq = seg.indexOf('=');
+        if (eq <= 0) continue;
+        params[seg.substring(0, eq)] = seg.substring(eq + 1);
+      }
+    }
+    if (order != null && order.isNotEmpty) params['order'] = order;
     final uri = Uri.parse(
             '${CloudBaseConfig.gateway}/v1/rdb/rest/$table')
         .replace(queryParameters: params);
@@ -353,13 +360,20 @@ class CbClient {
     }
   }
 
-  /// 按 code 更新列。
-  Future<void> pgUpdateByCode(
-      String table, String code, Map<String, dynamic> fields) async {
+  /// 按 where 条件更新列（如 `code=eq.xxx` 或 `id=eq.yyy`）。
+  Future<void> pgUpdateWhere(String table, String where,
+      Map<String, dynamic> fields) async {
     final token = await _ensureToken();
+    final params = <String, String>{};
+    for (final seg in where.split('&')) {
+      if (seg.isEmpty) continue;
+      final eq = seg.indexOf('=');
+      if (eq <= 0) continue;
+      params[seg.substring(0, eq)] = seg.substring(eq + 1);
+    }
     final resp = await _inner.patch(
       Uri.parse('${CloudBaseConfig.gateway}/v1/rdb/rest/$table')
-          .replace(queryParameters: {'code': 'eq.$code'}),
+          .replace(queryParameters: params),
       headers: {
         'Content-Type': 'application/json',
         'Authorization': 'Bearer $token',
@@ -375,6 +389,11 @@ class CbClient {
       throw CbException(msg);
     }
   }
+
+  /// 按 code 列更新（families/keyrings 等以 code 为主键的表）。
+  Future<void> pgUpdateByCode(
+          String table, String code, Map<String, dynamic> fields) =>
+      pgUpdateWhere(table, 'code=eq.$code', fields);
 
   /// 按 code 删除行。
   Future<void> pgDeleteByCode(String table, String code) async {

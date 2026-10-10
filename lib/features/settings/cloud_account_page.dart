@@ -64,7 +64,7 @@ class _CloudAccountPageState extends ConsumerState<CloudAccountPage> {
   // ---------- 匿名登录 ----------
 
   Future<void> _signInAnon() => _run(() async {
-        await _cb.signInAnonymously();
+        await _cb.ensureSession();
         await _loadProfile();
         if (mounted) showAutoToast(context, '已登录（本机身份）');
       });

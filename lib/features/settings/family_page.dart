@@ -101,7 +101,7 @@ class _FamilyPageState extends ConsumerState<FamilyPage> {
     final pass = _randomPass();
     final recovery = await _run(() async {
       final cb = ref.read(cbClientProvider);
-      if (!cb.isLoggedIn) await cb.signInAnonymously();
+      await cb.ensureSession();
       return ref.read(cbSpaceSyncProvider).createFamily(
             space: CloudSpace(
               petId: pet.id,

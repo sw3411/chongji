@@ -67,6 +67,43 @@ class CbClient {
 
   final http.Client _inner;
 
+  /// 单请求超时：弱网/网关挂起时保证 UI 能恢复（20s 后报可读错误）。
+  static const _timeout = Duration(seconds: 20);
+
+  Future<http.Response> _hPost(Uri uri,
+          {Map<String, String>? headers, Object? body}) =>
+      _inner.post(uri, headers: headers, body: body).timeout(_timeout,
+          onTimeout: () => throw CbException('网络超时，请检查网络后重试'));
+
+  Future<http.Response> _hGet(Uri uri, {Map<String, String>? headers}) =>
+      _inner.get(uri, headers: headers).timeout(_timeout,
+          onTimeout: () => throw CbException('网络超时，请检查网络后重试'));
+
+  Future<http.Response> _hPut(Uri uri,
+          {Map<String, String>? headers, Object? body}) =>
+      _inner.put(uri, headers: headers, body: body).timeout(_timeout,
+          onTimeout: () => throw CbException('网络超时，请检查网络后重试'));
+
+  Future<http.Response> _hPatch(Uri uri,
+          {Map<String, String>? headers, Object? body}) =>
+      _inner.patch(uri, headers: headers, body: body).timeout(_timeout,
+          onTimeout: () => throw CbException('网络超时，请检查网络后重试'));
+
+  Future<http.Response> _hDelete(Uri uri, {Map<String, String>? headers}) =>
+      _inner.delete(uri, headers: headers).timeout(_timeout,
+          onTimeout: () => throw CbException('网络超时，请检查网络后重试'));
+
+  /// SocketException → 友好文案（无网/DNS 劫持/代理拦截统一提示）。
+  static T guardNet<T>(Object e) {
+    if (e is CbException) {
+      throw e;
+    }
+    if (e is http.ClientException || '$e'.contains('SocketException')) {
+      throw CbException('网络连接失败：请检查网络或关闭代理/VPN 后重试');
+    }
+    throw CbException('$e');
+  }
+
   String? _accessToken;
   String? _refreshToken;
   DateTime _expiry = DateTime.fromMillisecondsSinceEpoch(0);
@@ -141,6 +178,14 @@ class CbClient {
     await saveSession();
   }
 
+  /// 确保会话可用：未登录→匿名登录；token 过期→先试 refresh，失败→重匿名。
+  /// （匿名身份无需保留——设备号稳定，且过期 token 会让后续 REST 全 401。）
+  Future<void> ensureSession() async {
+    if (_accessToken != null && DateTime.now().isBefore(_expiry)) return;
+    if (await _refresh()) return;
+    await signInAnonymously();
+  }
+
   /// 发送短信验证码（登录/注册一体；target=ANY 不要求账号已存在）。
   ///
   /// 返回 `verification_id`——校验验证码时必须回传（服务端据此定位本次
@@ -212,7 +257,7 @@ class CbClient {
     final r = _refreshToken;
     if (r == null || r.isEmpty) return false;
     try {
-      final resp = await _inner.post(
+      final resp = await _hPost(
         Uri.parse('${CloudBaseConfig.gateway}/auth/v1/token'),
         headers: {
           'Content-Type': 'application/json',
@@ -232,7 +277,7 @@ class CbClient {
   Future<Map<String, dynamic>> _post(String path,
       {Map<String, String>? headers, Object? body}) async {
     final token = await _ensureToken();
-    final resp = await _inner.post(
+    final resp = await _hPost(
       Uri.parse('${CloudBaseConfig.gateway}$path'),
       headers: {
         'Content-Type': 'application/json',
@@ -248,7 +293,7 @@ class CbClient {
   /// 这些接口在拿到 token 之前调用，天然不能携带 token。
   Future<Map<String, dynamic>> _postAnon(String path,
       {Map<String, String>? headers, Object? body}) async {
-    final resp = await _inner.post(
+    final resp = await _hPost(
       Uri.parse('${CloudBaseConfig.gateway}$path'),
       headers: {
         'Content-Type': 'application/json',
@@ -262,14 +307,14 @@ class CbClient {
   Future<Map<String, dynamic>> _get(String path,
       {Map<String, String>? headers}) async {
     final token = await _ensureToken();
-    final resp = await _inner.get(
+    final resp = await _hGet(
       Uri.parse('${CloudBaseConfig.gateway}$path'),
       headers: {
         'Authorization': 'Bearer $token',
         if (headers != null) ...headers,
       },
     );
-    return _decode(resp);
+    return _decode(resp, path: path);
   }
 
   Map<String, dynamic> _decode(http.Response resp, {String? path}) {
@@ -329,7 +374,7 @@ class CbClient {
     final uri = Uri.parse(
             '${CloudBaseConfig.gateway}/v1/rdb/rest/$table')
         .replace(queryParameters: params);
-    final resp = await _inner.get(uri, headers: {
+    final resp = await _hGet(uri, headers: {
       'Authorization': 'Bearer $token',
     });
     if (resp.statusCode == 401) {
@@ -359,7 +404,7 @@ class CbClient {
     bool mergeOnConflict = true,
   }) async {
     final token = await _ensureToken();
-    final resp = await _inner.post(
+    final resp = await _hPost(
       Uri.parse('${CloudBaseConfig.gateway}/v1/rdb/rest/$table'),
       headers: {
         'Content-Type': 'application/json',
@@ -391,7 +436,7 @@ class CbClient {
       if (eq <= 0) continue;
       params[seg.substring(0, eq)] = seg.substring(eq + 1);
     }
-    final resp = await _inner.patch(
+    final resp = await _hPatch(
       Uri.parse('${CloudBaseConfig.gateway}/v1/rdb/rest/$table')
           .replace(queryParameters: params),
       headers: {
@@ -418,7 +463,7 @@ class CbClient {
   /// 按 code 删除行。
   Future<void> pgDeleteByCode(String table, String code) async {
     final token = await _ensureToken();
-    final resp = await _inner.delete(
+    final resp = await _hDelete(
       Uri.parse('${CloudBaseConfig.gateway}/v1/rdb/rest/$table')
           .replace(queryParameters: {'code': 'eq.$code'}),
       headers: {'Authorization': 'Bearer $token'},
@@ -480,7 +525,7 @@ class CbClient {
   Future<void> uploadBytes(String objectId, Uint8List bytes) async {
     final token = await _ensureToken();
     // 1) 取上传信息。
-    final infoResp = await _inner.post(
+    final infoResp = await _hPost(
       Uri.parse('${CloudBaseConfig.gateway}/v1/storages/get-objects-upload-info'),
       headers: {
         'Content-Type': 'application/json',
@@ -500,7 +545,7 @@ class CbClient {
       throw CbException(info['message'] as String? ?? '获取上传凭证失败');
     }
     // 2) PUT 直传 COS。
-    final putResp = await _inner.put(
+    final putResp = await _hPut(
       Uri.parse(info['uploadUrl'] as String),
       headers: {
         'Authorization': info['authorization'] as String,
@@ -518,7 +563,7 @@ class CbClient {
   /// 取临时下载 URL。
   Future<String?> downloadUrl(String objectId) async {
     final token = await _ensureToken();
-    final resp = await _inner.post(
+    final resp = await _hPost(
       Uri.parse(
           '${CloudBaseConfig.gateway}/v1/storages/get-objects-download-info'),
       headers: {
@@ -543,7 +588,7 @@ class CbClient {
   Future<Uint8List?> downloadBytes(String objectId) async {
     final url = await downloadUrl(objectId);
     if (url == null) return null;
-    final resp = await _inner.get(Uri.parse(url));
+    final resp = await _hGet(Uri.parse(url));
     if (resp.statusCode == 404) return null;
     if (resp.statusCode != 200) throw CbException('文件下载失败');
     return resp.bodyBytes;

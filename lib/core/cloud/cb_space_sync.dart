@@ -67,18 +67,6 @@ class CbSpaceSync {
     final dataKey = await SpaceCrypto.randomDataKey();
     final recovery = SpaceCrypto.generateRecoveryCode();
 
-    // 1) keyring（密文 dataKey 双包裹：密码 + 恢复码）。
-    final keyringBody = {
-      'pass': await SpaceCrypto.wrapKey(dataKey, passphrase),
-      'recovery': await SpaceCrypto.wrapKey(dataKey, recovery),
-    };
-    await _cb.pgInsert(keyringsCol, {
-      'code': code,
-      'wrapped': keyringBody,
-      'ownerUid': _cb.sub,
-      'createdAt': DateTime.now().toIso8601String(),
-    });
-
     // 2) 快照密文（E2E：本机加密后 base64 入库）。
     final snapshot = await collectSnapshot(_db, space.petId);
     final enc = await SpaceCrypto.encryptJson(dataKey, snapshot.toJson());
@@ -103,6 +91,19 @@ class CbSpaceSync {
       ],
       'dataEnc': b64,
       'imageCount': snapshot.imageNames.length,
+    });
+
+    // 3) keyring（密文 dataKey 双包裹；必须在 families 之后——FK 约束）。
+    
+    final keyringBody = {
+      'pass': await SpaceCrypto.wrapKey(dataKey, passphrase),
+      'recovery': await SpaceCrypto.wrapKey(dataKey, recovery),
+    };
+    await _cb.pgInsert(keyringsCol, {
+      'code': code,
+      'wrapped': keyringBody,
+      'ownerUid': _cb.sub,
+      'createdAt': DateTime.now().toIso8601String(),
     });
 
     // 4) 图片密文逐张入库。

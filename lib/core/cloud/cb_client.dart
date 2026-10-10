@@ -241,7 +241,7 @@ class CbClient {
       },
       body: body == null ? '{}' : jsonEncode(body),
     );
-    return _decode(resp);
+    return _decode(resp, path: path);
   }
 
   /// 匿名通道：认证类接口（登录/发验证码/校验）专用——无 Authorization 头。
@@ -256,7 +256,7 @@ class CbClient {
       },
       body: body == null ? '{}' : jsonEncode(body),
     );
-    return _decode(resp);
+    return _decode(resp, path: path);
   }
 
   Future<Map<String, dynamic>> _get(String path,
@@ -272,7 +272,7 @@ class CbClient {
     return _decode(resp);
   }
 
-  Map<String, dynamic> _decode(http.Response resp) {
+  Map<String, dynamic> _decode(http.Response resp, {String? path}) {
     if (resp.statusCode == 401) {
       onSessionExpired?.call();
       throw CbException('登录已过期，请重新登录', code: 'unauthorized');
@@ -282,11 +282,19 @@ class CbClient {
       json = jsonDecode(resp.body.isEmpty ? '{}' : resp.body)
           as Map<String, dynamic>;
     } catch (_) {
-      throw CbException('服务响应异常（${resp.statusCode}）');
+      // 非 JSON body（网关 404 页面/代理拦截页）：带上路径与状态码便于定位。
+      final preview = resp.body.length > 60
+          ? '${resp.body.substring(0, 60)}…'
+          : resp.body;
+      throw CbException(
+          '服务异常（${resp.statusCode}${path == null ? '' : ' · $path'}）'
+          '${preview.isEmpty ? '' : '：$preview'}');
     }
     if (resp.statusCode >= 400) {
       throw CbException(
-        json['message'] as String? ?? '请求失败（${resp.statusCode}）',
+        json['message'] as String? ??
+            (json['error_description'] as String?) ??
+            '请求失败（${resp.statusCode}${path == null ? '' : ' · $path'}）',
         code: json['code'] as String?,
       );
     }

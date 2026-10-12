@@ -23,6 +23,7 @@ class _CloudAccountPageState extends ConsumerState<CloudAccountPage> {
   bool _busy = false;
   Map<String, dynamic>? _profile;
   String? _verificationId; // 发码返回的验证会话 id，提交时回传
+  String? _phoneOfCode; // 发码时的手机号（提交时校验未变更）
   final _phoneCtl = TextEditingController();
   final _codeCtl = TextEditingController();
   int _countdown = 0;
@@ -41,8 +42,13 @@ class _CloudAccountPageState extends ConsumerState<CloudAccountPage> {
     try {
       final p = await _cb.profile();
       if (mounted) setState(() => _profile = p);
-    } catch (_) {} // 静默：失败即显示通用已登录态
-    finally {
+    } on CbException catch (e) {
+      // 会话已被服务端吊销（401）：清本地态，回到未登录（下次操作会自动重匿名）。
+      if (e.code == 'unauthorized') {
+        await _cb.clearSession();
+        if (mounted) setState(() => _profile = null);
+      } // 其余错误静默：显示通用已登录态
+    } finally {
       if (mounted) setState(() => _busy = false);
     }
   }
@@ -77,8 +83,9 @@ class _CloudAccountPageState extends ConsumerState<CloudAccountPage> {
           showAutoToast(context, '请输入 11 位手机号');
           return;
         }
-        // 暂存 verification_id：提交验证码时必须回传。
+        // 暂存 verification_id + 发码手机号（提交时校验）。
         _verificationId = await _cb.sendSmsCode(phone);
+        _phoneOfCode = phone;
         if (!mounted) return;
         setState(() {
           _countdown = 60;
@@ -104,7 +111,20 @@ class _CloudAccountPageState extends ConsumerState<CloudAccountPage> {
           showAutoToast(context, '请先获取验证码');
           return;
         }
-        await _cb.signInWithPhoneCode(_verificationId!, code);
+        if (_phoneOfCode != null && phone != _phoneOfCode) {
+          showAutoToast(context, '手机号已修改，请重新获取验证码');
+          return;
+        }
+        try {
+          await _cb.signInWithPhoneCode(_verificationId!, code);
+        } on CbException catch (e) {
+          // 验证码过期/失效：清掉旧 vid，提示重发（下次点登录会引导先获取）。
+          if (e.code == 'verification_stale') {
+            _verificationId = null;
+            _phoneOfCode = null;
+          }
+          rethrow;
+        }
         await _loadProfile();
         if (mounted) showAutoToast(context, '登录成功 🎉');
       });
@@ -114,6 +134,8 @@ class _CloudAccountPageState extends ConsumerState<CloudAccountPage> {
         if (mounted) {
           setState(() {
             _profile = null;
+            _verificationId = null;
+            _phoneOfCode = null;
           });
           showAutoToast(context, '已登出');
         }

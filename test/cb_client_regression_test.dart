@@ -84,6 +84,49 @@ void main() {
       expect(body['target'], 'ANY');
     });
 
+    test('频控 429 翻译为中文文案', () async {
+      final client = CbClient(
+        inner: MockClient((req) async {
+          if (req.url.path.contains('signin')) {
+            return http.Response(jsonEncode({
+              'access_token': 't', 'expires_in': 7200, 'sub': 's'}), 200);
+          }
+          return http.Response(jsonEncode({
+            'code': 'RESOURCE_EXHAUSTED',
+            'message': 'Your phone can receive up to 1 text message per minute.'}),
+            429);
+        }),
+      );
+      await client.signInAnonymously();
+      try {
+        await client.sendSmsCode('13800138000');
+        fail('应抛出');
+      } on CbException catch (e) {
+        expect(e.message, contains('1 分钟'));
+        expect(e.message, isNot(contains('RESOURCE')));
+      }
+    });
+
+    test('验证码过期标记 verification_stale', () async {
+      final client = CbClient(
+        inner: MockClient((req) async {
+          if (req.url.path.contains('verification/verify')) {
+            return http.Response(jsonEncode({
+              'code': 'INVALID_ARGUMENT',
+              'message': 'invalid: verification code expired'}), 400);
+          }
+          return http.Response('{}', 200);
+        }),
+      );
+      try {
+        await client.signInWithPhoneCode('vid-old', '123456');
+        fail('应抛出');
+      } on CbException catch (e) {
+        expect(e.code, 'verification_stale');
+        expect(e.message, contains('过期'));
+      }
+    });
+
     test('signin 报 user not exist 时自动降级 signup 注册', () async {
       final paths = <String>[];
       String? lastBody;

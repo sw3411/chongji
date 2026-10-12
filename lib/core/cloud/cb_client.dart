@@ -207,13 +207,20 @@ class CbClient {
   /// 参数是 [verificationId]（发码接口返回）+ 用户输入的 [code]——
   /// 服务端按 id 定位验证会话，不认手机号。
   Future<String> _verifyCode(String verificationId, String code) async {
-    final resp = await _postAnon('/auth/v1/verification/verify', body: {
-      'verification_id': verificationId,
-      'verification_code': code,
-    });
-    final t = resp['verification_token'] as String?;
-    if (t == null || t.isEmpty) throw CbException('验证码校验失败');
-    return t;
+    try {
+      final resp = await _postAnon('/auth/v1/verification/verify', body: {
+        'verification_id': verificationId,
+        'verification_code': code,
+      });
+      final t = resp['verification_token'] as String?;
+      if (t == null || t.isEmpty) throw CbException('验证码校验失败');
+      return t;
+    } on CbException catch (e) {
+      // 标记「需要重新发码」：过期/不匹配都意味着旧 vid 作废。
+      final needNew = e.message.contains('过期') || e.message.contains('不正确');
+      if (needNew) throw CbException(e.message, code: 'verification_stale');
+      rethrow;
+    }
   }
 
   /// 手机号验证码登录；用户不存在时自动注册（signup）再登录。
@@ -229,13 +236,25 @@ class CbClient {
       // signin 只认已注册用户；首次手机号使用需走 signup（注册+登录一体）。
       final notExist = (e.code ?? '').contains('not exist') ||
           e.message.contains('not exist') ||
-          e.message.contains('用户不存在');
+          e.message.contains('用户不存在') || e.message.contains('账号不存在');
       if (!notExist) rethrow;
-      final resp = await _postAnon('/auth/v1/signup', body: {
-        'verification_token': vt,
-      });
-      _applyTokenResponse(resp);
-      await saveSession();
+      try {
+        final resp = await _postAnon('/auth/v1/signup', body: {
+          'verification_token': vt,
+        });
+        _applyTokenResponse(resp);
+        await saveSession();
+      } on CbException catch (e2) {
+        // 竞态兜底：signup 说已注册 → 回 signin 再试一次。
+        if (e2.message.contains('已注册') || e2.message.contains('already')) {
+          final resp = await _postAnon('/auth/v1/signin',
+              body: {'verification_token': vt});
+          _applyTokenResponse(resp);
+          await saveSession();
+        } else {
+          rethrow;
+        }
+      }
     }
   }
 
@@ -349,14 +368,38 @@ class CbClient {
           '${preview.isEmpty ? '' : '：$preview'}');
     }
     if (resp.statusCode >= 400) {
+      final code = json['code'] as String?;
+      final raw = (json['message'] ?? json['error_description'] ?? '') as String;
       throw CbException(
-        json['message'] as String? ??
-            (json['error_description'] as String?) ??
-            '请求失败（${resp.statusCode}${path == null ? '' : ' · $path'}）',
-        code: json['code'] as String?,
+        _friendlyMsg(code, raw, status: resp.statusCode),
+        code: code,
       );
     }
     return json;
+  }
+
+  /// 认证/短信类服务端错误 → 用户可读文案（覆盖频控/风控/验证码过期）。
+  static String _friendlyMsg(String? code, String raw, {int? status}) {
+    final lower = raw.toLowerCase();
+    if (status == 429 || code == 'RESOURCE_EXHAUSTED') {
+      if (lower.contains('per minute')) return '发送太频繁，请 1 分钟后再试';
+      if (lower.contains('dailylimit') || lower.contains('daily')) {
+        return '今日短信已达上限，请明天再试';
+      }
+      return '操作太频繁，请稍后再试';
+    }
+    if (code == 'captcha_required' || lower.contains('captcha')) {
+      return '触发了短信风控，请稍后再试';
+    }
+    if (lower.contains('verification code does not match')) {
+      return '验证码不正确，请检查后重输';
+    }
+    if (lower.contains('malformed jwt') || lower.contains('expired')) {
+      return '验证码已过期，请重新获取';
+    }
+    if (lower.contains('not exist')) return '账号不存在';
+    if (lower.contains('already')) return '该手机号已注册，可直接登录';
+    return raw.isEmpty ? '请求失败（$status）' : raw;
   }
 
   // ---------- PostgreSQL（PostgREST 风格 REST） ----------

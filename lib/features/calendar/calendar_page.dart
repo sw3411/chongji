@@ -7,6 +7,7 @@ import '../../app/providers.dart';
 import '../../app/theme.dart';
 import '../../core/utils/money.dart';
 import '../../domain/models/enums.dart';
+import '../../domain/services/health_calculator.dart';
 import '../../domain/models/expense.dart';
 import '../../domain/models/moment.dart';
 import '../../domain/models/pet.dart';
@@ -106,6 +107,28 @@ class _CalendarPageState extends ConsumerState<CalendarPage> {
         subtitle:
             '${e.category.label}${e.petId == null ? " · 全体" : ""} · ${Money.format(e.amount)}',
         route: '/expense/${e.id}/edit',
+      ));
+    }
+
+    // 到期事项（疫苗/驱虫/生日）：buildDueItems 与首页同一数据源，
+    // 日期落在当前可视月即标出——计划性事项用虚线边框圆点区分。
+    for (final due in buildDueItems(pet, records)) {
+      addEntry(due.date, _CalEntry(
+        icon: due.kind == 'birthday'
+            ? PhosphorIconsDuotone.cake
+            : due.kind == 'vaccine'
+                ? PhosphorIconsDuotone.syringe
+                : PhosphorIconsDuotone.pill,
+        color: due.daysLeft < 0
+            ? AppTheme.warnRed
+            : due.kind == 'birthday'
+                ? const Color(0xFFE8618C)
+                : AppTheme.green,
+        title: due.daysLeft < 0
+            ? '${due.title}（已过期${-due.daysLeft}天）'
+            : '${due.title} · ${due.daysLeft == 0 ? '今天' : '${due.daysLeft}天后'}到期',
+        subtitle: '计划事项 · 点击查看健康档案',
+        route: '/health',
       ));
     }
 

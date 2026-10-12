@@ -53,6 +53,12 @@ class _ExpensesPageState extends ConsumerState<ExpensesPage> {
         months: 12,
         now: _month);
     final avg = StatisticsService.monthlyAverage(expenses, now: _month);
+    // 环比：上月总额（用于 vs 展示）。
+    final lastMonth = DateTime(_month.year, _month.month - 1);
+    final lastTotal = expenses
+        .where((e) =>
+            e.date.year == lastMonth.year && e.date.month == lastMonth.month)
+        .fold(0, (s, e) => s + e.amount);
 
     return PageScaffold(
       title: '账本',
@@ -132,6 +138,24 @@ class _ExpensesPageState extends ConsumerState<ExpensesPage> {
                     style: AppTheme.subhead(cs.onSurfaceVariant),
                   ),
                 ),
+                if (lastTotal > 0) ...[
+                  const SizedBox(height: 2),
+                  Center(
+                    child: Builder(builder: (_) {
+                      final diff = total - lastTotal;
+                      final pct = (diff / lastTotal * 100).abs();
+                      final up = diff >= 0;
+                      return Text(
+                        '较上月 ${up ? "↑" : "↓"} ${Money.formatCompact(diff.abs())}'
+                        '（${pct.toStringAsFixed(0)}%）',
+                        style: AppTheme.captionSm(
+                          total == 0 ? cs.onSurfaceVariant
+                          : up ? AppTheme.warnRed : AppTheme.green,
+                        ).copyWith(fontWeight: FontWeight.w600),
+                      );
+                    }),
+                  ),
+                ],
                 if (slices.isNotEmpty) ...[
                   const SizedBox(height: 16),
                   Card(

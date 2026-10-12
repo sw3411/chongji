@@ -13,6 +13,7 @@ import 'data/db/app_database.dart';
 import 'data/repositories/expense_repository.dart';
 import 'data/repositories/health_record_repository.dart';
 import 'data/repositories/moment_repository.dart';
+import 'features/timeline/memory_flashback.dart';
 
 /// 全局容器（前台恢复时静默同步用，仅 main 内赋值）。
 late final ProviderContainer containerGlobal;
@@ -37,6 +38,7 @@ void main() {
     }
   };
   unawaited(_startupTasks(container, db));
+  unawaited(scheduleMemoryFlashback(container));
   runApp(UncontrolledProviderScope(
     container: container,
     // 字号缩放上限 1.3：大字号可读但不破版。

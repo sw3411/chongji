@@ -210,6 +210,20 @@ class _HealthPageState extends ConsumerState<HealthPage> {
                     weights: chartWeights,
                     targetWeight: pet.targetWeight,
                   ),
+                  if (pet.targetWeight == null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 8, right: 4),
+                      child: Align(
+                        alignment: Alignment.centerRight,
+                        child: GestureDetector(
+                          onTap: () => context.push('/pet/${pet.id}/edit'),
+                          child: Text('设置目标体重，曲线显示参考线 →',
+                              style: AppTheme.footnote(
+                                      context.palette.textTertiary)
+                                  .copyWith(decoration: TextDecoration.underline)),
+                        ),
+                      ),
+                    ),
                 ] else
                   _ChartTeaser(weightCount: weights.length),
                 const SizedBox(height: 20),

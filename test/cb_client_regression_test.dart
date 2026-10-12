@@ -119,7 +119,7 @@ void main() {
         }),
       );
       try {
-        await client.signInWithPhoneCode('vid-old', '123456');
+        await client.signInWithPhoneCode('vid-old', '123456', '13800138000');
         fail('应抛出');
       } on CbException catch (e) {
         expect(e.code, 'verification_stale');
@@ -151,11 +151,13 @@ void main() {
                'expires_in': 7200, 'sub': 'new-user'}), 200);
         }),
       );
-      await client.signInWithPhoneCode('vid-x', '123456');
+      await client.signInWithPhoneCode('vid-x', '123456', '13800138000');
       expect(client.isLoggedIn, isTrue);
       expect(client.sub, 'new-user');
       expect(paths.last, contains('signup'), reason: '应降级到 signup');
       expect(lastBody, contains('vt-9'));
+      expect(lastBody, contains('13800138000'),
+          reason: 'signup 必须带 phone_number（回归：号码不能为空）');
     });
 
     test('验证码校验用 verification_id+code（不用手机号）', () async {
@@ -171,7 +173,7 @@ void main() {
               {'access_token': 't9', 'expires_in': 7200, 'sub': 'u9'}), 200);
         }),
       );
-      await client.signInWithPhoneCode('vid-abc', '654321');
+      await client.signInWithPhoneCode('vid-abc', '654321', '13800138000');
       final body = jsonDecode(captured.body) as Map<String, dynamic>;
       expect(body['verification_id'], 'vid-abc');
       expect(body['verification_code'], '654321');
@@ -199,7 +201,7 @@ void main() {
           );
         }),
       );
-      await client.signInWithPhoneCode('13800138000', '123456');
+      await client.signInWithPhoneCode('vid-any', '123456', '13800138000');
       expect(client.isLoggedIn, isTrue);
       expect(client.sub, 'user-2');
       // 全链路所有请求都不该带 Authorization（登录前）。

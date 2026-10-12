@@ -116,7 +116,7 @@ class _CloudAccountPageState extends ConsumerState<CloudAccountPage> {
           return;
         }
         try {
-          await _cb.signInWithPhoneCode(_verificationId!, code);
+          await _cb.signInWithPhoneCode(_verificationId!, code, phone);
         } on CbException catch (e) {
           // 验证码过期/失效：清掉旧 vid，提示重发（下次点登录会引导先获取）。
           if (e.code == 'verification_stale') {

@@ -224,8 +224,11 @@ class CbClient {
   }
 
   /// 手机号验证码登录；用户不存在时自动注册（signup）再登录。
+  ///
+  /// [phone] 是 11 位裸号（signup 必填；signin 可不带但一并校验格式）。
   Future<void> signInWithPhoneCode(
-      String verificationId, String code) async {
+      String verificationId, String code, String phone) async {
+    final phoneArg = phone.startsWith('+') ? phone : '+86 $phone';
     final vt = await _verifyCode(verificationId, code);
     try {
       final resp = await _postAnon('/auth/v1/signin',
@@ -239,7 +242,9 @@ class CbClient {
           e.message.contains('用户不存在') || e.message.contains('账号不存在');
       if (!notExist) rethrow;
       try {
+        // signup 必须带 phone_number（服务端校验：email or phone can not be empty）。
         final resp = await _postAnon('/auth/v1/signup', body: {
+          'phone_number': phoneArg,
           'verification_token': vt,
         });
         _applyTokenResponse(resp);

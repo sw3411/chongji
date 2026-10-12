@@ -39,6 +39,7 @@ class _AiSettingsPageState extends ConsumerState<AiSettingsPage> {
   late final TextEditingController _model;
   bool _enabled = false;
   bool _testing = false;
+  bool _saving = false;
   String? _activePreset;
 
   @override
@@ -77,8 +78,14 @@ class _AiSettingsPageState extends ConsumerState<AiSettingsPage> {
       );
 
   Future<void> _save() async {
-    await ref.read(aiConfigProvider.notifier).save(_draftConfig);
-    if (mounted) showAutoToast(context, '已保存');
+    if (_saving) return; // 防连点重复保存
+    setState(() => _saving = true);
+    try {
+      await ref.read(aiConfigProvider.notifier).save(_draftConfig);
+      if (mounted) showAutoToast(context, '已保存');
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
   }
 
   Future<void> _test() async {

@@ -84,6 +84,37 @@ void main() {
       expect(body['target'], 'ANY');
     });
 
+    test('signin 报 user not exist 时自动降级 signup 注册', () async {
+      final paths = <String>[];
+      String? lastBody;
+      final client = CbClient(
+        inner: MockClient((req) async {
+          paths.add(req.url.path);
+          if (req.url.path.contains('verify')) {
+            return http.Response(
+                jsonEncode({'verification_token': 'vt-9'}), 200);
+          }
+          if (req.url.path.contains('signin')) {
+            lastBody = req.body;
+            return http.Response(
+                jsonEncode({'code': 'USER_NOT_EXIST',
+                            'message': 'user not exist'}),
+                400);
+          }
+          // signup
+          lastBody = req.body;
+          return http.Response(jsonEncode(
+              {'access_token': 'at-new', 'refresh_token': 'r',
+               'expires_in': 7200, 'sub': 'new-user'}), 200);
+        }),
+      );
+      await client.signInWithPhoneCode('vid-x', '123456');
+      expect(client.isLoggedIn, isTrue);
+      expect(client.sub, 'new-user');
+      expect(paths.last, contains('signup'), reason: '应降级到 signup');
+      expect(lastBody, contains('vt-9'));
+    });
+
     test('验证码校验用 verification_id+code（不用手机号）', () async {
       late http.Request captured;
       final client = CbClient(

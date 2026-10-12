@@ -216,14 +216,27 @@ class CbClient {
     return t;
   }
 
-  /// 手机号验证码登录（不存在则自动注册）。
+  /// 手机号验证码登录；用户不存在时自动注册（signup）再登录。
   Future<void> signInWithPhoneCode(
       String verificationId, String code) async {
     final vt = await _verifyCode(verificationId, code);
-    final resp = await _postAnon('/auth/v1/signin',
-        body: {'verification_token': vt});
-    _applyTokenResponse(resp);
-    await saveSession();
+    try {
+      final resp = await _postAnon('/auth/v1/signin',
+          body: {'verification_token': vt});
+      _applyTokenResponse(resp);
+      await saveSession();
+    } on CbException catch (e) {
+      // signin 只认已注册用户；首次手机号使用需走 signup（注册+登录一体）。
+      final notExist = (e.code ?? '').contains('not exist') ||
+          e.message.contains('not exist') ||
+          e.message.contains('用户不存在');
+      if (!notExist) rethrow;
+      final resp = await _postAnon('/auth/v1/signup', body: {
+        'verification_token': vt,
+      });
+      _applyTokenResponse(resp);
+      await saveSession();
+    }
   }
 
   /// 登出。

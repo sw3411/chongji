@@ -12,7 +12,11 @@ import '../../shared/widgets/common.dart';
 /// 社交动态页：三档 feed（好友/全网）+ 点赞评论。
 /// 家庭时刻仍走原时间线页（E2E）；本页只展示社交层（朋友/全网公开）。
 class SocialFeedPage extends ConsumerStatefulWidget {
-  const SocialFeedPage({super.key});
+  const SocialFeedPage({super.key, this.ownerSub, this.ownerName});
+
+  /// 好友主页模式：只看该用户的动态（null=正常 feed）。
+  final String? ownerSub;
+  final String? ownerName;
 
   @override
   ConsumerState<SocialFeedPage> createState() => _SocialFeedPageState();
@@ -38,7 +42,9 @@ class _SocialFeedPageState extends ConsumerState<SocialFeedPage> {
       _error = null;
     });
     try {
-      final rows = await _social.feed(_tab == 0 ? 'friends' : 'public');
+      final rows = _isProfile
+          ? await _social.momentsOf(widget.ownerSub!)
+          : await _social.feed(_tab == 0 ? 'friends' : 'public');
       if (mounted) setState(() => _feed = rows);
     } catch (e) {
       if (mounted) {
@@ -49,8 +55,41 @@ class _SocialFeedPageState extends ConsumerState<SocialFeedPage> {
     }
   }
 
+  bool get _isProfile => widget.ownerSub != null;
+
   @override
   Widget build(BuildContext context) {
+    if (_isProfile) {
+      // 好友主页：单列表（TA 的全部公开动态）。
+      return Scaffold(
+        appBar: AppBar(title: Text(widget.ownerName ?? 'TA 的动态')),
+        body: _error != null
+            ? EmptyView(
+                icon: PhosphorIconsDuotone.wifiSlash,
+                title: '暂时看不了',
+                subtitle: '$_error',
+              )
+            : RefreshIndicator.adaptive(
+                onRefresh: _load,
+                child: _loading && _feed == null
+                    ? const Center(child: CircularProgressIndicator())
+                    : (_feed?.isEmpty ?? true)
+                        ? ListView(children: const [
+                            SizedBox(height: 120),
+                            EmptyView(
+                              icon: PhosphorIconsDuotone.cat,
+                              title: 'TA 还没有公开动态',
+                            ),
+                          ])
+                        : ListView.builder(
+                            padding: const EdgeInsets.all(16),
+                            itemCount: _feed!.length,
+                            itemBuilder: (_, i) => _MomentCard(
+                                row: _feed![i], onChanged: _load),
+                          ),
+              ),
+      );
+    }
     return DefaultTabController(
       length: 2,
       child: Scaffold(
@@ -134,6 +173,19 @@ class _MomentCardState extends ConsumerState<_MomentCard> {
     super.initState();
     _likeCount = (widget.row['likeCount'] as num?)?.toInt() ?? 0;
     _checkLiked();
+  }
+
+  /// 全屏大图预览：可双指缩放，左右翻页。
+  void _openGallery(BuildContext context, List urls, int initial) {
+    Navigator.of(context).push(PageRouteBuilder(
+      opaque: false,
+      pageBuilder: (_, __, ___) => _GalleryViewer(
+        urls: urls.cast<String>(),
+        initial: initial,
+      ),
+      transitionsBuilder: (_, anim, __, child) =>
+          FadeTransition(opacity: anim, child: child),
+    ));
   }
 
   Future<void> _checkLiked() async {
@@ -279,19 +331,23 @@ class _MomentCardState extends ConsumerState<_MomentCard> {
                   scrollDirection: Axis.horizontal,
                   itemCount: (widget.row['imageUrls'] as List).length,
                   separatorBuilder: (_, __) => const SizedBox(width: 8),
-                  itemBuilder: (_, i) => ClipRRect(
-                    borderRadius: BorderRadius.circular(10),
-                    child: Image.network(
-                      '${(widget.row['imageUrls'] as List)[i]}',
-                      width: 200,
-                      height: 200,
-                      fit: BoxFit.cover,
-                      errorBuilder: (_, __, ___) => Container(
+                  itemBuilder: (_, i) => GestureDetector(
+                    onTap: () => _openGallery(
+                        context, widget.row['imageUrls'] as List, i),
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(10),
+                      child: Image.network(
+                        '${(widget.row['imageUrls'] as List)[i]}',
                         width: 200,
                         height: 200,
-                        color: p.surface,
-                        child: Icon(PhosphorIconsDuotone.imageBroken,
-                            size: 30, color: p.textTertiary),
+                        fit: BoxFit.cover,
+                        errorBuilder: (_, __, ___) => Container(
+                          width: 200,
+                          height: 200,
+                          color: p.surface,
+                          child: Icon(PhosphorIconsDuotone.imageBroken,
+                              size: 30, color: p.textTertiary),
+                        ),
                       ),
                     ),
                   ),
@@ -454,6 +510,87 @@ class _MomentCardState extends ConsumerState<_MomentCard> {
             ],
           ],
         ),
+      ),
+    );
+  }
+}
+
+
+/// 全屏图片浏览器：黑底 + 双指缩放 + 左右翻页 + 点击退出。
+class _GalleryViewer extends StatefulWidget {
+  const _GalleryViewer({required this.urls, this.initial = 0});
+
+  final List<String> urls;
+  final int initial;
+
+  @override
+  State<_GalleryViewer> createState() => _GalleryViewerState();
+}
+
+class _GalleryViewerState extends State<_GalleryViewer> {
+  late final PageController _ctl;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctl = PageController(initialPage: widget.initial);
+  }
+
+  @override
+  void dispose() {
+    _ctl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final safe = MediaQuery.of(context).padding;
+    return Scaffold(
+      backgroundColor: Colors.black.withValues(alpha: 0.94),
+      body: Stack(
+        children: [
+          PageView.builder(
+            controller: _ctl,
+            itemCount: widget.urls.length,
+            itemBuilder: (_, i) => InteractiveViewer(
+              maxScale: 5,
+              child: Center(
+                child: Image.network(
+                  widget.urls[i],
+                  fit: BoxFit.contain,
+                  errorBuilder: (_, __, ___) => const Icon(
+                      Icons.broken_image_outlined,
+                      color: Colors.white38,
+                      size: 56),
+                ),
+              ),
+            ),
+          ),
+          // 关闭按钮 + 页码。
+          Positioned(
+            top: safe.top + 8,
+            right: 12,
+            child: IconButton(
+              icon: const Icon(Icons.close, color: Colors.white70, size: 28),
+              onPressed: () => Navigator.of(context).pop(),
+            ),
+          ),
+          if (widget.urls.length > 1)
+            Positioned(
+              bottom: safe.bottom + 16,
+              left: 0,
+              right: 0,
+              child: AnimatedBuilder(
+                animation: _ctl,
+                builder: (_, __) => Text(
+                  '${(_ctl.page?.round() ?? widget.initial) + 1} / '
+                  '${widget.urls.length}',
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(color: Colors.white54, fontSize: 13),
+                ),
+              ),
+            ),
+        ],
       ),
     );
   }

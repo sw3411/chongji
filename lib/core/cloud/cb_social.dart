@@ -173,6 +173,16 @@ class CbSocial {
         text: text, imageUrls: urls, petName: petName, visibility: visibility);
   }
 
+  /// 某用户的全部公开动态（好友主页）。
+  Future<List<Map<String, dynamic>>> momentsOf(String ownerSub,
+      {int limit = 50}) async {
+    await _cb.ensureSession();
+    return _cb.pgQuery('public_moments', 'owner_sub=eq.$ownerSub',
+        select: 'id,owner_sub,owner_name,pet_name,text,image_urls,'
+            'visibility,like_count,comment_count,created_at',
+        order: 'created_at.desc', limit: limit);
+  }
+
   /// 拉动态：scope=friends（好友+自己）/ public（全部公开）。
   Future<List<Map<String, dynamic>>> feed(String scope,
       {int limit = 30}) async {

@@ -65,6 +65,16 @@ final routerProvider = Provider<GoRouter>((ref) {
             builder: (context, state) => const FriendsPage(),
           ),
           GoRoute(
+            path: '/social/profile',
+            builder: (context, state) {
+              final f = state.extra as Map<String, dynamic>;
+              return SocialFeedPage(
+                ownerSub: f['sub'] as String,
+                ownerName: f['name'] as String?,
+              );
+            },
+          ),
+          GoRoute(
         path: '/onboarding',
         builder: (context, state) => const OnboardingHost(),
       ),

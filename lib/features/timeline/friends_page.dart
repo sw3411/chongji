@@ -7,6 +7,8 @@ import '../../app/theme.dart';
 import '../../core/cloud/cb_client.dart';
 import '../../core/cloud/cb_social.dart';
 import '../../shared/widgets/common.dart';
+import 'package:go_router/go_router.dart';
+
 
 /// 好友页：搜索手机号添加好友 + 申请列表 + 好友列表。
 class FriendsPage extends ConsumerStatefulWidget {
@@ -180,6 +182,8 @@ class _FriendsPageState extends ConsumerState<FriendsPage> {
                 children: [
                   for (final f in _friends!)
                     ListTile(
+                      onTap: () => context.push('/social/profile',
+                          extra: f),
                       leading: CircleAvatar(
                         backgroundColor: AppTheme.green.withValues(alpha: 0.13),
                         child: Icon(PhosphorIconsDuotone.pawPrint,
@@ -188,7 +192,7 @@ class _FriendsPageState extends ConsumerState<FriendsPage> {
                       title: Text('${f['name']}',
                           style: AppTheme.cardTitle(p.textPrimary)),
                       subtitle: Text(
-                          '可在「动态圈-好友」看 TA 的公开时刻',
+                          '点看 TA 的公开动态',
                           style: AppTheme.captionSm(p.textTertiary)),
                     ),
                 ],

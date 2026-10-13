@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -28,8 +29,16 @@ class _SocialFeedPageState extends ConsumerState<SocialFeedPage> {
   List<Map<String, dynamic>>? _feed;
   bool _loading = false;
   String? _error;
+  int _pendingCount = 0; // 待处理好友申请数（徽标）
 
   CbSocial get _social => CbSocial(ref.read(cbClientProvider));
+
+  Future<void> _loadPending() async {
+    try {
+      final list = await _social.pendingRequests();
+      if (mounted) setState(() => _pendingCount = list.length);
+    } catch (_) {}
+  }
 
   @override
   void initState() {
@@ -42,6 +51,8 @@ class _SocialFeedPageState extends ConsumerState<SocialFeedPage> {
       _loading = true;
       _error = null;
     });
+    // 顺带拉好友申请数（徽标显示）。
+    unawaited(_loadPending());
     try {
       final rows = _isProfile
           ? await _social.momentsOf(widget.ownerSub!)
@@ -97,10 +108,42 @@ class _SocialFeedPageState extends ConsumerState<SocialFeedPage> {
         appBar: AppBar(
           title: const Text('动态圈'),
           actions: [
-            IconButton(
-              tooltip: '好友',
-              icon: const Icon(PhosphorIconsDuotone.usersThree),
-              onPressed: () => context.push('/social/friends'),
+            // 好友入口：有待处理申请时带数字徽标。
+            Stack(
+              alignment: Alignment.center,
+              children: [
+                IconButton(
+                  tooltip: '好友',
+                  icon: const Icon(PhosphorIconsDuotone.usersThree),
+                  onPressed: () async {
+                    await context.push('/social/friends');
+                    _loadPending(); // 从好友页返回后刷新徽标
+                  },
+                ),
+                if (_pendingCount > 0)
+                  Positioned(
+                    top: 6,
+                    right: 6,
+                    child: Container(
+                      padding: const EdgeInsets.all(3.5),
+                      decoration: const BoxDecoration(
+                        color: Color(0xFFE25B55),
+                        shape: BoxShape.circle,
+                      ),
+                      constraints:
+                          const BoxConstraints(minWidth: 16, minHeight: 16),
+                      child: Text(
+                        '$_pendingCount',
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 9.5,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
             ),
           ],
           bottom: TabBar(
@@ -282,15 +325,23 @@ class _MomentCardState extends ConsumerState<_MomentCard> {
                 ),
                 const SizedBox(width: 10),
                 Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text('${widget.row['ownerName']}',
-                          style: AppTheme.cardTitle(p.textPrimary)),
-                      if ('${widget.row['petName']}'.isNotEmpty)
-                        Text('与 ${widget.row['petName']}',
-                            style: AppTheme.captionSm(p.textTertiary)),
-                    ],
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () => context.push('/social/profile', extra: {
+                      'sub': widget.row['ownerSub'],
+                      'name': widget.row['ownerName'],
+                    }),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('${widget.row['ownerName']}',
+                            style: AppTheme.cardTitle(p.textPrimary)
+                                .copyWith(decoration: TextDecoration.underline)),
+                        if ('${widget.row['petName']}'.isNotEmpty)
+                          Text('与 ${widget.row['petName']}',
+                              style: AppTheme.captionSm(p.textTertiary)),
+                      ],
+                    ),
                   ),
                 ),
                 if (widget.row['ownerSub'] == ref.read(cbClientProvider).sub)

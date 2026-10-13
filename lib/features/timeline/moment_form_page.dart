@@ -171,12 +171,12 @@ class _MomentFormPageState extends ConsumerState<MomentFormPage> {
         try {
           final pet = await ref.read(petRepoProvider).getById(_petId);
           await ref.read(cbClientProvider).ensureSession();
-          await CbSocial(ref.read(cbClientProvider)).publishMoment(
+          await CbSocial(ref.read(cbClientProvider)).publishMomentWithImages(
             text: [
               _titleController.text.trim(),
               _notesController.text.trim(),
             ].where((s) => s.isNotEmpty).join('\n'),
-            imageUrls: const [], // 图片社交分享后续迭代（先文字动态）
+            localImagePaths: _imagePaths,
             petName: pet?.name ?? '',
             visibility: _visibility,
           );

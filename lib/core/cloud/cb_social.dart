@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'cb_client.dart';
 
 /// 社交层客户端：好友 + 公开时刻（点赞/评论）。
@@ -144,6 +145,32 @@ class CbSocial {
       'visibility': visibility,
       'createdAt': DateTime.now().toIso8601String(),
     });
+  }
+
+  /// 发布动态（带图片）：原图直传 COS（社交层明文语义），URL 存 image_urls。
+  /// 注意与家庭层不同——家庭图片是 E2E 密文；社交图片用户主动选择公开。
+  Future<void> publishMomentWithImages({
+    required String text,
+    required List<String> localImagePaths,
+    required String petName,
+    required String visibility,
+  }) async {
+    await upsertMyProfile();
+    final urls = <String>[];
+    for (final path in localImagePaths.take(3)) {
+      try {
+        final bytes = await File(path).readAsBytes();
+        final objectId = 'social/pm-${DateTime.now().microsecondsSinceEpoch}-'
+            '${path.hashCode.abs()}';
+        await _cb.uploadBytes(objectId, bytes);
+        final url = await _cb.downloadUrl(objectId);
+        if (url != null) urls.add(url);
+      } catch (_) {
+        // 单图失败跳过（其余继续）。
+      }
+    }
+    await publishMoment(
+        text: text, imageUrls: urls, petName: petName, visibility: visibility);
   }
 
   /// 拉动态：scope=friends（好友+自己）/ public（全部公开）。

@@ -270,6 +270,34 @@ class _MomentCardState extends ConsumerState<_MomentCard> {
               Text('${widget.row['text']}',
                   style: AppTheme.subhead(p.textPrimary)),
             ],
+            if ((widget.row['imageUrls'] as List<dynamic>? ?? const [])
+                .isNotEmpty) ...[
+              const SizedBox(height: 10),
+              SizedBox(
+                height: 200,
+                child: ListView.separated(
+                  scrollDirection: Axis.horizontal,
+                  itemCount: (widget.row['imageUrls'] as List).length,
+                  separatorBuilder: (_, __) => const SizedBox(width: 8),
+                  itemBuilder: (_, i) => ClipRRect(
+                    borderRadius: BorderRadius.circular(10),
+                    child: Image.network(
+                      '${(widget.row['imageUrls'] as List)[i]}',
+                      width: 200,
+                      height: 200,
+                      fit: BoxFit.cover,
+                      errorBuilder: (_, __, ___) => Container(
+                        width: 200,
+                        height: 200,
+                        color: p.surface,
+                        child: Icon(PhosphorIconsDuotone.imageBroken,
+                            size: 30, color: p.textTertiary),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
             const SizedBox(height: 12),
             Row(
               children: [

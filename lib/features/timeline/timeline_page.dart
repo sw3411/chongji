@@ -14,6 +14,7 @@ import '../../domain/models/moment.dart';
 import '../../domain/models/pet.dart';
 import '../../shared/widgets/common.dart';
 import '../../shared/widgets/sync_button.dart';
+import '../../core/cloud/cb_social.dart';
 
 /// 时刻：单列瀑布流（大图流）+ 粘性月份头 + 无限下滑分页 + 下拉同步。
 class TimelinePage extends ConsumerStatefulWidget {
@@ -531,15 +532,43 @@ class _CoverImage extends StatelessWidget {
 
 
 /// 顶栏「动态圈」入口（朋友/全网公开时刻）。
-class _GlobeEntry extends StatelessWidget {
+class _GlobeEntry extends ConsumerWidget {
   const _GlobeEntry();
 
   @override
-  Widget build(BuildContext context) {
-    return IconButton(
-      tooltip: '动态圈（朋友/全网）',
-      icon: const Icon(PhosphorIconsDuotone.globeHemisphereWest),
-      onPressed: () => context.push('/social/feed'),
+  Widget build(BuildContext context, WidgetRef ref) {
+    final hasNews = ref.watch(socialDotProvider).valueOrNull ?? false;
+    return Stack(
+      alignment: Alignment.center,
+      children: [
+        IconButton(
+          tooltip: '动态圈（朋友/全网）',
+          icon: const Icon(PhosphorIconsDuotone.globeHemisphereWest),
+          onPressed: () => context.push('/social/feed'),
+        ),
+        if (hasNews)
+          const Positioned(
+            top: 8,
+            right: 8,
+            child: CircleAvatar(radius: 4, backgroundColor: Color(0xFFE25B55)),
+          ),
+      ],
     );
   }
 }
+
+
+/// 社交红点：有待处理好友申请或近7天新互动时为 true（60s 缓存）。
+final socialDotProvider = FutureProvider.autoDispose<bool>((ref) async {
+  final cb = ref.watch(cbClientProvider);
+  if (!cb.isLoggedIn) return false;
+  try {
+    final social = CbSocial(cb);
+    final pending = await social.pendingRequests();
+    if (pending.isNotEmpty) return true;
+    final inter = await social.interactions();
+    return inter.isNotEmpty;
+  } catch (_) {
+    return false;
+  }
+});

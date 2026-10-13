@@ -79,6 +79,17 @@ class OnboardingHost extends ConsumerWidget {
                 },
                 child: const Text('先逛逛，稍后再添加宠物'),
               ),
+              const SizedBox(height: 4),
+              // 家人视角：宠物档案已在主人手机上，凭配对码/邀请码直接加入。
+              TextButton(
+                onPressed: () async {
+                  await ref
+                      .read(settingsRepoProvider)
+                      .setBool('onboarded', true);
+                  if (context.mounted) context.go('/settings/cloud');
+                },
+                child: const Text('家人已创建？输码加入 →'),
+              ),
               const SizedBox(height: 24),
             ],
           ),

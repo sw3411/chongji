@@ -247,7 +247,7 @@ class _FamilyPageState extends ConsumerState<FamilyPage> {
                 controller: inviteCtl,
                 maxLines: 3,
                 decoration: const InputDecoration(
-                    labelText: '粘贴邀请码（CJINV1-…）',
+                    labelText: '6 位配对码 或 完整邀请码（CJINV1-…）',
                     hintText: '向宠物主人索取')),
             const SizedBox(height: 10),
             TextField(
@@ -266,31 +266,41 @@ class _FamilyPageState extends ConsumerState<FamilyPage> {
       ),
     );
     if (ok != true || !mounted) return;
-    final inv = parseInvite(inviteCtl.text);
-    if (inv == null) {
-      showAutoToast(context, '邀请码不正确，请完整复制');
-      return;
-    }
+    final input = inviteCtl.text.trim();
     final identity2 = await ensureIdentity(ref.read, wantName: nameCtl.text);
+
+    // 智能识别：6 位纯数字 = 配对码（CloudBase）；否则按完整邀请码解析。
+    final isPairCode =
+        RegExp(r'^\d{6}$').hasMatch(input);
     final petId = await _run(() async {
+      final cb = ref.read(cbClientProvider);
+      await cb.ensureSession();
+      if (isPairCode) {
+        return ref.read(cbSpaceSyncProvider).joinByPairCode(
+              pairCode: input,
+              memberName: identity2.name,
+            );
+      }
+      final inv = parseInvite(input);
+      if (inv == null) throw CbException('请输入 6 位配对码或完整邀请码（CJINV1-…）');
       if (inv.endpoint == 'cloudbase') {
-        // CloudBase 链路：需先登录（匿名自动兜底），uid 即身份。
-        final cb = ref.read(cbClientProvider);
-        if (!cb.isLoggedIn) await cb.signInAnonymously();
         return ref.read(cbSpaceSyncProvider).joinFamily(
-              invite: inviteCtl.text.trim(),
+              invite: input,
               memberName: identity2.name,
             );
       }
       return ref.read(spaceSyncProvider).joinFamily(
-        invite: inviteCtl.text.trim(),
+        invite: input,
         memberName: identity2.name,
         deviceId: identity2.id,
       );
     });
     if (petId == null || !mounted) return;
     showAutoToast(context, '已加入家庭，数据已同步到本机 🐾');
-    await _savePass(inv.code, inv.passphrase);
+    if (!isPairCode) {
+      final inv = parseInvite(input);
+      if (inv != null) await _savePass(inv.code, inv.passphrase);
+    }
   }
 
   // ---------- 家庭详情 ----------
@@ -357,7 +367,7 @@ class _FamilyPageState extends ConsumerState<FamilyPage> {
                         Text('加入家庭',
                             style: AppTheme.cardTitle(p.textPrimary)),
                         const SizedBox(height: 2),
-                        Text('粘贴主人发的邀请码，共同管理 TA',
+                        Text('输入 6 位配对码或邀请码，共同管理 TA',
                             style: AppTheme.footnote(p.textSecondary)),
                       ],
                     ),

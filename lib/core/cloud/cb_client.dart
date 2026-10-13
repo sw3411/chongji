@@ -424,8 +424,10 @@ class CbClient {
     // 解析 filter 为参数 map（& 分隔，每段 col=op.value）。
     // 手工拼 query：Uri.queryParameters 不会转义 '+'（服务端解析为空格），
     // 也不会保留我们预转义的 %2B（会二次编码成 %252B）。完全自控编码。
-    String enc(String v) => Uri.encodeQueryComponent(v)
-        .replaceAll('+', '%2B'); // encodeQueryComponent 空格→'+'，改 %20 语义
+    // 编码规则（实测验证）：encodeQueryComponent 把字面 '+' 编为 %2B、
+    // 空格编为 '+'——因此把 '+' 换回 %20 即得严格语义（空格=%20、加号=%2B）。
+    String enc(String v) =>
+        Uri.encodeQueryComponent(v).replaceAll('+', '%20');
     final parts = ['select=${enc(select)}', 'limit=$limit'];
     if (filter.isNotEmpty) {
       for (final seg in filter.split('&')) {

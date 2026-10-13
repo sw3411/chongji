@@ -12,6 +12,7 @@ import '../../domain/models/enums.dart';
 import '../../domain/models/moment.dart';
 import '../../domain/models/pet.dart';
 import '../../shared/widgets/common.dart';
+import '../../core/cloud/cb_social.dart';
 
 /// 添加 / 编辑时刻。
 class MomentFormPage extends ConsumerStatefulWidget {
@@ -31,6 +32,7 @@ class _MomentFormPageState extends ConsumerState<MomentFormPage> {
   String _snap = '';
   int _snapImages = 0;
 
+  String _visibility = 'family'; // family/friends/public/private
   MomentType _type = MomentType.custom;
   DateTime _date = DateTime.now();
   List<String> _imagePaths = [];
@@ -164,6 +166,24 @@ class _MomentFormPageState extends ConsumerState<MomentFormPage> {
             updatedAt: DateTime.now(),
           ));
       autoPushIfNeeded(ref, _petId);
+      // 朋友/全网可见 → 同时发布到社交层（明文；家庭层仍 E2E 加密同步）。
+      if (_visibility == 'friends' || _visibility == 'public') {
+        try {
+          final pet = await ref.read(petRepoProvider).getById(_petId);
+          await ref.read(cbClientProvider).ensureSession();
+          await CbSocial(ref.read(cbClientProvider)).publishMoment(
+            text: [
+              _titleController.text.trim(),
+              _notesController.text.trim(),
+            ].where((s) => s.isNotEmpty).join('\n'),
+            imageUrls: const [], // 图片社交分享后续迭代（先文字动态）
+            petName: pet?.name ?? '',
+            visibility: _visibility,
+          );
+        } catch (_) {
+          // 社交发布失败不阻塞本地保存（家庭内仍可见）。
+        }
+      }
       if (mounted) {
         HapticFeedback.mediumImpact();
         showAutoToast(context, '已保存 📸');
@@ -276,6 +296,27 @@ class _MomentFormPageState extends ConsumerState<MomentFormPage> {
               ),
               const SizedBox(height: 12),
             ],
+            FormSection(
+              label: '可见范围',
+              child: Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final (v, label) in [
+                    ('family', '家庭'),
+                    ('friends', '朋友'),
+                    ('public', '全网公开'),
+                    ('private', '仅自己'),
+                  ])
+                    SelectChip(
+                      label,
+                      selected: _visibility == v,
+                      onSelected: (_) => setState(() => _visibility = v),
+                    ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
             FormSection(
               label: '类型与日期',
               child: Column(

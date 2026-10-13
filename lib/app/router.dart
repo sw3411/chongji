@@ -31,6 +31,8 @@ import '../features/timeline/moment_form_page.dart';
 import '../features/timeline/timeline_page.dart';
 import 'app_shell.dart';
 import 'providers.dart';
+import '../features/timeline/social_feed_page.dart';
+import '../features/timeline/friends_page.dart';
 
 /// 全局导航 key：本地通知点击跳转用。
 final rootNavigatorKey = GlobalKey<NavigatorState>();
@@ -55,6 +57,14 @@ final routerProvider = Provider<GoRouter>((ref) {
     },
     routes: [
       GoRoute(
+            path: '/social/feed',
+            builder: (context, state) => const SocialFeedPage(),
+          ),
+          GoRoute(
+            path: '/social/friends',
+            builder: (context, state) => const FriendsPage(),
+          ),
+          GoRoute(
         path: '/onboarding',
         builder: (context, state) => const OnboardingHost(),
       ),

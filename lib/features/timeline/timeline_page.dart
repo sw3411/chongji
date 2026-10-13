@@ -102,7 +102,10 @@ class _TimelinePageState extends ConsumerState<TimelinePage> {
 
     return PageScaffold(
       title: '时刻',
-      actions: const [SyncButton()],
+      actions: const [
+        SyncButton(),
+        _GlobeEntry(),
+      ],
       floatingActionButton: FloatingActionButton(
         onPressed: () => context.push('/moment/new'),
         tooltip: '记录时刻',
@@ -473,6 +476,21 @@ class _CoverImage extends StatelessWidget {
           errorBuilder: (_, __, ___) => placeholder,
         ),
       ),
+    );
+  }
+}
+
+
+/// 顶栏「动态圈」入口（朋友/全网公开时刻）。
+class _GlobeEntry extends StatelessWidget {
+  const _GlobeEntry();
+
+  @override
+  Widget build(BuildContext context) {
+    return IconButton(
+      tooltip: '动态圈（朋友/全网）',
+      icon: const Icon(PhosphorIconsDuotone.globeHemisphereWest),
+      onPressed: () => context.push('/social/feed'),
     );
   }
 }

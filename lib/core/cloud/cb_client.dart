@@ -521,6 +521,26 @@ class CbClient {
           String table, String code, Map<String, dynamic> fields) =>
       pgUpdateWhere(table, 'code=eq.$code', fields);
 
+  /// 按 where 条件删除（如 `moment_id=eq.xxx&liker_sub=eq.yyy`）。
+  Future<void> pgDeleteWhere(String table, String where) async {
+    final token = await _ensureToken();
+    final params = <String, String>{};
+    for (final seg in where.split('&')) {
+      if (seg.isEmpty) continue;
+      final eq = seg.indexOf('=');
+      if (eq <= 0) continue;
+      params[seg.substring(0, eq)] = seg.substring(eq + 1);
+    }
+    final resp = await _hDelete(
+      Uri.parse('${CloudBaseConfig.gateway}/v1/rdb/rest/$table')
+          .replace(queryParameters: params),
+      headers: {'Authorization': 'Bearer $token'},
+    );
+    if (resp.statusCode >= 400) {
+      throw CbException('删除失败（${resp.statusCode}）');
+    }
+  }
+
   /// 按 code 删除行。
   Future<void> pgDeleteByCode(String table, String code) async {
     final token = await _ensureToken();

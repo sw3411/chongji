@@ -1,0 +1,359 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+import 'package:phosphor_flutter/phosphor_flutter.dart';
+
+import '../../app/providers.dart';
+import '../../app/theme.dart';
+import '../../core/cloud/cb_client.dart';
+import '../../core/cloud/cb_social.dart';
+import '../../shared/widgets/common.dart';
+
+/// 社交动态页：三档 feed（好友/全网）+ 点赞评论。
+/// 家庭时刻仍走原时间线页（E2E）；本页只展示社交层（朋友/全网公开）。
+class SocialFeedPage extends ConsumerStatefulWidget {
+  const SocialFeedPage({super.key});
+
+  @override
+  ConsumerState<SocialFeedPage> createState() => _SocialFeedPageState();
+}
+
+class _SocialFeedPageState extends ConsumerState<SocialFeedPage> {
+  int _tab = 0; // 0=好友 1=全网
+  List<Map<String, dynamic>>? _feed;
+  bool _loading = false;
+  String? _error;
+
+  CbSocial get _social => CbSocial(ref.read(cbClientProvider));
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final rows = await _social.feed(_tab == 0 ? 'friends' : 'public');
+      if (mounted) setState(() => _feed = rows);
+    } catch (e) {
+      if (mounted) {
+        setState(() => _error = e is CbException ? e.message : '加载失败，请先登录');
+      }
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return DefaultTabController(
+      length: 2,
+      child: Scaffold(
+        appBar: AppBar(
+          title: const Text('动态圈'),
+          actions: [
+            IconButton(
+              tooltip: '好友',
+              icon: const Icon(PhosphorIconsDuotone.usersThree),
+              onPressed: () => context.push('/social/friends'),
+            ),
+          ],
+          bottom: TabBar(
+            onTap: (i) {
+              _tab = i;
+              _load();
+            },
+            tabs: const [
+              Tab(text: '好友'),
+              Tab(text: '全网'),
+            ],
+          ),
+        ),
+        body: _error != null
+            ? EmptyView(
+                icon: PhosphorIconsDuotone.wifiSlash,
+                title: '暂时看不了动态',
+                subtitle: '$_error\n手机号登录后即可使用社交功能',
+              )
+            : RefreshIndicator.adaptive(
+                onRefresh: _load,
+                child: _loading && _feed == null
+                    ? const Center(child: CircularProgressIndicator())
+                    : (_feed?.isEmpty ?? true)
+                        ? ListView(children: const [
+                            SizedBox(height: 120),
+                            EmptyView(
+                              icon: PhosphorIconsDuotone.cat,
+                              title: '还没有动态',
+                              subtitle: '发一条「全网公开」或「朋友」可见的时刻\n就会出现在这里',
+                            ),
+                          ])
+                        : ListView.builder(
+                            padding: const EdgeInsets.all(16),
+                            itemCount: _feed!.length,
+                            itemBuilder: (_, i) =>
+                                _MomentCard(row: _feed![i], onChanged: _load),
+                          ),
+              ),
+        floatingActionButton: FloatingActionButton.extended(
+          onPressed: () => context.push('/moment/new'),
+          icon: const Icon(PhosphorIconsDuotone.plus),
+          label: const Text('发动态'),
+        ),
+      ),
+    );
+  }
+}
+
+/// 单条动态卡：作者/宠物名/正文/点赞/评论。
+class _MomentCard extends ConsumerStatefulWidget {
+  const _MomentCard({required this.row, required this.onChanged});
+
+  final Map<String, dynamic> row;
+  final Future<void> Function() onChanged;
+
+  @override
+  ConsumerState<_MomentCard> createState() => _MomentCardState();
+}
+
+class _MomentCardState extends ConsumerState<_MomentCard> {
+  late int _likeCount;
+  bool? _liked; // null=未查询
+  bool _busy = false;
+  List<Map<String, dynamic>>? _comments;
+  final _commentCtl = TextEditingController();
+
+  @override
+  void initState() {
+    super.initState();
+    _likeCount = (widget.row['likeCount'] as num?)?.toInt() ?? 0;
+    _checkLiked();
+  }
+
+  Future<void> _checkLiked() async {
+    try {
+      final liked = await CbSocial(ref.read(cbClientProvider))
+          .isLiked(widget.row['id'] as String);
+      if (mounted) setState(() => _liked = liked);
+    } catch (_) {}
+  }
+
+  Future<void> _toggleLike() async {
+    if (_busy || _liked == null) return;
+    setState(() => _busy = true);
+    try {
+      final liked = await CbSocial(ref.read(cbClientProvider))
+          .toggleLike(widget.row['id'] as String, _likeCount);
+      if (mounted) {
+        setState(() {
+          _liked = liked;
+          _likeCount += liked ? 1 : -1;
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        showAutoToast(context, e is CbException ? e.message : '操作失败');
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _loadComments() async {
+    try {
+      final list = await CbSocial(ref.read(cbClientProvider))
+          .comments(widget.row['id'] as String);
+      if (mounted) setState(() => _comments = list);
+    } catch (_) {}
+  }
+
+  Future<void> _sendComment() async {
+    final text = _commentCtl.text.trim();
+    if (text.isEmpty) return;
+    setState(() => _busy = true);
+    try {
+      await CbSocial(ref.read(cbClientProvider)).addComment(
+        widget.row['id'] as String,
+        text,
+        currentCount: _comments?.length ?? 0,
+      );
+      _commentCtl.clear();
+      await _loadComments();
+    } catch (e) {
+      if (mounted) {
+        showAutoToast(context, e is CbException ? e.message : '评论失败');
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    final created = DateTime.tryParse('${widget.row['createdAt']}');
+    final timeText = created == null
+        ? ''
+        : '${created.month}/${created.day} ${created.hour.toString().padLeft(2, '0')}:${created.minute.toString().padLeft(2, '0')}';
+    return Card(
+      margin: const EdgeInsets.only(bottom: 14),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                CircleAvatar(
+                  radius: 17,
+                  backgroundColor: AppTheme.green.withValues(alpha: 0.15),
+                  child: Icon(PhosphorIconsDuotone.pawPrint,
+                      size: 18, color: AppTheme.green),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('${widget.row['ownerName']}',
+                          style: AppTheme.cardTitle(p.textPrimary)),
+                      if ('${widget.row['petName']}'.isNotEmpty)
+                        Text('与 ${widget.row['petName']}',
+                            style: AppTheme.captionSm(p.textTertiary)),
+                    ],
+                  ),
+                ),
+                Text(timeText, style: AppTheme.captionSm(p.textTertiary)),
+              ],
+            ),
+            if ('${widget.row['text']}'.isNotEmpty) ...[
+              const SizedBox(height: 10),
+              Text('${widget.row['text']}',
+                  style: AppTheme.subhead(p.textPrimary)),
+            ],
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                // 点赞
+                InkWell(
+                  onTap: _toggleLike,
+                  borderRadius: BorderRadius.circular(14),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 10, vertical: 5),
+                    decoration: BoxDecoration(
+                      color: (_liked == true)
+                          ? AppTheme.sakura.withValues(alpha: 0.15)
+                          : p.surface,
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(
+                          _liked == true
+                              ? PhosphorIconsFill.heart
+                              : PhosphorIconsDuotone.heart,
+                          size: 17,
+                          color: _liked == true
+                              ? AppTheme.sakura
+                              : p.textTertiary,
+                        ),
+                        const SizedBox(width: 4),
+                        Text('$_likeCount',
+                            style: AppTheme.footnote(
+                                _liked == true ? AppTheme.sakura : p.textTertiary)),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                // 评论
+                InkWell(
+                  onTap: () {
+                    _loadComments();
+                    setState(() {});
+                  },
+                  borderRadius: BorderRadius.circular(14),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 10, vertical: 5),
+                    decoration: BoxDecoration(
+                      color: p.surface,
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(PhosphorIconsDuotone.chatsCircle,
+                            size: 17, color: p.textTertiary),
+                        const SizedBox(width: 4),
+                        Text('${widget.row['commentCount']}',
+                            style: AppTheme.footnote(p.textTertiary)),
+                      ],
+                    ),
+                  ),
+                ),
+                const Spacer(),
+                if ('${widget.row['visibility']}' == 'public')
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 8, vertical: 3),
+                    decoration: BoxDecoration(
+                      color: AppTheme.gold.withValues(alpha: 0.13),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Text('全网',
+                        style: AppTheme.captionSm(AppTheme.goldText)),
+                  ),
+              ],
+            ),
+            // 评论区（点开后加载）。
+            if (_comments != null) ...[
+              const Divider(height: 22),
+              for (final c in _comments!)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('${c['authorName']}：',
+                          style: AppTheme.footnote(p.textSecondary)
+                              .copyWith(fontWeight: FontWeight.w600)),
+                      Expanded(
+                        child: Text('${c['text']}',
+                            style: AppTheme.footnote(p.textPrimary)),
+                      ),
+                    ],
+                  ),
+                ),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _commentCtl,
+                      style: AppTheme.subhead(p.textPrimary),
+                      decoration: const InputDecoration(
+                        isDense: true,
+                        hintText: '友善评论…',
+                      ),
+                      onSubmitted: (_) => _sendComment(),
+                    ),
+                  ),
+                  IconButton(
+                    onPressed: _busy ? null : _sendComment,
+                    icon: Icon(PhosphorIconsDuotone.paperPlaneTilt,
+                        size: 20, color: AppTheme.green),
+                  ),
+                ],
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}

@@ -124,6 +124,7 @@ class _MomentCard extends ConsumerStatefulWidget {
 class _MomentCardState extends ConsumerState<_MomentCard> {
   late int _likeCount;
   bool? _liked; // null=未查询
+  bool _expanded = false; // 评论区展开
   bool _busy = false;
   List<Map<String, dynamic>>? _comments;
   final _commentCtl = TextEditingController();
@@ -272,11 +273,15 @@ class _MomentCardState extends ConsumerState<_MomentCard> {
                   ),
                 ),
                 const SizedBox(width: 10),
-                // 评论
+                // 评论：点击展开/收起评论区（首次展开加载）。
                 InkWell(
                   onTap: () {
-                    _loadComments();
-                    setState(() {});
+                    if (_expanded) {
+                      setState(() => _expanded = false);
+                    } else {
+                      _loadComments();
+                      setState(() => _expanded = true);
+                    }
                   },
                   borderRadius: BorderRadius.circular(14),
                   child: Container(
@@ -311,9 +316,63 @@ class _MomentCardState extends ConsumerState<_MomentCard> {
                   ),
               ],
             ),
-            // 评论区（点开后加载）。
-            if (_comments != null) ...[
+            // 评论区：点评论按钮展开；输入框置顶，评论列表在下。
+            if (_expanded) ...[
               const Divider(height: 22),
+              Row(
+                children: [
+                  Icon(PhosphorIconsDuotone.chatsCircle,
+                      size: 14, color: p.textTertiary),
+                  const SizedBox(width: 4),
+                  Text('评论 ${_comments?.length ?? 0}',
+                      style: AppTheme.footnote(p.textTertiary)
+                          .copyWith(fontWeight: FontWeight.w600)),
+                  const Spacer(),
+                  InkWell(
+                    onTap: () => setState(() => _expanded = false),
+                    child: Text('收起',
+                        style: AppTheme.captionSm(p.textTertiary)),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              // 输入框置顶——一眼看到在哪评论。
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _commentCtl,
+                      autofocus: false,
+                      style: AppTheme.subhead(p.textPrimary),
+                      decoration: InputDecoration(
+                        isDense: true,
+                        hintText: '说点什么…',
+                        suffixIcon: IconButton(
+                          onPressed: _busy ? null : _sendComment,
+                          icon: Icon(PhosphorIconsDuotone.paperPlaneTilt,
+                              size: 18, color: AppTheme.green),
+                        ),
+                      ),
+                      onSubmitted: (_) => _sendComment(),
+                    ),
+                  ),
+                ],
+              ),
+              if (_comments == null)
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 12),
+                  child: Center(
+                      child: SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2))),
+                )
+              else if (_comments!.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 8),
+                  child: Text('还没有评论，来抢沙发 🛋️',
+                      style: AppTheme.footnote(p.textTertiary)),
+                ),
               for (final c in _comments!)
                 Padding(
                   padding: const EdgeInsets.only(bottom: 8),
@@ -330,26 +389,7 @@ class _MomentCardState extends ConsumerState<_MomentCard> {
                     ],
                   ),
                 ),
-              Row(
-                children: [
-                  Expanded(
-                    child: TextField(
-                      controller: _commentCtl,
-                      style: AppTheme.subhead(p.textPrimary),
-                      decoration: const InputDecoration(
-                        isDense: true,
-                        hintText: '友善评论…',
-                      ),
-                      onSubmitted: (_) => _sendComment(),
-                    ),
-                  ),
-                  IconButton(
-                    onPressed: _busy ? null : _sendComment,
-                    icon: Icon(PhosphorIconsDuotone.paperPlaneTilt,
-                        size: 20, color: AppTheme.green),
-                  ),
-                ],
-              ),
+
             ],
           ],
         ),

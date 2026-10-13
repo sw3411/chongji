@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -168,19 +169,30 @@ class _MomentCardState extends ConsumerState<_MomentCard> {
   List<Map<String, dynamic>>? _comments;
   final _commentCtl = TextEditingController();
 
+  List<String>? _imagesB64; // 懒加载的动态图（base64）
+
   @override
   void initState() {
     super.initState();
     _likeCount = (widget.row['likeCount'] as num?)?.toInt() ?? 0;
     _checkLiked();
+    _loadImages();
   }
 
-  /// 全屏大图预览：可双指缩放，左右翻页。
-  void _openGallery(BuildContext context, List urls, int initial) {
+  Future<void> _loadImages() async {
+    try {
+      final imgs = await CbSocial(ref.read(cbClientProvider))
+          .imagesOf(widget.row['id'] as String);
+      if (mounted && imgs.isNotEmpty) setState(() => _imagesB64 = imgs);
+    } catch (_) {}
+  }
+
+  /// 全屏大图预览：可双指缩放，左右翻页（base64 图片）。
+  void _openGallery(BuildContext context, List<String> urls, int initial) {
     Navigator.of(context).push(PageRouteBuilder(
       opaque: false,
       pageBuilder: (_, __, ___) => _GalleryViewer(
-        urls: urls.cast<String>(),
+        urls: urls,
         initial: initial,
       ),
       transitionsBuilder: (_, anim, __, child) =>
@@ -322,22 +334,20 @@ class _MomentCardState extends ConsumerState<_MomentCard> {
               Text('${widget.row['text']}',
                   style: AppTheme.subhead(p.textPrimary)),
             ],
-            if ((widget.row['imageUrls'] as List<dynamic>? ?? const [])
-                .isNotEmpty) ...[
+            if (_imagesB64 != null && _imagesB64!.isNotEmpty) ...[
               const SizedBox(height: 10),
               SizedBox(
                 height: 200,
                 child: ListView.separated(
                   scrollDirection: Axis.horizontal,
-                  itemCount: (widget.row['imageUrls'] as List).length,
+                  itemCount: _imagesB64!.length,
                   separatorBuilder: (_, __) => const SizedBox(width: 8),
                   itemBuilder: (_, i) => GestureDetector(
-                    onTap: () => _openGallery(
-                        context, widget.row['imageUrls'] as List, i),
+                    onTap: () => _openGallery(context, _imagesB64!, i),
                     child: ClipRRect(
                       borderRadius: BorderRadius.circular(10),
-                      child: Image.network(
-                        '${(widget.row['imageUrls'] as List)[i]}',
+                      child: Image.memory(
+                        base64Decode(_imagesB64![i]),
                         width: 200,
                         height: 200,
                         fit: BoxFit.cover,
@@ -555,8 +565,8 @@ class _GalleryViewerState extends State<_GalleryViewer> {
             itemBuilder: (_, i) => InteractiveViewer(
               maxScale: 5,
               child: Center(
-                child: Image.network(
-                  widget.urls[i],
+                child: Image.memory(
+                  base64Decode(widget.urls[i]),
                   fit: BoxFit.contain,
                   errorBuilder: (_, __, ___) => const Icon(
                       Icons.broken_image_outlined,

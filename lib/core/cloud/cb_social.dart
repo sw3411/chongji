@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'cb_client.dart';
 
@@ -147,8 +148,8 @@ class CbSocial {
     });
   }
 
-  /// 发布动态（带图片）：原图直传 COS（社交层明文语义），URL 存 image_urls。
-  /// 注意与家庭层不同——家庭图片是 E2E 密文；社交图片用户主动选择公开。
+  /// 发布动态（带图片）：图片 base64 入 social_images 表（与家庭图同模式，
+  /// 但明文——社交层用户主动公开）。图片与动态用 momentId 关联，feed 按需拉取。
   Future<void> publishMomentWithImages({
     required String text,
     required List<String> localImagePaths,
@@ -156,21 +157,45 @@ class CbSocial {
     required String visibility,
   }) async {
     await upsertMyProfile();
-    final urls = <String>[];
+    // 先建动态拿 id，再挂图。
+    final momentId =
+        'pm-${DateTime.now().microsecondsSinceEpoch}';
+    await _cb.pgInsert('public_moments', {
+      'id': momentId,
+      'ownerSub': _cb.sub!,
+      'ownerName': await nameOf(_cb.sub!),
+      'petName': petName,
+      'text': text,
+      'imageUrls': <String>[],
+      'visibility': visibility,
+      'createdAt': DateTime.now().toIso8601String(),
+    });
+    var idx = 0;
     for (final path in localImagePaths.take(3)) {
       try {
         final bytes = await File(path).readAsBytes();
-        final objectId = 'social/pm-${DateTime.now().microsecondsSinceEpoch}-'
-            '${path.hashCode.abs()}';
-        await _cb.uploadBytes(objectId, bytes);
-        final url = await _cb.downloadUrl(objectId);
-        if (url != null) urls.add(url);
+        // 压缩留给后续迭代；先限尺寸兜底（>2MB 跳过）。
+        if (bytes.length > 2 * 1024 * 1024) continue;
+        final b64 = base64Encode(bytes);
+        await _cb.pgInsert('social_images', {
+          'id': 'si-$momentId-$idx',
+          'momentId': momentId,
+          'idx': idx,
+          'bytes': b64,
+        });
+        idx++;
       } catch (_) {
-        // 单图失败跳过（其余继续）。
+        // 单图失败跳过。
       }
     }
-    await publishMoment(
-        text: text, imageUrls: urls, petName: petName, visibility: visibility);
+  }
+
+  /// 拉某条动态的图片（base64 列表，按 idx 排序）。
+  Future<List<String>> imagesOf(String momentId) async {
+    final rows = await _cb.pgQuery('social_images',
+        'moment_id=eq.$momentId&select=bytes',
+        order: 'idx.asc', limit: 10);
+    return rows.map((r) => '${r['bytes']}').toList();
   }
 
   /// 某用户的全部公开动态（好友主页）。
@@ -244,6 +269,7 @@ class CbSocial {
         'public_moments', 'id=eq.$momentId&owner_sub=eq.${_cb.sub}');
     await _cb.pgDeleteWhere('moment_comments', 'moment_id=eq.$momentId');
     await _cb.pgDeleteWhere('moment_likes', 'moment_id=eq.$momentId');
+    await _cb.pgDeleteWhere('social_images', 'moment_id=eq.$momentId');
   }
 
   Future<List<Map<String, dynamic>>> comments(String momentId) async {

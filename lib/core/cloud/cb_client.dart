@@ -422,24 +422,14 @@ class CbClient {
   }) async {
     final token = await _ensureToken();
     // 解析 filter 为参数 map（& 分隔，每段 col=op.value）。
-    // 手工拼 query：Uri.queryParameters 不会转义 '+'（服务端解析为空格），
-    // 也不会保留我们预转义的 %2B（会二次编码成 %252B）。完全自控编码。
-    // 编码规则（实测验证）：encodeQueryComponent 把字面 '+' 编为 %2B、
-    // 空格编为 '+'——因此把 '+' 换回 %20 即得严格语义（空格=%20、加号=%2B）。
-    String enc(String v) =>
-        Uri.encodeQueryComponent(v).replaceAll('+', '%20');
-    final parts = ['select=${enc(select)}', 'limit=$limit'];
-    if (filter.isNotEmpty) {
-      for (final seg in filter.split('&')) {
-        if (seg.isEmpty) continue;
-        final eq = seg.indexOf('=');
-        if (eq <= 0) continue;
-        parts.add('${seg.substring(0, eq)}=${enc(seg.substring(eq + 1))}');
-      }
-    }
-    if (order != null && order.isNotEmpty) parts.add('order=${enc(order)}');
+    // 统一严格编码（见 _encQuery）：select/order/filter 全走同一路径。
+    final q = _encQuery(
+        'select=${Uri.encodeQueryComponent(select).replaceAll('+', '%20')}'
+        '&limit=$limit'
+        '${filter.isEmpty ? '' : '&$filter'}'
+        '${(order == null || order.isEmpty) ? '' : '&order=$order'}');
     final uri = Uri.parse(
-        '${CloudBaseConfig.gateway}/v1/rdb/rest/$table?${parts.join('&')}');
+        '${CloudBaseConfig.gateway}/v1/rdb/rest/$table?$q');
     final resp = await _hGet(uri, headers: {
       'Authorization': 'Bearer $token',
     });
@@ -495,17 +485,10 @@ class CbClient {
   Future<void> pgUpdateWhere(String table, String where,
       Map<String, dynamic> fields) async {
     final token = await _ensureToken();
-    final params = <String, String>{};
-    for (final seg in where.split('&')) {
-      if (seg.isEmpty) continue;
-      final eq = seg.indexOf('=');
-      if (eq <= 0) continue;
-      params[seg.substring(0, eq)] =
-            seg.substring(eq + 1).replaceAll('+', '%2B');
-    }
+    // 统一严格编码（同 pgQuery）。
     final resp = await _hPatch(
-      Uri.parse('${CloudBaseConfig.gateway}/v1/rdb/rest/$table')
-          .replace(queryParameters: params),
+      Uri.parse(
+          '${CloudBaseConfig.gateway}/v1/rdb/rest/$table?${_encQuery(where)}'),
       headers: {
         'Content-Type': 'application/json',
         'Authorization': 'Bearer $token',
@@ -530,17 +513,10 @@ class CbClient {
   /// 按 where 条件删除（如 `moment_id=eq.xxx&liker_sub=eq.yyy`）。
   Future<void> pgDeleteWhere(String table, String where) async {
     final token = await _ensureToken();
-    final params = <String, String>{};
-    for (final seg in where.split('&')) {
-      if (seg.isEmpty) continue;
-      final eq = seg.indexOf('=');
-      if (eq <= 0) continue;
-      params[seg.substring(0, eq)] =
-            seg.substring(eq + 1).replaceAll('+', '%2B');
-    }
+    // 统一严格编码（同 pgQuery）。
     final resp = await _hDelete(
-      Uri.parse('${CloudBaseConfig.gateway}/v1/rdb/rest/$table')
-          .replace(queryParameters: params),
+      Uri.parse(
+          '${CloudBaseConfig.gateway}/v1/rdb/rest/$table?${_encQuery(where)}'),
       headers: {'Authorization': 'Bearer $token'},
     );
     if (resp.statusCode >= 400) {
@@ -559,6 +535,24 @@ class CbClient {
     if (resp.statusCode >= 400) {
       throw CbException('删除失败（${resp.statusCode}）');
     }
+  }
+
+  /// where 过滤串 → 严格编码 query（空格=%20、加号=%2B；实测规则见 enc 注释）。
+  /// pgQuery/pgUpdateWhere/pgDeleteWhere 三处共用，杜绝编码路径分叉。
+  static String _encQuery(String where) {
+    String enc(String v) =>
+        Uri.encodeQueryComponent(v).replaceAll('+', '%20');
+    final parts = <String>[];
+    for (final seg in where.split('&')) {
+      if (seg.isEmpty) continue;
+      final eq = seg.indexOf('=');
+      if (eq <= 0) {
+        parts.add(enc(seg));
+      } else {
+        parts.add('${seg.substring(0, eq)}=${enc(seg.substring(eq + 1))}');
+      }
+    }
+    return parts.join('&');
   }
 
   /// PG 行 → App 键（蛇形 → 驼峰；members JSONB 已是 JSON）。

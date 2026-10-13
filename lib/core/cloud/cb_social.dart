@@ -1,4 +1,7 @@
 import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:flutter_image_compress/flutter_image_compress.dart';
 import 'dart:io';
 import 'cb_client.dart';
 
@@ -173,9 +176,20 @@ class CbSocial {
     var idx = 0;
     for (final path in localImagePaths.take(3)) {
       try {
-        final bytes = await File(path).readAsBytes();
-        // 压缩留给后续迭代；先限尺寸兜底（>2MB 跳过）。
-        if (bytes.length > 2 * 1024 * 1024) continue;
+        // 发布前压缩：长边 1080 / 质量 82——原图 2-5MB → 150-300KB。
+        // 压缩失败回退原图（>4MB 则跳过该图）。
+        Uint8List bytes;
+        try {
+          bytes = await FlutterImageCompress.compressWithFile(
+            path,
+            minWidth: 1080,
+            minHeight: 1080,
+            quality: 82,
+          ) ?? await File(path).readAsBytes();
+        } catch (_) {
+          bytes = await File(path).readAsBytes();
+        }
+        if (bytes.length > 4 * 1024 * 1024) continue; // 兜底上限
         final b64 = base64Encode(bytes);
         await _cb.pgInsert('social_images', {
           'id': 'si-$momentId-$idx',
@@ -278,8 +292,7 @@ class CbSocial {
         order: 'created_at.asc', limit: 100);
   }
 
-  Future<void> addComment(String momentId, String text,
-      {required int currentCount}) async {
+  Future<void> addComment(String momentId, String text) async {
     await _cb.ensureSession();
     await _cb.pgInsert('moment_comments', {
       'id': 'mc-${DateTime.now().microsecondsSinceEpoch}',
@@ -289,7 +302,10 @@ class CbSocial {
       'text': text,
       'createdAt': DateTime.now().toIso8601String(),
     });
-    await _cb.pgUpdateWhere(
-        'public_moments', 'id=eq.$momentId', {'commentCount': currentCount + 1});
+    // 计数以服务端实际行为准（避免本地未加载完导致偏小）。
+    final rows = await _cb.pgQuery('moment_comments',
+        'moment_id=eq.$momentId&select=1', limit: 200);
+    await _cb.pgUpdateWhere('public_moments', 'id=eq.$momentId',
+        {'commentCount': rows.length});
   }
 }

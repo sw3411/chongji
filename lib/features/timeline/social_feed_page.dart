@@ -288,7 +288,6 @@ class _MomentCardState extends ConsumerState<_MomentCard> {
       await CbSocial(ref.read(cbClientProvider)).addComment(
         widget.row['id'] as String,
         text,
-        currentCount: _comments?.length ?? 0,
       );
       _commentCtl.clear();
       await _loadComments();

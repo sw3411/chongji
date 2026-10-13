@@ -422,19 +422,22 @@ class CbClient {
   }) async {
     final token = await _ensureToken();
     // 解析 filter 为参数 map（& 分隔，每段 col=op.value）。
-    final params = <String, String>{'select': select, 'limit': '$limit'};
+    // 手工拼 query：Uri.queryParameters 不会转义 '+'（服务端解析为空格），
+    // 也不会保留我们预转义的 %2B（会二次编码成 %252B）。完全自控编码。
+    String enc(String v) => Uri.encodeQueryComponent(v)
+        .replaceAll('+', '%2B'); // encodeQueryComponent 空格→'+'，改 %20 语义
+    final parts = ['select=${enc(select)}', 'limit=$limit'];
     if (filter.isNotEmpty) {
       for (final seg in filter.split('&')) {
         if (seg.isEmpty) continue;
         final eq = seg.indexOf('=');
         if (eq <= 0) continue;
-        params[seg.substring(0, eq)] = seg.substring(eq + 1);
+        parts.add('${seg.substring(0, eq)}=${enc(seg.substring(eq + 1))}');
       }
     }
-    if (order != null && order.isNotEmpty) params['order'] = order;
+    if (order != null && order.isNotEmpty) parts.add('order=${enc(order)}');
     final uri = Uri.parse(
-            '${CloudBaseConfig.gateway}/v1/rdb/rest/$table')
-        .replace(queryParameters: params);
+        '${CloudBaseConfig.gateway}/v1/rdb/rest/$table?${parts.join('&')}');
     final resp = await _hGet(uri, headers: {
       'Authorization': 'Bearer $token',
     });
@@ -495,7 +498,8 @@ class CbClient {
       if (seg.isEmpty) continue;
       final eq = seg.indexOf('=');
       if (eq <= 0) continue;
-      params[seg.substring(0, eq)] = seg.substring(eq + 1);
+      params[seg.substring(0, eq)] =
+            seg.substring(eq + 1).replaceAll('+', '%2B');
     }
     final resp = await _hPatch(
       Uri.parse('${CloudBaseConfig.gateway}/v1/rdb/rest/$table')
@@ -529,7 +533,8 @@ class CbClient {
       if (seg.isEmpty) continue;
       final eq = seg.indexOf('=');
       if (eq <= 0) continue;
-      params[seg.substring(0, eq)] = seg.substring(eq + 1);
+      params[seg.substring(0, eq)] =
+            seg.substring(eq + 1).replaceAll('+', '%2B');
     }
     final resp = await _hDelete(
       Uri.parse('${CloudBaseConfig.gateway}/v1/rdb/rest/$table')

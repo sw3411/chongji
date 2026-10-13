@@ -17,7 +17,9 @@ class CbSocial {
     final p = await _cb.profile();
     final sub = _cb.sub;
     if (sub == null || sub.isEmpty) return;
-    final phone = (p['phone_number'] as String?) ?? '';
+    // 归一：CloudBase 返回 '+86 138...'（带空格），统一存无空格 '+86138...'。
+    final rawPhone = (p['phone_number'] as String?) ?? '';
+    final phone = rawPhone.replaceAll(' ', '');
     final name = (p['name'] as String?) ?? '';
     await _cb.pgInsert('users', {
       'sub': sub,
@@ -29,7 +31,8 @@ class CbSocial {
 
   /// 按手机号查用户（加好友用）。
   Future<Map<String, dynamic>?> findByPhone(String phone) async {
-    final phoneArg = phone.startsWith('+') ? phone : '+86 $phone';
+    final phoneArg = (phone.startsWith('+') ? phone : '+86$phone')
+        .replaceAll(' ', '');
     final rows = await _cb.pgQuery('users', 'phone=eq.$phoneArg',
         select: 'sub,name,phone', limit: 1);
     return rows.isEmpty ? null : rows.first;

@@ -298,21 +298,41 @@ class _MomentFormPageState extends ConsumerState<MomentFormPage> {
             ],
             FormSection(
               label: '可见范围',
-              child: Wrap(
-                spacing: 8,
-                runSpacing: 8,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  for (final (v, label) in [
-                    ('family', '家庭'),
-                    ('friends', '朋友'),
-                    ('public', '全网公开'),
-                    ('private', '仅自己'),
-                  ])
-                    SelectChip(
-                      label,
-                      selected: _visibility == v,
-                      onSelected: (_) => setState(() => _visibility = v),
-                    ),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      for (final (v, label) in [
+                        ('family', '家庭'),
+                        ('friends', '朋友'),
+                        ('public', '全网公开'),
+                        ('private', '仅自己'),
+                      ])
+                        SelectChip(
+                          label,
+                          selected: _visibility == v,
+                          onSelected: (_) => setState(() => _visibility = v),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    _visibility == 'family'
+                        ? '仅家庭内可见（家人同步查看），不会出现在动态圈'
+                        : _visibility == 'private'
+                            ? '只保存在本机，任何人都看不到'
+                            : _visibility == 'friends'
+                                ? '发布到动态圈「好友」页——你的好友可见'
+                                : '发布到动态圈「全网」页——所有用户可见',
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: _visibility == 'family' || _visibility == 'private'
+                              ? null
+                              : AppTheme.goldText,
+                        ),
+                  ),
                 ],
               ),
             ),

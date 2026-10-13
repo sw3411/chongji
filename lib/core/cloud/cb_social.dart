@@ -199,6 +199,16 @@ class CbSocial {
     return true;
   }
 
+  /// 删除自己的动态（校验 owner）。
+  Future<void> deleteMoment(String momentId) async {
+    await _cb.ensureSession();
+    // 只删自己的：按 id + owner 双条件。
+    await _cb.pgDeleteWhere(
+        'public_moments', 'id=eq.$momentId&owner_sub=eq.${_cb.sub}');
+    await _cb.pgDeleteWhere('moment_comments', 'moment_id=eq.$momentId');
+    await _cb.pgDeleteWhere('moment_likes', 'moment_id=eq.$momentId');
+  }
+
   Future<List<Map<String, dynamic>>> comments(String momentId) async {
     return _cb.pgQuery('moment_comments', 'moment_id=eq.$momentId',
         select: 'id,author_sub,author_name,text,created_at',

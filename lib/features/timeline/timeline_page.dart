@@ -127,6 +127,55 @@ class _TimelinePageState extends ConsumerState<TimelinePage> {
                 controller: _scrollController,
                 physics: const AlwaysScrollableScrollPhysics(),
                 slivers: [
+                  // 动态圈醒目入口（朋友/全网公开时刻的社交流）。
+                  SliverToBoxAdapter(
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 6, 16, 10),
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(AppTheme.cardRadius),
+                        onTap: () => context.push('/social/feed'),
+                        child: Container(
+                          padding: const EdgeInsets.all(14),
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              colors: [
+                                AppTheme.green.withValues(alpha: 0.10),
+                                AppTheme.gold.withValues(alpha: 0.08),
+                              ],
+                              begin: Alignment.centerLeft,
+                              end: Alignment.centerRight,
+                            ),
+                            borderRadius: BorderRadius.circular(AppTheme.cardRadius),
+                          ),
+                          child: Row(
+                            children: [
+                              Icon(PhosphorIconsDuotone.globeHemisphereWest,
+                                  size: 26, color: AppTheme.green),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text('动态圈',
+                                        style: AppTheme.cardTitle(
+                                            Theme.of(context).colorScheme.onSurface)),
+                                    const SizedBox(height: 2),
+                                    Text('朋友和全网的宠物时刻 · 点赞评论',
+                                        style: AppTheme.captionSm(Theme.of(context)
+                                            .colorScheme
+                                            .onSurfaceVariant)),
+                                  ],
+                                ),
+                              ),
+                              Icon(PhosphorIconsDuotone.caretRight,
+                                  color:
+                                      Theme.of(context).colorScheme.onSurfaceVariant),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
                   // 类型筛选条：全部 + 有记录的类型。
                   if (presentTypes.length > 1 || _filter != null)
                     SliverToBoxAdapter(

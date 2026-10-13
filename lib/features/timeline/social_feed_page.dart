@@ -229,6 +229,39 @@ class _MomentCardState extends ConsumerState<_MomentCard> {
                     ],
                   ),
                 ),
+                if (widget.row['ownerSub'] == ref.read(cbClientProvider).sub)
+                  IconButton(
+                    visualDensity: VisualDensity.compact,
+                    tooltip: '删除动态',
+                    icon: Icon(PhosphorIconsDuotone.trash,
+                        size: 17, color: p.textTertiary),
+                    onPressed: () async {
+                      final ok = await showDialog<bool>(
+                        context: context,
+                        builder: (ctx) => AlertDialog(
+                          title: const Text('删除这条动态？'),
+                          content: const Text('点赞和评论会一并删除。'),
+                          actions: [
+                            TextButton(
+                                onPressed: () => Navigator.pop(ctx, false),
+                                child: const Text('取消')),
+                            FilledButton(
+                                style: FilledButton.styleFrom(
+                                    backgroundColor: Colors.red.shade700),
+                                onPressed: () => Navigator.pop(ctx, true),
+                                child: const Text('删除')),
+                          ],
+                        ),
+                      );
+                      if (ok == true) {
+                        try {
+                          await CbSocial(ref.read(cbClientProvider))
+                              .deleteMoment(widget.row['id'] as String);
+                          widget.onChanged();
+                        } catch (_) {}
+                      }
+                    },
+                  ),
                 Text(timeText, style: AppTheme.captionSm(p.textTertiary)),
               ],
             ),

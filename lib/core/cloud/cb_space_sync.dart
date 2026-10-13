@@ -204,8 +204,12 @@ class CbSpaceSync {
         'uid': uid,
         'addedAt': DateTime.now().toIso8601String(),
       });
+      // version 必须 +1：sync() 以 version 变化判定是否拉取——
+      // 不 bump 的话主人端永远感知不到新成员加入。
+      final ver = (fam['version'] as int? ?? 0) + 1;
       await _cb.pgUpdateByCode(familiesCol, code, {
         'members': members,
+        'version': ver,
         'updatedAt': DateTime.now().toIso8601String(),
         'updatedBy': name,
       });

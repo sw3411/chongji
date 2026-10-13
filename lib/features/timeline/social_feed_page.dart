@@ -525,6 +525,7 @@ class _MomentCardState extends ConsumerState<_MomentCard> {
                   Expanded(
                     child: TextField(
                       controller: _commentCtl,
+                      maxLength: 500,
                       autofocus: false,
                       style: AppTheme.subhead(p.textPrimary),
                       decoration: InputDecoration(

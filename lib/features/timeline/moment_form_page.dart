@@ -403,6 +403,7 @@ class _MomentFormPageState extends ConsumerState<MomentFormPage> {
                   const SizedBox(height: 16),
                   TextFormField(
                     controller: _notesController,
+                maxLength: 2000,
                     maxLines: 4,
                     decoration: const InputDecoration(
                       labelText: '记录（可选）',

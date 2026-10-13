@@ -98,7 +98,9 @@ class _FriendsPageState extends ConsumerState<FriendsPage> {
     final p = context.palette;
     return Scaffold(
       appBar: AppBar(title: const Text('好友')),
-      body: ListView(
+      body: RefreshIndicator.adaptive(
+        onRefresh: _loadAll,
+        child: ListView(
         padding: const EdgeInsets.all(16),
         children: [
           // 添加好友。
@@ -200,6 +202,7 @@ class _FriendsPageState extends ConsumerState<FriendsPage> {
             ),
           const SizedBox(height: 24),
         ],
+        ),
       ),
     );
   }

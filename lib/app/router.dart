@@ -32,6 +32,7 @@ import '../features/timeline/timeline_page.dart';
 import 'app_shell.dart';
 import 'providers.dart';
 import '../features/timeline/social_feed_page.dart';
+import '../features/timeline/interactions_page.dart';
 import '../features/timeline/friends_page.dart';
 
 /// 全局导航 key：本地通知点击跳转用。
@@ -63,6 +64,10 @@ final routerProvider = Provider<GoRouter>((ref) {
           GoRoute(
             path: '/social/friends',
             builder: (context, state) => const FriendsPage(),
+          ),
+          GoRoute(
+            path: '/social/interactions',
+            builder: (context, state) => const InteractionsPage(),
           ),
           GoRoute(
             path: '/social/profile',

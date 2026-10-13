@@ -275,6 +275,56 @@ class CbSocial {
     return true;
   }
 
+  /// 互动通知：我的动态被谁赞/评（近 7 天，排除自己）。
+  /// 返回 [{kind: like/comment, actorName, text, momentId, at}] 按时间倒序。
+  Future<List<Map<String, dynamic>>> interactions() async {
+    await _cb.ensureSession();
+    final me = _cb.sub!;
+    // 我的动态 id 集。
+    final mine = await _cb.pgQuery('public_moments', 'owner_sub=eq.$me',
+        select: 'id,text', limit: 100);
+    if (mine.isEmpty) return const [];
+    final out = <Map<String, dynamic>>[];
+    final weekAgo =
+        DateTime.now().subtract(const Duration(days: 7)).toIso8601String();
+    for (final m in mine) {
+      final mid = m['id'] as String;
+      // 谁赞了。
+      final likes = await _cb.pgQuery(
+          'moment_likes', 'moment_id=eq.$mid&created_at=gte.$weekAgo',
+          select: 'liker_sub,created_at', limit: 50);
+      for (final l in likes) {
+        final who = '${l['likerSub']}';
+        if (who == me) continue;
+        out.add({
+          'kind': 'like',
+          'actorName': await nameOf(who),
+          'momentText': '${m['text']}'.split('\n').first,
+          'momentId': mid,
+          'at': l['createdAt'],
+        });
+      }
+      // 谁评了。
+      final cmts = await _cb.pgQuery(
+          'moment_comments', 'moment_id=eq.$mid&created_at=gte.$weekAgo',
+          select: 'author_sub,author_name,text,created_at', limit: 50);
+      for (final c in cmts) {
+        final who = '${c['authorSub']}';
+        if (who == me) continue;
+        out.add({
+          'kind': 'comment',
+          'actorName': '${c['authorName']}',
+          'text': '${c['text']}',
+          'momentText': '${m['text']}'.split('\n').first,
+          'momentId': mid,
+          'at': c['createdAt'],
+        });
+      }
+    }
+    out.sort((a, b) => ('${b['at']}').compareTo('${a['at']}'));
+    return out.take(50).toList();
+  }
+
   /// 删除自己的动态（校验 owner）。
   Future<void> deleteMoment(String momentId) async {
     await _cb.ensureSession();

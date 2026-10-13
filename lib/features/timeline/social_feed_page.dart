@@ -108,6 +108,12 @@ class _SocialFeedPageState extends ConsumerState<SocialFeedPage> {
         appBar: AppBar(
           title: const Text('动态圈'),
           actions: [
+            // 互动通知：被赞/被评。
+            IconButton(
+              tooltip: '互动通知',
+              icon: const Icon(PhosphorIconsDuotone.bell),
+              onPressed: () => context.push('/social/interactions'),
+            ),
             // 好友入口：有待处理申请时带数字徽标。
             Stack(
               alignment: Alignment.center,

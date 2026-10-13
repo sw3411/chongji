@@ -795,6 +795,40 @@ Future<String> applySnapshotIn(
           AppDatabase.toHealthRecordsCompanion(remote));
     }
   }
+
+  // 删除对齐：远端快照里没有的记录 = 已被其他成员删除。
+  // 保护本地未推送的新建：只删「本地最后修改早于快照内最新时间戳」的记录——
+  // 快照上界 = 各表 updatedAt 最大值（主人推送时的时间基准）。
+  DateTime snapMax(Iterable<Map<String, dynamic>> rows, String key) {
+    var latest = DateTime(2000);
+    for (final j in rows) {
+      final t = DateTime.tryParse('${j[key]}');
+      if (t != null && t.isAfter(latest)) latest = t;
+    }
+    return latest;
+  }
+
+  final snapTime = [
+    snapMax(snapshot.records, 'updatedAt'),
+    snapMax(snapshot.moments, 'updatedAt'),
+    snapMax(snapshot.expenses, 'updatedAt'),
+  ].reduce((a, b) => a.isAfter(b) ? a : b);
+  final snapRecordIds = snapshot.records
+      .map((j) => j['id'] as String?)
+      .whereType<String>()
+      .toSet();
+  final localRecords = await (db.select(db.healthRecords)
+        ..where((t) => t.petId.equals(remotePet.id)))
+      .get();
+  for (final row in localRecords) {
+    final r = AppDatabase.toHealthRecord(row);
+    if (!snapRecordIds.contains(r.id) &&
+        (r.updatedAt.isBefore(snapTime) ||
+            r.updatedAt.isAtSameMomentAs(snapTime))) {
+      await (db.delete(db.healthRecords)..where((t) => t.id.equals(r.id)))
+          .go();
+    }
+  }
   for (final j in snapshot.moments) {
     final m = Map<String, dynamic>.from(j);
     m['imagePaths'] = mapPaths(m['imagePaths']);

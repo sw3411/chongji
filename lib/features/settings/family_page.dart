@@ -16,6 +16,7 @@ import '../../core/cloud/tos_client.dart';
 import '../../domain/models/cloud_space.dart';
 import '../../domain/models/pet.dart';
 import '../../shared/widgets/common.dart';
+import 'package:go_router/go_router.dart';
 
 /// 家庭与同步：每只宠物一个家庭——主人创建后凭「邀请码」让家人加入，
 /// 共享并共同管理这只宠物的全部数据（端到端加密，无服务器）。
@@ -301,6 +302,11 @@ class _FamilyPageState extends ConsumerState<FamilyPage> {
       final inv = parseInvite(input);
       if (inv != null) await _savePass(inv.code, inv.passphrase);
     }
+    // 刷新宠物列表（快照已落库，让 watch petsProvider 的页面立即感知），
+    // 并回到首页展示家庭宠物数据——避免用户卡在设置深层。
+    ref.invalidate(petsProvider);
+    await Future<void>.delayed(const Duration(milliseconds: 600));
+    if (mounted) context.go('/home');
   }
 
   // ---------- 家庭详情 ----------

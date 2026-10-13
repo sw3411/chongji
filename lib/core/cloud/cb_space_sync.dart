@@ -233,7 +233,20 @@ class CbSpaceSync {
     if (latest.canWrite &&
         await hasLocalChanges(
             _db, latest.petId, latest.lastSyncAt ?? DateTime(2000))) {
-      await _push(space, remoteVersion: remoteVersion);
+      // 推送前拉齐：上面的 pull 只在 remoteVersion > lastVersion 时执行；
+      // 若此刻云端已被他人更新（sync 入口读的 remoteVersion 与 push 之间有窗口），
+      // 直接推会覆盖别人的提交。重新读一次，有新版本则先合并再推。
+      var pushBase = remoteVersion;
+      if (!pulled && remoteVersion > latest.lastVersion) {
+        final fam2 = await _cb.pgGetByCode(familiesCol, space.code);
+        final rv2 = fam2?['version'] as int? ?? remoteVersion;
+        if (rv2 > remoteVersion) {
+          await _pull(space, fam2!);
+          pushBase = rv2;
+          pulled = true;
+        }
+      }
+      await _push(space, remoteVersion: pushBase);
       return SyncOutcome.pushed;
     }
     return pulled ? SyncOutcome.pulled : SyncOutcome.upToDate;

@@ -320,22 +320,56 @@ class AppTheme {
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
         fillColor: base.brightness == Brightness.light
-            ? const Color(0xFFF1F4F7)
+            ? const Color(0xFFF6F8FA)
             : darkSurfaceAlt,
+        // 描边式：细边框提供结构感（浅色模式灰、深色模式深灰），
+        // 聚焦时主色描边 + 外发光；错误用 warnRed；悬浮微加深。
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(fieldRadius),
-          borderSide: BorderSide.none,
+          borderSide: BorderSide(
+            color: base.brightness == Brightness.light
+                ? const Color(0xFFE2E8EE)
+                : Colors.white.withValues(alpha: 0.10),
+            width: 1,
+          ),
         ),
         enabledBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(fieldRadius),
-          borderSide: BorderSide.none,
+          borderSide: BorderSide(
+            color: base.brightness == Brightness.light
+                ? const Color(0xFFE2E8EE)
+                : Colors.white.withValues(alpha: 0.10),
+            width: 1,
+          ),
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(fieldRadius),
-          borderSide: BorderSide(color: cs.primary, width: 1.4),
+          borderSide: BorderSide(color: cs.primary, width: 1.6),
+        ),
+        errorBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(fieldRadius),
+          borderSide: const BorderSide(color: AppTheme.warnRed, width: 1.2),
+        ),
+        focusedErrorBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(fieldRadius),
+          borderSide: const BorderSide(color: AppTheme.warnRed, width: 1.6),
+        ),
+        hoverColor: base.brightness == Brightness.light
+            ? const Color(0xFFEEF2F6)
+            : Colors.white.withValues(alpha: 0.04),
+        hintStyle: TextStyle(
+          color: base.brightness == Brightness.light
+              ? const Color(0xFF9AA6B2)
+              : Colors.white.withValues(alpha: 0.35),
+          fontWeight: FontWeight.w400,
+        ),
+        floatingLabelStyle: TextStyle(
+          color: cs.primary,
+          fontWeight: FontWeight.w600,
+          fontSize: 13,
         ),
         contentPadding:
-            const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
+            const EdgeInsets.symmetric(horizontal: 16, vertical: 13.5),
       ),
       bottomSheetTheme: BottomSheetThemeData(
         showDragHandle: true,

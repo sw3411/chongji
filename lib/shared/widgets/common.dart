@@ -196,14 +196,29 @@ class FormSaveBar extends StatelessWidget {
         ),
         child: PressScale(
           child: FilledButton(
+            style: FilledButton.styleFrom(
+              minimumSize: const Size.fromHeight(50),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(AppTheme.fieldRadius),
+              ),
+              textStyle: const TextStyle(
+                  fontSize: 15.5, fontWeight: FontWeight.w700),
+            ),
             onPressed: onPressed,
-            child: loading
-                ? const SizedBox(
-                    width: 20,
-                    height: 20,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : Text(label),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (loading) ...[
+                  const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2.2),
+                  ),
+                  const SizedBox(width: 9),
+                ],
+                Text(loading ? '保存中…' : label),
+              ],
+            ),
           ),
         ),
       ),
@@ -421,6 +436,24 @@ class SelectChip extends StatelessWidget {
                     ? Colors.white.withValues(alpha: 0.05)
                     : p.surface),
             borderRadius: BorderRadius.circular(AppTheme.chipRadius),
+            // 选中态：主色细描边强化轮廓（浅色下白底芯片与页面几乎无对比的修复）。
+            border: Border.all(
+              color: selected
+                  ? base.withValues(alpha: 0.55)
+                  : (Theme.of(context).brightness == Brightness.dark
+                      ? Colors.white.withValues(alpha: 0.08)
+                      : const Color(0xFFE4E9EF)),
+              width: 1.2,
+            ),
+            boxShadow: selected
+                ? [
+                    BoxShadow(
+                      color: base.withValues(alpha: 0.10),
+                      blurRadius: 6,
+                      offset: const Offset(0, 2),
+                    ),
+                  ]
+                : null,
           ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
@@ -498,28 +531,38 @@ class FormSection extends StatelessWidget {
     final cs = Theme.of(context).colorScheme;
     return Card(
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
+        padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(
               children: [
+                // 竖条微渐变（主色 → 透明），更精致。
                 Container(
-                  width: 3.5,
-                  height: 14,
+                  width: 4,
+                  height: 16,
                   decoration: BoxDecoration(
-                    color: cs.primary,
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [
+                        cs.primary,
+                        cs.primary.withValues(alpha: 0.35),
+                      ],
+                    ),
                     borderRadius: BorderRadius.circular(2),
                   ),
                 ),
-                const SizedBox(width: 7),
+                const SizedBox(width: 8),
                 Text(label,
                     style: AppTheme.label(cs.onSurfaceVariant).copyWith(
-                      fontSize: 12.5,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: 0.2,
                     )),
               ],
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: 13),
             child,
           ],
         ),
@@ -970,6 +1013,58 @@ class FormExitGuard extends StatelessWidget {
         if (ok == true && context.mounted) Navigator.of(context).pop();
       },
       child: child,
+    );
+  }
+}
+
+
+/// 提交按钮：loading 时内联转圈（替代连点禁用的裸状态），文字保留。
+class LoadingButton extends StatelessWidget {
+  const LoadingButton({
+    super.key,
+    required this.onPressed,
+    required this.label,
+    this.loading = false,
+    this.backgroundColor,
+  });
+
+  final VoidCallback? onPressed;
+  final String label;
+  final bool loading;
+  final Color? backgroundColor;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return FilledButton(
+      style: FilledButton.styleFrom(
+        backgroundColor: backgroundColor,
+        minimumSize: const Size.fromHeight(48),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AppTheme.fieldRadius),
+        ),
+        textStyle: const TextStyle(
+            fontSize: 15, fontWeight: FontWeight.w600),
+      ),
+      onPressed: loading ? null : onPressed,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (loading) ...[
+            SizedBox(
+              width: 16,
+              height: 16,
+              child: CircularProgressIndicator(
+                strokeWidth: 2,
+                valueColor:
+                    AlwaysStoppedAnimation(cs.onPrimary),
+              ),
+            ),
+            const SizedBox(width: 8),
+          ],
+          Text(label),
+        ],
+      ),
     );
   }
 }

@@ -34,6 +34,30 @@ class ChatSession {
         createdAt: createdAt,
         updatedAt: updatedAt ?? this.updatedAt,
       );
+
+  /// 备份/恢复序列化（AI 会话不进云同步，只随本机备份走）。
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'title': title,
+        'petId': petId,
+        'petName': petName,
+        'messages': [for (final m in messages) m.toJson()],
+        'createdAt': createdAt.toIso8601String(),
+        'updatedAt': updatedAt.toIso8601String(),
+      };
+
+  factory ChatSession.fromJson(Map<String, dynamic> json) => ChatSession(
+        id: json['id'] as String,
+        title: json['title'] as String? ?? '',
+        petId: json['petId'] as String? ?? '',
+        petName: json['petName'] as String? ?? '',
+        messages: [
+          for (final m in (json['messages'] as List<dynamic>? ?? const []))
+            if (m is Map<String, dynamic>) ChatMessage.fromJson(m),
+        ],
+        createdAt: DateTime.tryParse('${json['createdAt']}') ?? DateTime.now(),
+        updatedAt: DateTime.tryParse('${json['updatedAt']}') ?? DateTime.now(),
+      );
 }
 
 /// 单条消息：思考与回答分离持久化。

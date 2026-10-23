@@ -2,6 +2,7 @@ import 'package:fl_chart/fl_chart.dart';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:phosphor_flutter/phosphor_flutter.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
 
@@ -184,35 +185,50 @@ class FormSaveBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final dark = Theme.of(context).brightness == Brightness.dark;
     return SafeArea(
-      minimum: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+      // 8px 底部安全区：贴底更近，悬浮感交给极轻投影而不是留白。
+      minimum: const EdgeInsets.fromLTRB(16, 0, 16, 8),
       child: Container(
         padding: const EdgeInsets.all(6),
         decoration: BoxDecoration(
           color: context.palette.surface,
           borderRadius: BorderRadius.circular(AppTheme.cardRadius),
-          border: dark
-              ? Border.all(color: Colors.white.withValues(alpha: 0.06))
-              : null,
+          border: Border.all(
+            color: dark
+                ? Colors.white.withValues(alpha: 0.06)
+                : AppTheme.hairline(dark),
+          ),
+          // 悬浮瓷片：唯一允许落在表单区的投影，宽度 16/位移 4 已到"有而无感"。
+          boxShadow: AppTheme.softShadow(
+            dark ? const Color(0x33000000) : const Color(0x0F3D2E26),
+          ),
         ),
         child: PressScale(
           child: FilledButton(
             style: FilledButton.styleFrom(
-              minimumSize: const Size.fromHeight(50),
+              minimumSize: const Size.fromHeight(52),
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(AppTheme.fieldRadius),
               ),
               textStyle: const TextStyle(
-                  fontSize: 15.5, fontWeight: FontWeight.w700),
+                fontSize: 15.5,
+                fontWeight: FontWeight.w700,
+              ),
             ),
             onPressed: onPressed,
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
                 if (loading) ...[
-                  const SizedBox(
-                    width: 18,
-                    height: 18,
-                    child: CircularProgressIndicator(strokeWidth: 2.2),
+                  SizedBox(
+                    width: 17,
+                    height: 17,
+                    // 圈必须是 onPrimary：默认 primary 落在主色底上＝看不见。
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2.2,
+                      valueColor: AlwaysStoppedAnimation(
+                        Theme.of(context).colorScheme.onPrimary,
+                      ),
+                    ),
                   ),
                   const SizedBox(width: 9),
                 ],
@@ -397,9 +413,11 @@ IconData expenseCategoryIcon(ExpenseCategory c) => switch (c) {
       ExpenseCategory.other => PhosphorIconsDuotone.dotsThree,
     };
 
-/// 强视觉选择芯片（表单选项专用）：
-/// - 选中：陶土淡染 + 强调色文字
-/// - 未选中：白瓷片底 + 墨色文字（与全局卡片同一语言，无描边）
+/// 强视觉选择芯片（表单选项专用，全仓复用；API 保持兼容）：
+/// - 选中：同色淡染底 + 1.2px 同色描边 + 同色实心字，**无投影**（投影在
+///   浅色底上会把芯片压脏，层级交给底色与描边）
+/// - 未选中：与输入框同一层片底 + 发丝线，读起来像"可点的空位"
+/// 高度只给最小 34：textScaler 放大时靠 Wrap 换行、绝不裁字。
 class SelectChip extends StatelessWidget {
   const SelectChip(
     this.label, {
@@ -418,9 +436,9 @@ class SelectChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final p = context.palette;
+    final dark = Theme.of(context).brightness == Brightness.dark;
     final base = color ?? Theme.of(context).colorScheme.primary;
-    final fg = selected ? base : p.textPrimary;
+    final fg = selected ? base : context.palette.textPrimary;
     return PressScale(
       child: InkWell(
         onTap: onSelected == null ? null : () => onSelected!(true),
@@ -428,54 +446,42 @@ class SelectChip extends StatelessWidget {
         child: AnimatedContainer(
           duration: Motion.fast,
           curve: Motion.curve,
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+          constraints: const BoxConstraints(minHeight: 34),
+          padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 6),
           decoration: BoxDecoration(
             color: selected
-                ? base.withValues(alpha: 0.13)
-                : (Theme.of(context).brightness == Brightness.dark
-                    ? Colors.white.withValues(alpha: 0.05)
-                    : p.surface),
+                ? base.withValues(alpha: dark ? 0.22 : 0.11)
+                : AppTheme.fieldFill(dark),
             borderRadius: BorderRadius.circular(AppTheme.chipRadius),
-            // 选中态：主色细描边强化轮廓（浅色下白底芯片与页面几乎无对比的修复）。
             border: Border.all(
               color: selected
-                  ? base.withValues(alpha: 0.55)
-                  : (Theme.of(context).brightness == Brightness.dark
-                      ? Colors.white.withValues(alpha: 0.08)
-                      : const Color(0xFFE4E9EF)),
-              width: 1.2,
+                  ? base.withValues(alpha: 0.45)
+                  : AppTheme.hairline(dark),
+              width: selected ? 1.2 : 1,
             ),
-            boxShadow: selected
-                ? [
-                    BoxShadow(
-                      color: base.withValues(alpha: 0.10),
-                      blurRadius: 6,
-                      offset: const Offset(0, 2),
-                    ),
-                  ]
-                : null,
           ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (icon != null) ...[
-              Icon(icon, size: 16, color: fg),
-              const SizedBox(width: 4),
-            ],
-            if (selected) ...[
-              Icon(PhosphorIconsDuotone.check, size: 16, color: fg),
-              const SizedBox(width: 2),
-            ],
-            Text(
-              label,
-              style: TextStyle(
-                fontSize: 13,
-                fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-                color: fg,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (icon != null) ...[
+                Icon(icon, size: 15, color: fg),
+                const SizedBox(width: 5),
+              ],
+              if (selected) ...[
+                Icon(PhosphorIconsDuotone.check, size: 15, color: fg),
+                const SizedBox(width: 3),
+              ],
+              Text(
+                label,
+                style: TextStyle(
+                  fontSize: 13,
+                  height: 1.2,
+                  fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                  color: fg,
+                ),
               ),
-            ),
-          ],
-        ),
+            ],
+          ),
         ),
       ),
     );
@@ -520,10 +526,18 @@ class DatePill extends StatelessWidget {
 }
 
 /// 表单分区卡：白卡 + 左上角彩色小标题，让每个选项模块之间有明确视觉分隔。
+/// [subtitle] 可选：把「（可选）/用途/怎么填」这类说明从标题里挪出来，
+/// 标题只留名词，层级更像"章节"而不是"一句话"。
 class FormSection extends StatelessWidget {
-  const FormSection({super.key, required this.label, required this.child});
+  const FormSection({
+    super.key,
+    required this.label,
+    this.subtitle,
+    required this.child,
+  });
 
   final String label;
+  final String? subtitle;
   final Widget child;
 
   @override
@@ -531,40 +545,241 @@ class FormSection extends StatelessWidget {
     final cs = Theme.of(context).colorScheme;
     return Card(
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
+        padding: const EdgeInsets.fromLTRB(18, 16, 18, 18),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
               children: [
-                // 竖条微渐变（主色 → 透明），更精致。
+                // 3px 竖条微渐变（主色 → 透明）：分区身份，细到不喧宾夺主。
                 Container(
-                  width: 4,
-                  height: 16,
+                  width: 3,
+                  height: 15,
                   decoration: BoxDecoration(
                     gradient: LinearGradient(
                       begin: Alignment.topCenter,
                       end: Alignment.bottomCenter,
-                      colors: [
-                        cs.primary,
-                        cs.primary.withValues(alpha: 0.35),
-                      ],
+                      colors: [cs.primary, cs.primary.withValues(alpha: 0.35)],
                     ),
                     borderRadius: BorderRadius.circular(2),
                   ),
                 ),
                 const SizedBox(width: 8),
-                Text(label,
+                Expanded(
+                  child: Text(
+                    label,
                     style: AppTheme.label(cs.onSurfaceVariant).copyWith(
                       fontSize: 13,
                       fontWeight: FontWeight.w700,
                       letterSpacing: 0.2,
-                    )),
+                    ),
+                  ),
+                ),
               ],
             ),
+            if (subtitle != null) ...[
+              const SizedBox(height: 5),
+              // 左缩进 11 = 竖条 3 + 间距 8，与标题文字左缘对齐。
+              Padding(
+                padding: const EdgeInsets.only(left: 11),
+                child: Text(
+                  subtitle!,
+                  style: AppTheme.footnote(
+                    cs.onSurfaceVariant,
+                  ).copyWith(fontSize: 12.5),
+                ),
+              ),
+            ],
             const SizedBox(height: 13),
             child,
           ],
+        ),
+      ),
+    );
+  }
+}
+
+/// 表单日期字段：视觉与输入框完全相同（同一片底/发丝线/14 圆角/浮动标签），
+/// 点整行弹系统日期选择器；日期用等宽数字，逐位不跳动。
+/// 只负责"选中一个日期"，不参与校验——页面传 [onChanged] 自己 setState。
+class FormDateField extends StatelessWidget {
+  const FormDateField({
+    super.key,
+    required this.value,
+    required this.onChanged,
+    this.label = '日期',
+    this.placeholder = '选择日期',
+    this.firstDate,
+    this.lastDate,
+    this.helperText,
+    this.onClear,
+    this.enabled = true,
+  });
+
+  final DateTime? value;
+  final ValueChanged<DateTime> onChanged;
+  final String label;
+  final String placeholder;
+
+  /// 可选范围：默认 30 年前 ~ 今天（生日/纪念日/记录日都落在里面）。
+  final DateTime? firstDate;
+  final DateTime? lastDate;
+  final String? helperText;
+
+  /// 传入后在已选状态下显示清除钮（未选时显示日历图标）。
+  final VoidCallback? onClear;
+  final bool enabled;
+
+  Future<void> _open(BuildContext context) async {
+    final now = DateTime.now();
+    final first = firstDate ?? DateTime(now.year - 30);
+    final last = lastDate ?? now;
+    var initial = value ?? last;
+    if (initial.isBefore(first)) initial = first;
+    if (initial.isAfter(last)) initial = last;
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: initial,
+      firstDate: first,
+      lastDate: last,
+    );
+    if (picked != null) onChanged(picked);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    final d = value;
+    return InkWell(
+      onTap: enabled ? () => _open(context) : null,
+      borderRadius: BorderRadius.circular(AppTheme.fieldRadius),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: AppTheme.fieldHeight),
+        child: InputDecorator(
+          // 始终让标签浮起：下方有"未填写/日期"这行内容，标签留在框内会打架。
+          isEmpty: false,
+          decoration: InputDecoration(
+            labelText: label,
+            helperText: helperText,
+            enabled: enabled,
+            suffixIcon: d != null && onClear != null
+                // 清除钮收到 40×40：默认 48 会把日期行顶得比其他行高。
+                ? IconButton(
+                    icon: const Icon(PhosphorIconsDuotone.x, size: 18),
+                    iconSize: 18,
+                    tooltip: '清除',
+                    color: p.textTertiary,
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints(
+                      minWidth: 40,
+                      minHeight: 40,
+                    ),
+                    onPressed: onClear,
+                  )
+                : Icon(
+                    PhosphorIconsDuotone.calendarBlank,
+                    size: 18,
+                    color: p.accentText,
+                  ),
+          ),
+          child: Text(
+            d == null ? placeholder : '${d.year}年${d.month}月${d.day}日',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: d == null
+                ? TextStyle(
+                    fontSize: 14.5,
+                    color: p.textTertiary.withValues(alpha: 0.75),
+                  )
+                : AppTheme.body(p.textPrimary).copyWith(
+                    fontWeight: FontWeight.w600,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 带单位的数字输入：单位（kg / 元 / 次…）做右内衬灰字，[currencyPrefix]
+/// 可放 ¥ 在数字前。键盘固定小数数字键盘；只放行"数字 + 一个小数点"，
+/// 防手滑粘贴进脏字符（校验仍由页面 validator 负责，逻辑不在这里）。
+class UnitInput extends StatelessWidget {
+  const UnitInput({
+    super.key,
+    required this.controller,
+    this.label,
+    this.hint,
+    this.unit,
+    this.currencyPrefix,
+    this.helperText,
+    this.validator,
+    this.textInputAction = TextInputAction.done,
+    this.enabled = true,
+    this.autofocus = false,
+    this.style,
+  });
+
+  final TextEditingController controller;
+  final String? label;
+  final String? hint;
+
+  /// 右侧单位灰字，如 `kg`、`元`、`次`。
+  final String? unit;
+
+  /// 左侧货币符号，如 `¥`。
+  final String? currencyPrefix;
+  final String? helperText;
+  final FormFieldValidator<String>? validator;
+  final TextInputAction textInputAction;
+  final bool enabled;
+  final bool autofocus;
+  final TextStyle? style;
+
+  /// 只允许空串 / 整数 / 小数（不含负号，本项目的体重金额都不为负）。
+  static final _numberPattern = RegExp(r'^\d*\.?\d*$');
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    return TextFormField(
+      controller: controller,
+      enabled: enabled,
+      autofocus: autofocus,
+      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+      textInputAction: textInputAction,
+      inputFormatters: [
+        TextInputFormatter.withFunction(
+          (oldValue, newValue) =>
+              _numberPattern.hasMatch(newValue.text) ? newValue : oldValue,
+        ),
+      ],
+      validator: validator,
+      style:
+          style ??
+          AppTheme.body(p.textPrimary).copyWith(
+            fontWeight: FontWeight.w600,
+            fontFeatures: const [FontFeature.tabularFigures()],
+          ),
+      decoration: InputDecoration(
+        labelText: label,
+        hintText: hint,
+        helperText: helperText,
+        // 单位走 prefixText/suffixText（行内排版，紧跟数字）：不用 icon 位，
+        // 避免 40px 图标槽把数字右推、也避免空态时单位忽隐忽现。
+        prefixText: currencyPrefix,
+        prefixStyle: TextStyle(
+          fontSize: 15,
+          fontWeight: FontWeight.w600,
+          color: p.textTertiary,
+        ),
+        suffixText: unit,
+        suffixStyle: TextStyle(
+          fontSize: 12.5,
+          fontWeight: FontWeight.w500,
+          color: p.textTertiary,
         ),
       ),
     );

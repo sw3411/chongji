@@ -80,25 +80,31 @@ class _SocialFeedPageState extends ConsumerState<SocialFeedPage> {
                 icon: PhosphorIconsDuotone.wifiSlash,
                 title: '暂时看不了',
                 subtitle: '$_error',
+                action: FilledButton(
+                  onPressed: () => _load(),
+                  child: const Text('重试'),
+                ),
               )
             : RefreshIndicator.adaptive(
                 onRefresh: _load,
                 child: _loading && _feed == null
                     ? const Center(child: CircularProgressIndicator())
                     : (_feed?.isEmpty ?? true)
-                        ? ListView(children: const [
-                            SizedBox(height: 120),
-                            EmptyView(
-                              icon: PhosphorIconsDuotone.cat,
-                              title: 'TA 还没有公开动态',
-                            ),
-                          ])
-                        : ListView.builder(
-                            padding: const EdgeInsets.all(16),
-                            itemCount: _feed!.length,
-                            itemBuilder: (_, i) => _MomentCard(
-                                row: _feed![i], onChanged: _load),
+                    ? ListView(
+                        children: const [
+                          SizedBox(height: 120),
+                          EmptyView(
+                            icon: PhosphorIconsDuotone.cat,
+                            title: 'TA 还没有公开动态',
                           ),
+                        ],
+                      )
+                    : ListView.builder(
+                        padding: const EdgeInsets.all(16),
+                        itemCount: _feed!.length,
+                        itemBuilder: (_, i) =>
+                            _MomentCard(row: _feed![i], onChanged: _load),
+                      ),
               ),
       );
     }
@@ -136,8 +142,10 @@ class _SocialFeedPageState extends ConsumerState<SocialFeedPage> {
                         color: Color(0xFFE25B55),
                         shape: BoxShape.circle,
                       ),
-                      constraints:
-                          const BoxConstraints(minWidth: 16, minHeight: 16),
+                      constraints: const BoxConstraints(
+                        minWidth: 16,
+                        minHeight: 16,
+                      ),
                       child: Text(
                         '$_pendingCount',
                         textAlign: TextAlign.center,
@@ -168,26 +176,44 @@ class _SocialFeedPageState extends ConsumerState<SocialFeedPage> {
                 icon: PhosphorIconsDuotone.wifiSlash,
                 title: '暂时看不了动态',
                 subtitle: '$_error\n手机号登录后即可使用社交功能',
+                action: FilledButton(
+                  onPressed: () => _load(),
+                  child: const Text('重试'),
+                ),
               )
             : RefreshIndicator.adaptive(
                 onRefresh: _load,
                 child: _loading && _feed == null
                     ? const Center(child: CircularProgressIndicator())
                     : (_feed?.isEmpty ?? true)
-                        ? ListView(children: const [
-                            SizedBox(height: 120),
-                            EmptyView(
-                              icon: PhosphorIconsDuotone.cat,
-                              title: '还没有动态',
-                              subtitle: '发一条「全网公开」或「朋友」可见的时刻\n就会出现在这里',
-                            ),
-                          ])
-                        : ListView.builder(
-                            padding: const EdgeInsets.all(16),
-                            itemCount: _feed!.length,
-                            itemBuilder: (_, i) =>
-                                _MomentCard(row: _feed![i], onChanged: _load),
+                    ? ListView(
+                        children: [
+                          const SizedBox(height: 120),
+                          EmptyView(
+                            icon: PhosphorIconsDuotone.cat,
+                            title: '还没有动态',
+                            subtitle: _tab == 0
+                                ? '发一条「朋友」或「全网」可见的时刻\n或先加几个好友'
+                                : '发一条「全网公开」的时刻\n就会出现在这里',
+                            action: _tab == 0
+                                ? OutlinedButton(
+                                    onPressed: () async {
+                                      await context.push('/social/friends');
+                                      _loadPending();
+                                      _load();
+                                    },
+                                    child: const Text('去加好友'),
+                                  )
+                                : null,
                           ),
+                        ],
+                      )
+                    : ListView.builder(
+                        padding: const EdgeInsets.all(16),
+                        itemCount: _feed!.length,
+                        itemBuilder: (_, i) =>
+                            _MomentCard(row: _feed![i], onChanged: _load),
+                      ),
               ),
         floatingActionButton: FloatingActionButton.extended(
           onPressed: () => context.push('/moment/new'),
@@ -212,6 +238,7 @@ class _MomentCard extends ConsumerStatefulWidget {
 
 class _MomentCardState extends ConsumerState<_MomentCard> {
   late int _likeCount;
+  late int _commentCount;
   bool? _liked; // null=未查询
   bool _expanded = false; // 评论区展开
   bool _busy = false;
@@ -223,46 +250,80 @@ class _MomentCardState extends ConsumerState<_MomentCard> {
   @override
   void initState() {
     super.initState();
-    _likeCount = (widget.row['likeCount'] as num?)?.toInt() ?? 0;
+    _syncRowCounters();
     _checkLiked();
     _loadImages();
   }
 
+  /// 以列表行数据为准同步计数（点赞/评论数由 feed 拉回）。
+  void _syncRowCounters() {
+    _likeCount = (widget.row['likeCount'] as num?)?.toInt() ?? 0;
+    _commentCount = (widget.row['commentCount'] as num?)?.toInt() ?? 0;
+  }
+
+  /// 列表刷新后 ListView 会复用 State：行数据变了要同步。
+  /// 换了另一条动态（id 变化）则把本卡的所有异步状态清空重拉，
+  /// 否则会显示上一条动态的点赞态/评论/图片。
+  @override
+  void didUpdateWidget(covariant _MomentCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.row['id'] != widget.row['id']) {
+      _liked = null;
+      _comments = null;
+      _expanded = false;
+      _imagesB64 = null;
+      _syncRowCounters();
+      _checkLiked();
+      _loadImages();
+    } else if (oldWidget.row['likeCount'] != widget.row['likeCount'] ||
+        oldWidget.row['commentCount'] != widget.row['commentCount']) {
+      _syncRowCounters();
+    }
+  }
+
   Future<void> _loadImages() async {
     try {
-      final imgs = await CbSocial(ref.read(cbClientProvider))
-          .imagesOf(widget.row['id'] as String);
+      final imgs = await CbSocial(
+        ref.read(cbClientProvider),
+      ).imagesOf(widget.row['id'] as String);
       if (mounted && imgs.isNotEmpty) setState(() => _imagesB64 = imgs);
     } catch (_) {}
   }
 
   /// 全屏大图预览：可双指缩放，左右翻页（base64 图片）。
   void _openGallery(BuildContext context, List<String> urls, int initial) {
-    Navigator.of(context).push(PageRouteBuilder(
-      opaque: false,
-      pageBuilder: (_, __, ___) => _GalleryViewer(
-        urls: urls,
-        initial: initial,
+    Navigator.of(context).push(
+      PageRouteBuilder(
+        opaque: false,
+        pageBuilder: (_, __, ___) =>
+            _GalleryViewer(urls: urls, initial: initial),
+        transitionsBuilder: (_, anim, __, child) =>
+            FadeTransition(opacity: anim, child: child),
       ),
-      transitionsBuilder: (_, anim, __, child) =>
-          FadeTransition(opacity: anim, child: child),
-    ));
+    );
   }
 
   Future<void> _checkLiked() async {
     try {
-      final liked = await CbSocial(ref.read(cbClientProvider))
-          .isLiked(widget.row['id'] as String);
+      final liked = await CbSocial(
+        ref.read(cbClientProvider),
+      ).isLiked(widget.row['id'] as String);
       if (mounted) setState(() => _liked = liked);
     } catch (_) {}
   }
 
   Future<void> _toggleLike() async {
-    if (_busy || _liked == null) return;
+    if (_busy) return;
+    if (_liked == null) {
+      // 点赞态还没查回来：给个反馈，别让用户以为按钮坏了。
+      showAutoToast(context, '正在加载，请稍候再试');
+      return;
+    }
     setState(() => _busy = true);
     try {
-      final liked = await CbSocial(ref.read(cbClientProvider))
-          .toggleLike(widget.row['id'] as String, _likeCount);
+      final liked = await CbSocial(
+        ref.read(cbClientProvider),
+      ).toggleLike(widget.row['id'] as String, _likeCount);
       if (mounted) {
         setState(() {
           _liked = liked;
@@ -280,10 +341,21 @@ class _MomentCardState extends ConsumerState<_MomentCard> {
 
   Future<void> _loadComments() async {
     try {
-      final list = await CbSocial(ref.read(cbClientProvider))
-          .comments(widget.row['id'] as String);
-      if (mounted) setState(() => _comments = list);
-    } catch (_) {}
+      final list = await CbSocial(
+        ref.read(cbClientProvider),
+      ).comments(widget.row['id'] as String);
+      if (mounted) {
+        setState(() {
+          _comments = list;
+          // 评论数用服务端实际行数校准（列表行里的 commentCount 可能是旧值）。
+          _commentCount = list.length;
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        showAutoToast(context, e is CbException ? e.message : '评论加载失败');
+      }
+    }
   }
 
   Future<void> _sendComment() async {
@@ -291,10 +363,9 @@ class _MomentCardState extends ConsumerState<_MomentCard> {
     if (text.isEmpty) return;
     setState(() => _busy = true);
     try {
-      await CbSocial(ref.read(cbClientProvider)).addComment(
-        widget.row['id'] as String,
-        text,
-      );
+      await CbSocial(
+        ref.read(cbClientProvider),
+      ).addComment(widget.row['id'] as String, text);
       _commentCtl.clear();
       await _loadComments();
     } catch (e) {
@@ -303,6 +374,40 @@ class _MomentCardState extends ConsumerState<_MomentCard> {
       }
     } finally {
       if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  /// 删除自己的动态（二次确认 → 云端级联删除 → 刷新列表）。
+  Future<void> _delete() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('删除这条动态？'),
+        content: const Text('点赞和评论会一并删除。'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: Colors.red.shade700),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('删除'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    try {
+      await CbSocial(
+        ref.read(cbClientProvider),
+      ).deleteMoment(widget.row['id'] as String);
+      if (mounted) showAutoToast(context, '已删除动态');
+      await widget.onChanged();
+    } catch (e) {
+      if (mounted) {
+        showAutoToast(context, e is CbException ? e.message : '删除失败，请稍后重试');
+      }
     }
   }
 
@@ -325,26 +430,37 @@ class _MomentCardState extends ConsumerState<_MomentCard> {
                 CircleAvatar(
                   radius: 17,
                   backgroundColor: AppTheme.green.withValues(alpha: 0.15),
-                  child: Icon(PhosphorIconsDuotone.pawPrint,
-                      size: 18, color: AppTheme.green),
+                  child: Icon(
+                    PhosphorIconsDuotone.pawPrint,
+                    size: 18,
+                    color: AppTheme.green,
+                  ),
                 ),
                 const SizedBox(width: 10),
                 Expanded(
                   child: GestureDetector(
                     behavior: HitTestBehavior.opaque,
-                    onTap: () => context.push('/social/profile', extra: {
-                      'sub': widget.row['ownerSub'],
-                      'name': widget.row['ownerName'],
-                    }),
+                    onTap: () => context.push(
+                      '/social/profile',
+                      extra: {
+                        'sub': widget.row['ownerSub'],
+                        'name': widget.row['ownerName'],
+                      },
+                    ),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text('${widget.row['ownerName']}',
-                            style: AppTheme.cardTitle(p.textPrimary)
-                                .copyWith(decoration: TextDecoration.underline)),
+                        Text(
+                          '${widget.row['ownerName']}',
+                          style: AppTheme.cardTitle(
+                            p.textPrimary,
+                          ).copyWith(decoration: TextDecoration.underline),
+                        ),
                         if ('${widget.row['petName']}'.isNotEmpty)
-                          Text('与 ${widget.row['petName']}',
-                              style: AppTheme.captionSm(p.textTertiary)),
+                          Text(
+                            '与 ${widget.row['petName']}',
+                            style: AppTheme.captionSm(p.textTertiary),
+                          ),
                       ],
                     ),
                   ),
@@ -353,42 +469,22 @@ class _MomentCardState extends ConsumerState<_MomentCard> {
                   IconButton(
                     visualDensity: VisualDensity.compact,
                     tooltip: '删除动态',
-                    icon: Icon(PhosphorIconsDuotone.trash,
-                        size: 17, color: p.textTertiary),
-                    onPressed: () async {
-                      final ok = await showDialog<bool>(
-                        context: context,
-                        builder: (ctx) => AlertDialog(
-                          title: const Text('删除这条动态？'),
-                          content: const Text('点赞和评论会一并删除。'),
-                          actions: [
-                            TextButton(
-                                onPressed: () => Navigator.pop(ctx, false),
-                                child: const Text('取消')),
-                            FilledButton(
-                                style: FilledButton.styleFrom(
-                                    backgroundColor: Colors.red.shade700),
-                                onPressed: () => Navigator.pop(ctx, true),
-                                child: const Text('删除')),
-                          ],
-                        ),
-                      );
-                      if (ok == true) {
-                        try {
-                          await CbSocial(ref.read(cbClientProvider))
-                              .deleteMoment(widget.row['id'] as String);
-                          widget.onChanged();
-                        } catch (_) {}
-                      }
-                    },
+                    icon: Icon(
+                      PhosphorIconsDuotone.trash,
+                      size: 17,
+                      color: p.textTertiary,
+                    ),
+                    onPressed: _delete,
                   ),
                 Text(timeText, style: AppTheme.captionSm(p.textTertiary)),
               ],
             ),
             if ('${widget.row['text']}'.isNotEmpty) ...[
               const SizedBox(height: 10),
-              Text('${widget.row['text']}',
-                  style: AppTheme.subhead(p.textPrimary)),
+              Text(
+                '${widget.row['text']}',
+                style: AppTheme.subhead(p.textPrimary),
+              ),
             ],
             if (_imagesB64 != null && _imagesB64!.isNotEmpty) ...[
               const SizedBox(height: 10),
@@ -411,8 +507,11 @@ class _MomentCardState extends ConsumerState<_MomentCard> {
                           width: 200,
                           height: 200,
                           color: p.surface,
-                          child: Icon(PhosphorIconsDuotone.imageBroken,
-                              size: 30, color: p.textTertiary),
+                          child: Icon(
+                            PhosphorIconsDuotone.imageBroken,
+                            size: 30,
+                            color: p.textTertiary,
+                          ),
                         ),
                       ),
                     ),
@@ -429,7 +528,9 @@ class _MomentCardState extends ConsumerState<_MomentCard> {
                   borderRadius: BorderRadius.circular(14),
                   child: Container(
                     padding: const EdgeInsets.symmetric(
-                        horizontal: 10, vertical: 5),
+                      horizontal: 10,
+                      vertical: 5,
+                    ),
                     decoration: BoxDecoration(
                       color: (_liked == true)
                           ? AppTheme.sakura.withValues(alpha: 0.15)
@@ -448,9 +549,12 @@ class _MomentCardState extends ConsumerState<_MomentCard> {
                               : p.textTertiary,
                         ),
                         const SizedBox(width: 4),
-                        Text('$_likeCount',
-                            style: AppTheme.footnote(
-                                _liked == true ? AppTheme.sakura : p.textTertiary)),
+                        Text(
+                          '$_likeCount',
+                          style: AppTheme.footnote(
+                            _liked == true ? AppTheme.sakura : p.textTertiary,
+                          ),
+                        ),
                       ],
                     ),
                   ),
@@ -469,18 +573,25 @@ class _MomentCardState extends ConsumerState<_MomentCard> {
                   borderRadius: BorderRadius.circular(14),
                   child: Container(
                     padding: const EdgeInsets.symmetric(
-                        horizontal: 10, vertical: 5),
+                      horizontal: 10,
+                      vertical: 5,
+                    ),
                     decoration: BoxDecoration(
                       color: p.surface,
                       borderRadius: BorderRadius.circular(14),
                     ),
                     child: Row(
                       children: [
-                        Icon(PhosphorIconsDuotone.chatsCircle,
-                            size: 17, color: p.textTertiary),
+                        Icon(
+                          PhosphorIconsDuotone.chatsCircle,
+                          size: 17,
+                          color: p.textTertiary,
+                        ),
                         const SizedBox(width: 4),
-                        Text('${widget.row['commentCount']}',
-                            style: AppTheme.footnote(p.textTertiary)),
+                        Text(
+                          '$_commentCount',
+                          style: AppTheme.footnote(p.textTertiary),
+                        ),
                       ],
                     ),
                   ),
@@ -489,13 +600,17 @@ class _MomentCardState extends ConsumerState<_MomentCard> {
                 if ('${widget.row['visibility']}' == 'public')
                   Container(
                     padding: const EdgeInsets.symmetric(
-                        horizontal: 8, vertical: 3),
+                      horizontal: 8,
+                      vertical: 3,
+                    ),
                     decoration: BoxDecoration(
                       color: AppTheme.gold.withValues(alpha: 0.13),
                       borderRadius: BorderRadius.circular(8),
                     ),
-                    child: Text('全网',
-                        style: AppTheme.captionSm(AppTheme.goldText)),
+                    child: Text(
+                      '全网',
+                      style: AppTheme.captionSm(AppTheme.goldText),
+                    ),
                   ),
               ],
             ),
@@ -504,17 +619,25 @@ class _MomentCardState extends ConsumerState<_MomentCard> {
               const Divider(height: 22),
               Row(
                 children: [
-                  Icon(PhosphorIconsDuotone.chatsCircle,
-                      size: 14, color: p.textTertiary),
+                  Icon(
+                    PhosphorIconsDuotone.chatsCircle,
+                    size: 14,
+                    color: p.textTertiary,
+                  ),
                   const SizedBox(width: 4),
-                  Text('评论 ${_comments?.length ?? 0}',
-                      style: AppTheme.footnote(p.textTertiary)
-                          .copyWith(fontWeight: FontWeight.w600)),
+                  Text(
+                    '评论 $_commentCount',
+                    style: AppTheme.footnote(
+                      p.textTertiary,
+                    ).copyWith(fontWeight: FontWeight.w600),
+                  ),
                   const Spacer(),
                   InkWell(
                     onTap: () => setState(() => _expanded = false),
-                    child: Text('收起',
-                        style: AppTheme.captionSm(p.textTertiary)),
+                    child: Text(
+                      '收起',
+                      style: AppTheme.captionSm(p.textTertiary),
+                    ),
                   ),
                 ],
               ),
@@ -533,8 +656,11 @@ class _MomentCardState extends ConsumerState<_MomentCard> {
                         hintText: '说点什么…',
                         suffixIcon: IconButton(
                           onPressed: _busy ? null : _sendComment,
-                          icon: Icon(PhosphorIconsDuotone.paperPlaneTilt,
-                              size: 18, color: AppTheme.green),
+                          icon: Icon(
+                            PhosphorIconsDuotone.paperPlaneTilt,
+                            size: 18,
+                            color: AppTheme.green,
+                          ),
                         ),
                       ),
                       onSubmitted: (_) => _sendComment(),
@@ -546,16 +672,20 @@ class _MomentCardState extends ConsumerState<_MomentCard> {
                 const Padding(
                   padding: EdgeInsets.symmetric(vertical: 12),
                   child: Center(
-                      child: SizedBox(
-                          width: 18,
-                          height: 18,
-                          child: CircularProgressIndicator(strokeWidth: 2))),
+                    child: SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    ),
+                  ),
                 )
               else if (_comments!.isEmpty)
                 Padding(
                   padding: const EdgeInsets.symmetric(vertical: 8),
-                  child: Text('还没有评论，来抢沙发 🛋️',
-                      style: AppTheme.footnote(p.textTertiary)),
+                  child: Text(
+                    '还没有评论，来抢沙发 🛋️',
+                    style: AppTheme.footnote(p.textTertiary),
+                  ),
                 ),
               for (final c in _comments!)
                 Padding(
@@ -563,17 +693,21 @@ class _MomentCardState extends ConsumerState<_MomentCard> {
                   child: Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text('${c['authorName']}：',
-                          style: AppTheme.footnote(p.textSecondary)
-                              .copyWith(fontWeight: FontWeight.w600)),
+                      Text(
+                        '${c['authorName']}：',
+                        style: AppTheme.footnote(
+                          p.textSecondary,
+                        ).copyWith(fontWeight: FontWeight.w600),
+                      ),
                       Expanded(
-                        child: Text('${c['text']}',
-                            style: AppTheme.footnote(p.textPrimary)),
+                        child: Text(
+                          '${c['text']}',
+                          style: AppTheme.footnote(p.textPrimary),
+                        ),
                       ),
                     ],
                   ),
                 ),
-
             ],
           ],
         ),
@@ -581,7 +715,6 @@ class _MomentCardState extends ConsumerState<_MomentCard> {
     );
   }
 }
-
 
 /// 全屏图片浏览器：黑底 + 双指缩放 + 左右翻页 + 点击退出。
 class _GalleryViewer extends StatefulWidget {
@@ -626,9 +759,10 @@ class _GalleryViewerState extends State<_GalleryViewer> {
                   base64Decode(widget.urls[i]),
                   fit: BoxFit.contain,
                   errorBuilder: (_, __, ___) => const Icon(
-                      Icons.broken_image_outlined,
-                      color: Colors.white38,
-                      size: 56),
+                    Icons.broken_image_outlined,
+                    color: Colors.white38,
+                    size: 56,
+                  ),
                 ),
               ),
             ),

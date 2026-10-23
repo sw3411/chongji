@@ -47,6 +47,31 @@ class MedicationPlan {
         createdAt: r.createdAt,
         updatedAt: r.updatedAt,
       );
+
+  /// 备份/恢复序列化（键一律 camelCase，时间 ISO8601）。
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'petId': petId,
+        'name': name,
+        'dose': dose,
+        'timesPerDay': timesPerDay,
+        'startAt': startAt.toIso8601String(),
+        'endAt': endAt.toIso8601String(),
+        'createdAt': createdAt.toIso8601String(),
+        'updatedAt': updatedAt.toIso8601String(),
+      };
+
+  factory MedicationPlan.fromJson(Map<String, dynamic> json) => MedicationPlan(
+        id: json['id'] as String,
+        petId: json['petId'] as String? ?? '',
+        name: json['name'] as String? ?? '',
+        dose: json['dose'] as String? ?? '',
+        timesPerDay: (json['timesPerDay'] as num?)?.toInt() ?? 2,
+        startAt: DateTime.tryParse('${json['startAt']}') ?? DateTime.now(),
+        endAt: DateTime.tryParse('${json['endAt']}') ?? DateTime.now(),
+        createdAt: DateTime.tryParse('${json['createdAt']}') ?? DateTime.now(),
+        updatedAt: DateTime.tryParse('${json['updatedAt']}') ?? DateTime.now(),
+      );
 }
 
 /// 某计划某天的第几服打卡。
@@ -73,5 +98,21 @@ class MedicationLog {
         date: r.date,
         slot: r.slot,
         takenAt: r.takenAt,
+      );
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'planId': planId,
+        'date': date.toIso8601String(),
+        'slot': slot,
+        'takenAt': takenAt.toIso8601String(),
+      };
+
+  factory MedicationLog.fromJson(Map<String, dynamic> json) => MedicationLog(
+        id: json['id'] as String,
+        planId: json['planId'] as String? ?? '',
+        date: DateTime.tryParse('${json['date']}') ?? DateTime.now(),
+        slot: (json['slot'] as num?)?.toInt() ?? 0,
+        takenAt: DateTime.tryParse('${json['takenAt']}') ?? DateTime.now(),
       );
 }

@@ -11,6 +11,8 @@ class Moment {
     this.notes,
     this.location,
     this.imagePaths = const [],
+    this.visibility = 'family',
+    this.socialPostId,
     required this.createdAt,
     required this.updatedAt,
     this.deletedAt,
@@ -24,6 +26,15 @@ class Moment {
   final String? notes;
   final String? location;
   final List<String> imagePaths;
+
+  /// 可见范围：family（家庭，默认）/ friends（好友）/ public（全网）/ private（仅自己）。
+  /// 仅 friends/public 会发布到社交明文层；family/private 绝不出家庭加密层。
+  final String visibility;
+
+  /// 社交层动态 id（public_moments.id）；null = 未发布到动态圈。
+  /// 编辑改可见范围 / 删除时刻时用它撤回云端动态。
+  final String? socialPostId;
+
   final DateTime createdAt;
   final DateTime updatedAt;
 
@@ -32,6 +43,9 @@ class Moment {
 
   bool get isDeleted => deletedAt != null;
 
+  /// 是否已发布到社交层（friends/public 且有云端动态 id）。
+  bool get isOnSocial => socialPostId != null && socialPostId!.isNotEmpty;
+
   Moment copyWith({
     MomentType? type,
     DateTime? date,
@@ -39,6 +53,9 @@ class Moment {
     String? notes,
     String? location,
     List<String>? imagePaths,
+    String? visibility,
+    String? socialPostId,
+    DateTime? createdAt,
     DateTime? updatedAt,
   }) =>
       Moment(
@@ -50,8 +67,29 @@ class Moment {
         notes: notes ?? this.notes,
         location: location ?? this.location,
         imagePaths: imagePaths ?? this.imagePaths,
-        createdAt: createdAt,
+        visibility: visibility ?? this.visibility,
+        // 撤回（置空）用下面的 withSocialPostId，copyWith 保持透传语义。
+        socialPostId: socialPostId ?? this.socialPostId,
+        createdAt: createdAt ?? this.createdAt,
         updatedAt: updatedAt ?? this.updatedAt,
+        deletedAt: deletedAt,
+      );
+
+  /// 单纯改社交动态关联（撤回时显式置空——copyWith 无法区分 null 与未传）。
+  Moment withSocialPostId(String? socialPostId) => Moment(
+        id: id,
+        petId: petId,
+        type: type,
+        date: date,
+        title: title,
+        notes: notes,
+        location: location,
+        imagePaths: imagePaths,
+        visibility: visibility,
+        socialPostId: socialPostId,
+        createdAt: createdAt,
+        updatedAt: updatedAt,
+        deletedAt: deletedAt,
       );
 
   Map<String, dynamic> toJson() => {
@@ -63,6 +101,8 @@ class Moment {
         'notes': notes,
         'location': location,
         'imagePaths': imagePaths,
+        'visibility': visibility,
+        'socialPostId': socialPostId,
         'createdAt': createdAt.toIso8601String(),
         'updatedAt': updatedAt.toIso8601String(),
         'deletedAt': deletedAt?.toIso8601String(),
@@ -79,6 +119,9 @@ class Moment {
         imagePaths: (json['imagePaths'] as List<dynamic>? ?? const [])
             .map((e) => e.toString())
             .toList(),
+        // 旧备份 / 旧云快照没有这两个字段：兜底为家庭可见、未发布社交层。
+        visibility: json['visibility'] as String? ?? 'family',
+        socialPostId: json['socialPostId'] as String?,
         createdAt: DateTime.parse(json['createdAt'] as String),
         updatedAt: DateTime.parse(json['updatedAt'] as String),
         deletedAt: json['deletedAt'] == null

@@ -5,6 +5,7 @@ import 'package:phosphor_flutter/phosphor_flutter.dart';
 
 import '../../app/providers.dart';
 import '../../app/theme.dart';
+import '../../core/utils/money.dart';
 import '../../domain/models/expense.dart';
 import '../../domain/models/pet.dart';
 import '../../domain/services/statistics_service.dart';
@@ -33,14 +34,16 @@ class _ExpenseYearbookPageState extends ConsumerState<ExpenseYearbookPage> {
     final expenses =
         (ref.watch(expensesProvider).valueOrNull ?? const <Expense>[])
             .where((e) => e.date.year == year && !e.isDeleted)
-            .toList()
-          ..sort((a, b) => b.date.compareTo(a.date));
+            .toList();
     final pets = ref.watch(petsProvider).valueOrNull ?? const <Pet>[];
 
     final total = expenses.fold<int>(0, (s, e) => s + e.amount);
     final slices = StatisticsService.byCategory(expenses);
-    final trend = StatisticsService.monthlyTrend(expenses,
-        months: 12, now: DateTime(year, 12, 31));
+    final trend = StatisticsService.monthlyTrend(
+      expenses,
+      months: 12,
+      now: DateTime(year, 12, 31),
+    );
     final maxMonthTotal = trend.isEmpty
         ? 0
         : trend.map((t) => t.total).reduce((a, b) => a > b ? a : b);
@@ -48,7 +51,17 @@ class _ExpenseYearbookPageState extends ConsumerState<ExpenseYearbookPage> {
         .where((t) => t.total == maxMonthTotal)
         .map((t) => '${t.month}月')
         .firstOrNull;
-    final biggest = expenses.isEmpty ? null : expenses.first;
+    // 月均口径与下方趋势图一致（都按 12 月看整年），复用统计服务。
+    final monthlyAvg = StatisticsService.monthlyAverage(
+      expenses,
+      months: 12,
+      now: DateTime(year, 12, 31),
+    );
+    // 「最大的一笔」按金额取最大——列表顺序不是按金额排的，不能取 first
+    // （否则实际展示的是最近一笔）。空列表保持 null。
+    final biggest = expenses.isEmpty
+        ? null
+        : expenses.reduce((a, b) => b.amount > a.amount ? b : a);
 
     String petName(String? id) {
       for (final pet in pets) {
@@ -72,8 +85,10 @@ class _ExpenseYearbookPageState extends ConsumerState<ExpenseYearbookPage> {
               ? null
               : () async {
                   HapticFeedback.mediumImpact();
-                  await ShareCard.shareBoundary(_cardKey,
-                      fileName: 'expense_yearbook_$year.png');
+                  await ShareCard.shareBoundary(
+                    _cardKey,
+                    fileName: 'expense_yearbook_$year.png',
+                  );
                 },
         ),
       ],
@@ -96,40 +111,47 @@ class _ExpenseYearbookPageState extends ConsumerState<ExpenseYearbookPage> {
                       // 标题区（金色仪式）
                       Row(
                         children: [
-                          const Icon(PhosphorIconsDuotone.coins,
-                              size: 20, color: AppTheme.gold),
+                          const Icon(
+                            PhosphorIconsDuotone.coins,
+                            size: 20,
+                            color: AppTheme.gold,
+                          ),
                           const SizedBox(width: 8),
-                          Text('$year · 这一年为它花的钱',
-                              style:
-                                  AppTheme.largeTitle(p.textPrimary, size: 24)),
+                          Text(
+                            '$year · 这一年为它花的钱',
+                            style: AppTheme.largeTitle(p.textPrimary, size: 24),
+                          ),
                         ],
                       ),
                       const SizedBox(height: 4),
-                      Text('每一笔都是陪伴的痕迹',
-                          style: AppTheme.subhead(p.textSecondary)),
+                      Text(
+                        '每一笔都是陪伴的痕迹',
+                        style: AppTheme.subhead(p.textSecondary),
+                      ),
                       const SizedBox(height: 18),
 
                       // 大数字带
                       Container(
                         padding: const EdgeInsets.symmetric(
-                            horizontal: 16, vertical: 14),
+                          horizontal: 16,
+                          vertical: 14,
+                        ),
                         decoration: BoxDecoration(
                           color: AppTheme.gold.withValues(alpha: 0.10),
                           borderRadius: BorderRadius.circular(14),
                         ),
                         child: Row(
                           children: [
-                            _stat(p, '¥${(total / 100).toStringAsFixed(0)}',
-                                '总支出'),
+                            _stat(p, Money.format(total), '总支出'),
                             _stat(p, expenses.length.toString(), '笔'),
-                            _stat(p,
-                                '¥${(total / 100 / 12).toStringAsFixed(0)}', '月均'),
+                            _stat(p, Money.format(monthlyAvg), '月均'),
                             _stat(
-                                p,
-                                maxMonthLabel == null
-                                    ? '—'
-                                    : '$maxMonthLabel ¥${(maxMonthTotal / 100).toStringAsFixed(0)}',
-                                '最阔气的一个月'),
+                              p,
+                              maxMonthLabel == null
+                                  ? '—'
+                                  : '$maxMonthLabel ${Money.format(maxMonthTotal)}',
+                              '最阔气的一个月',
+                            ),
                           ],
                         ),
                       ),
@@ -146,19 +168,24 @@ class _ExpenseYearbookPageState extends ConsumerState<ExpenseYearbookPage> {
                               children: [
                                 SizedBox(
                                   width: 26,
-                                  child: Text('${i + 1}',
-                                      style: AppTheme.captionSm(p.textTertiary)
-                                          .copyWith(
-                                              fontFeatures: const [
-                                                FontFeature.tabularFigures()
-                                              ])),
+                                  child: Text(
+                                    '${i + 1}',
+                                    style: AppTheme.captionSm(p.textTertiary)
+                                        .copyWith(
+                                          fontFeatures: const [
+                                            FontFeature.tabularFigures(),
+                                          ],
+                                        ),
+                                  ),
                                 ),
                                 SizedBox(
                                   width: 58,
-                                  child: Text(slices[i].category.label,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: AppTheme.footnote(p.textPrimary)),
+                                  child: Text(
+                                    slices[i].category.label,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: AppTheme.footnote(p.textPrimary),
+                                  ),
                                 ),
                                 const SizedBox(width: 8),
                                 Expanded(
@@ -167,13 +194,15 @@ class _ExpenseYearbookPageState extends ConsumerState<ExpenseYearbookPage> {
                                     child: LinearProgressIndicator(
                                       value: total == 0
                                           ? 0
-                                          : (slices[i].total / total)
-                                              .clamp(0.0, 1.0),
+                                          : (slices[i].total / total).clamp(
+                                              0.0,
+                                              1.0,
+                                            ),
                                       minHeight: 8,
-                                      backgroundColor:
-                                          p.divider,
-                                      color: AppTheme.gold
-                                          .withValues(alpha: 1 - i * 0.12),
+                                      backgroundColor: p.divider,
+                                      color: AppTheme.gold.withValues(
+                                        alpha: 1 - i * 0.12,
+                                      ),
                                     ),
                                   ),
                                 ),
@@ -181,13 +210,15 @@ class _ExpenseYearbookPageState extends ConsumerState<ExpenseYearbookPage> {
                                 SizedBox(
                                   width: 96,
                                   child: Text(
-                                    '¥${(slices[i].total / 100).toStringAsFixed(0)}'
-                                    ' · ${(slices[i].total / total * 100).round()}%',
+                                    '${Money.format(slices[i].total)}'
+                                    ' · ${slices[i].pct.round()}%',
                                     textAlign: TextAlign.end,
                                     style: AppTheme.footnote(p.textPrimary)
-                                        .copyWith(fontFeatures: const [
-                                      FontFeature.tabularFigures()
-                                    ]),
+                                        .copyWith(
+                                          fontFeatures: const [
+                                            FontFeature.tabularFigures(),
+                                          ],
+                                        ),
                                   ),
                                 ),
                               ],
@@ -211,26 +242,33 @@ class _ExpenseYearbookPageState extends ConsumerState<ExpenseYearbookPage> {
                                     mainAxisAlignment: MainAxisAlignment.end,
                                     children: [
                                       Container(
-                                        height: 4 +
+                                        height:
+                                            4 +
                                             76 *
                                                 (trend
-                                                        .where((t) =>
-                                                            t.month == m)
+                                                        .where(
+                                                          (t) => t.month == m,
+                                                        )
                                                         .firstOrNull
                                                         ?.total ??
                                                     0) /
                                                 maxMonthTotal,
                                         decoration: BoxDecoration(
-                                          color: AppTheme.gold
-                                              .withValues(alpha: 0.75),
-                                          borderRadius:
-                                              BorderRadius.circular(3),
+                                          color: AppTheme.gold.withValues(
+                                            alpha: 0.75,
+                                          ),
+                                          borderRadius: BorderRadius.circular(
+                                            3,
+                                          ),
                                         ),
                                       ),
                                       const SizedBox(height: 6),
-                                      Text('$m',
-                                          style: AppTheme.captionSm(
-                                              p.textTertiary)),
+                                      Text(
+                                        '$m',
+                                        style: AppTheme.captionSm(
+                                          p.textTertiary,
+                                        ),
+                                      ),
                                     ],
                                   ),
                                 ),
@@ -250,8 +288,9 @@ class _ExpenseYearbookPageState extends ConsumerState<ExpenseYearbookPage> {
                           padding: const EdgeInsets.all(14),
                           decoration: BoxDecoration(
                             color: p.surface,
-                            borderRadius:
-                                BorderRadius.circular(AppTheme.cardRadius),
+                            borderRadius: BorderRadius.circular(
+                              AppTheme.cardRadius,
+                            ),
                           ),
                           child: Row(
                             children: [
@@ -259,42 +298,44 @@ class _ExpenseYearbookPageState extends ConsumerState<ExpenseYearbookPage> {
                                 width: 38,
                                 height: 38,
                                 decoration: BoxDecoration(
-                                  color:
-                                      AppTheme.gold.withValues(alpha: 0.16),
+                                  color: AppTheme.gold.withValues(alpha: 0.16),
                                   shape: BoxShape.circle,
                                 ),
                                 child: const Icon(
-                                    PhosphorIconsDuotone.crownSimple,
-                                    size: 20,
-                                    color: AppTheme.goldText),
+                                  PhosphorIconsDuotone.crownSimple,
+                                  size: 20,
+                                  color: AppTheme.goldText,
+                                ),
                               ),
                               const SizedBox(width: 12),
                               Expanded(
                                 child: Column(
-                                  crossAxisAlignment:
-                                      CrossAxisAlignment.start,
+                                  crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
                                     Text(
                                       biggest.title,
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
-                                      style:
-                                          AppTheme.cardTitle(p.textPrimary),
+                                      style: AppTheme.cardTitle(p.textPrimary),
                                     ),
                                     const SizedBox(height: 2),
                                     Text(
                                       '${biggest.date.month}月${biggest.date.day}日'
                                       '${petName(biggest.petId).isEmpty ? '' : ' · ${petName(biggest.petId)}'}'
                                       ' · ${biggest.category.label}',
-                                      style: AppTheme.captionSm(p.textSecondary),
+                                      style: AppTheme.captionSm(
+                                        p.textSecondary,
+                                      ),
                                     ),
                                   ],
                                 ),
                               ),
                               Text(
-                                '¥${(biggest.amount / 100).toStringAsFixed(0)}',
+                                Money.format(biggest.amount),
                                 style: AppTheme.bigNumber(
-                                    AppTheme.goldText, size: 18),
+                                  AppTheme.goldText,
+                                  size: 18,
+                                ),
                               ),
                             ],
                           ),
@@ -312,15 +353,19 @@ class _ExpenseYearbookPageState extends ConsumerState<ExpenseYearbookPage> {
     return Expanded(
       child: Column(
         children: [
-          Text(value,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: AppTheme.bigNumber(AppTheme.goldText, size: 17)),
+          Text(
+            value,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: AppTheme.bigNumber(AppTheme.goldText, size: 17),
+          ),
           const SizedBox(height: 3),
-          Text(label,
-              maxLines: 2,
-              textAlign: TextAlign.center,
-              style: AppTheme.captionSm(p.textSecondary)),
+          Text(
+            label,
+            maxLines: 2,
+            textAlign: TextAlign.center,
+            style: AppTheme.captionSm(p.textSecondary),
+          ),
         ],
       ),
     );

@@ -139,16 +139,6 @@ class _PetFormPageState extends ConsumerState<PetFormPage> {
     }
   }
 
-  Future<DateTime?> _pickDate(DateTime? current) async {
-    final now = DateTime.now();
-    return showDatePicker(
-      context: context,
-      initialDate: current ?? DateTime(now.year - 1),
-      firstDate: DateTime(now.year - 30),
-      lastDate: now,
-    );
-  }
-
   Future<void> _save() async {
     if (_saving) return; // 防重入：异步期间重复点击不重复保存
     if (!_formKey.currentState!.validate()) return;
@@ -301,10 +291,10 @@ class _PetFormPageState extends ConsumerState<PetFormPage> {
                     ),
                     style: AppTheme.body(cs.onSurface),
                     validator: (v) =>
-                        v == null || v.trim().isEmpty ? '填个名字吧' : null,
+                        v == null || v.trim().isEmpty ? '请填写名字' : null,
                   ),
                   const SizedBox(height: 16),
-                  Text('物种', style: AppTheme.label(cs.onSurfaceVariant)),
+                  Text('物种', style: AppTheme.fieldLabel(cs.onSurfaceVariant)),
                   const SizedBox(height: 10),
                   Wrap(
                     spacing: 8,
@@ -336,7 +326,7 @@ class _PetFormPageState extends ConsumerState<PetFormPage> {
                     species: _species,
                   ),
                   const SizedBox(height: 16),
-                  Text('性别', style: AppTheme.label(cs.onSurfaceVariant)),
+                  Text('性别', style: AppTheme.fieldLabel(cs.onSurfaceVariant)),
                   const SizedBox(height: 10),
                   Wrap(
                     spacing: 8,
@@ -368,28 +358,27 @@ class _PetFormPageState extends ConsumerState<PetFormPage> {
             const SizedBox(height: 12),
 
             FormSection(
-              label: '生日与到家（都会作为纪念日提醒）',
+              label: '生日与到家',
+              subtitle: '都会作为纪念日提醒，可随时清除',
               child: Column(
                 children: [
-                  _DateField(
+                  FormDateField(
                     label: '生日',
-                    hint: '用于年龄与生日提醒',
-                    date: _birthday,
-                    onPick: () async {
-                      final d = await _pickDate(_birthday);
-                      if (d != null) setState(() => _birthday = d);
-                    },
+                    value: _birthday,
+                    helperText: '用于年龄与生日提醒',
+                    firstDate: DateTime(DateTime.now().year - 30),
+                    lastDate: DateTime.now(),
+                    onChanged: (d) => setState(() => _birthday = d),
                     onClear: () => setState(() => _birthday = null),
                   ),
                   const SizedBox(height: 12),
-                  _DateField(
+                  FormDateField(
                     label: '到家日期',
-                    hint: '用于「到家纪念日」提醒',
-                    date: _adoptionDate,
-                    onPick: () async {
-                      final d = await _pickDate(_adoptionDate);
-                      if (d != null) setState(() => _adoptionDate = d);
-                    },
+                    value: _adoptionDate,
+                    helperText: '用于「到家纪念日」提醒',
+                    firstDate: DateTime(DateTime.now().year - 30),
+                    lastDate: DateTime.now(),
+                    onChanged: (d) => setState(() => _adoptionDate = d),
                     onClear: () => setState(() => _adoptionDate = null),
                   ),
                 ],
@@ -399,56 +388,48 @@ class _PetFormPageState extends ConsumerState<PetFormPage> {
 
             if (!_isEdit) ...[
               FormSection(
-                label: '当前体重（可选，自动生成体重记录）',
-                child: TextFormField(
+                label: '当前体重',
+                subtitle: '可选，保存时自动生成一条体重记录',
+                child: UnitInput(
                   controller: _weightController,
-                  keyboardType:
-                      const TextInputType.numberWithOptions(decimal: true),
-                  decoration: const InputDecoration(
-                    labelText: '体重（kg）',
-                    hintText: '如 5.2',
-                  ),
-                  style: AppTheme.body(cs.onSurface),
+                  label: '体重',
+                  hint: '如 5.2',
+                  unit: 'kg',
+                  textInputAction: TextInputAction.next,
                 ),
               ),
               const SizedBox(height: 12),
             ],
             FormSection(
-              label: '目标体重（可选，体重曲线显示参考线）',
-              child: TextFormField(
+              label: '目标体重',
+              subtitle: '可选，体重曲线会显示这条参考线',
+              child: UnitInput(
                 controller: _targetWeightController,
-                keyboardType:
-                    const TextInputType.numberWithOptions(decimal: true),
-                decoration: const InputDecoration(
-                  labelText: '目标体重（kg）',
-                  hintText: '如 5.0',
-                ),
-                style: AppTheme.body(cs.onSurface),
+                label: '目标',
+                hint: '如 5.0',
+                unit: 'kg',
               ),
             ),
             const SizedBox(height: 12),
 
             FormSection(
-              label: '备注（可选）',
+              label: '备注',
+              subtitle: '可选：性格、习惯、注意事项',
               child: TextFormField(
                 controller: _notesController,
                 maxLines: 3,
+                textInputAction: TextInputAction.newline,
                 decoration: const InputDecoration(
-                  hintText: '性格、习惯、注意事项…',
+                  hintText: '如 怕打雷、爱拆家、不能吃鸡肉',
                 ),
                 style: AppTheme.body(cs.onSurface),
               ),
             ),
             const SizedBox(height: 28),
-            FilledButton(
-              onPressed: _saving ? null : _save,
-              child: _saving
-                  ? const SizedBox(
-                      width: 20,
-                      height: 20,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : Text(_isEdit ? '保存修改' : '完成添加'),
+            LoadingButton(
+              onPressed: _save,
+              label: _isEdit ? '保存修改' : '完成添加',
+              loading: _saving,
             ),
             const SizedBox(height: 24),
           ],
@@ -606,54 +587,6 @@ class _BreedPickerSheetState extends State<_BreedPickerSheet> {
             ],
           ],
         ),
-      ),
-    );
-  }
-}
-
-/// 只读日期行：点击选择、可清除。
-class _DateField extends StatelessWidget {
-  const _DateField({
-    required this.label,
-    required this.hint,
-    required this.date,
-    required this.onPick,
-    required this.onClear,
-  });
-
-  final String label;
-  final String hint;
-  final DateTime? date;
-  final VoidCallback onPick;
-  final VoidCallback onClear;
-
-  @override
-  Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    return InkWell(
-      onTap: onPick,
-      borderRadius: BorderRadius.circular(AppTheme.cardRadius - 6),
-      child: InputDecorator(
-        decoration: InputDecoration(
-          labelText: label,
-          helperText: date == null ? hint : null,
-          suffixIcon: date == null
-              ? const Icon(PhosphorIconsDuotone.calendarBlank, size: 20)
-              : IconButton(
-                  icon: const Icon(PhosphorIconsDuotone.x, size: 20),
-                  tooltip: '清除',
-                  onPressed: onClear,
-                ),
-        ),
-        child: date == null
-            ? Text('未填写', style: AppTheme.subhead(cs.onSurfaceVariant))
-            : Text(
-                '${date!.year}年${date!.month}月${date!.day}日',
-                style: AppTheme.body(cs.onSurface).copyWith(
-                  fontWeight: FontWeight.w700,
-                  fontFeatures: const [FontFeature.tabularFigures()],
-                ),
-              ),
       ),
     );
   }

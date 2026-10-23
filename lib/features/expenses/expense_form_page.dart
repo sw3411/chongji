@@ -95,16 +95,6 @@ class _ExpenseFormPageState extends ConsumerState<ExpenseFormPage> {
     super.dispose();
   }
 
-  Future<void> _pickDate() async {
-    final picked = await showDatePicker(
-      context: context,
-      initialDate: _date,
-      firstDate: DateTime(2000),
-      lastDate: DateTime.now().add(const Duration(days: 1)),
-    );
-    if (picked != null) setState(() => _date = picked);
-  }
-
   Future<void> _pickImages() async {
     final paths = await ImageStore.pickFromGallery(maxCount: 3);
     if (paths.isNotEmpty) setState(() => _imagePaths.addAll(paths));
@@ -235,6 +225,7 @@ class _ExpenseFormPageState extends ConsumerState<ExpenseFormPage> {
           children: [
             FormSection(
               label: '分类',
+              subtitle: '分对类，年度账单和 AI 建议才准',
               child: Wrap(
                 spacing: 8,
                 runSpacing: 8,
@@ -255,24 +246,22 @@ class _ExpenseFormPageState extends ConsumerState<ExpenseFormPage> {
                 children: [
                   TextFormField(
                     controller: _titleController,
+                    textInputAction: TextInputAction.next,
                     decoration: const InputDecoration(
                       labelText: '事项',
                       hintText: '如 狂犬疫苗 / 买猫粮',
                     ),
                     style: AppTheme.body(cs.onSurface),
                     validator: (v) =>
-                        v == null || v.trim().isEmpty ? '写个事项吧' : null,
+                        v == null || v.trim().isEmpty ? '请填写事项' : null,
                   ),
                   const SizedBox(height: 16),
-                  TextFormField(
+                  UnitInput(
                     controller: _amountController,
-                    keyboardType:
-                        const TextInputType.numberWithOptions(decimal: true),
-                    decoration: const InputDecoration(
-                      labelText: '金额（元）',
-                      prefixText: '¥ ',
-                      hintText: '0.00',
-                    ),
+                    label: '金额',
+                    hint: '0.00',
+                    currencyPrefix: '¥',
+                    textInputAction: TextInputAction.next,
                     style: AppTheme.bigNumber(cs.onSurface, size: 20),
                     validator: (v) =>
                         Money.parse(v ?? '') == null ? '请输入金额' : null,
@@ -304,23 +293,12 @@ class _ExpenseFormPageState extends ConsumerState<ExpenseFormPage> {
                     ],
                   ),
                   const SizedBox(height: 16),
-                  InkWell(
-                    onTap: _pickDate,
-                    borderRadius: BorderRadius.circular(AppTheme.cardRadius - 6),
-                    child: InputDecorator(
-                      decoration: InputDecoration(
-                        labelText: '日期',
-                        suffixIcon: Icon(PhosphorIconsDuotone.calendarBlank,
-                            size: 20, color: cs.primary),
-                      ),
-                      child: Text(
-                        '${_date.year}年${_date.month}月${_date.day}日',
-                        style: AppTheme.body(cs.onSurface).copyWith(
-                          fontWeight: FontWeight.w700,
-                          fontFeatures: const [FontFeature.tabularFigures()],
-                        ),
-                      ),
-                    ),
+                  FormDateField(
+                    label: '日期',
+                    value: _date,
+                    firstDate: DateTime(2000),
+                    lastDate: DateTime.now().add(const Duration(days: 1)),
+                    onChanged: (d) => setState(() => _date = d),
                   ),
                 ],
               ),
@@ -333,6 +311,7 @@ class _ExpenseFormPageState extends ConsumerState<ExpenseFormPage> {
                   TextFormField(
                     controller: _notesController,
                     maxLines: 2,
+                    textInputAction: TextInputAction.newline,
                     decoration: const InputDecoration(
                       labelText: '备注（可选）',
                     ),

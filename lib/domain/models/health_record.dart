@@ -52,6 +52,7 @@ class HealthRecord {
     int? cycleDays,
     String? notes,
     List<String>? imagePaths,
+    DateTime? createdAt,
     DateTime? updatedAt,
   }) =>
       HealthRecord(
@@ -65,7 +66,7 @@ class HealthRecord {
         cycleDays: cycleDays ?? this.cycleDays,
         notes: notes ?? this.notes,
         imagePaths: imagePaths ?? this.imagePaths,
-        createdAt: createdAt,
+        createdAt: createdAt ?? this.createdAt,
         updatedAt: updatedAt ?? this.updatedAt,
       );
 

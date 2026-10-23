@@ -35,37 +35,61 @@ class NotificationService {
     final ok = await _plugin.initialize(
       const InitializationSettings(android: android, iOS: ios),
       // 通知点击跳转：payload 即目标路由（App 冷启动/前台均生效）。
-      onDidReceiveNotificationResponse: (resp) async {
-        // 「已服药」action：通知栏直接打卡，不进入页面。
-        if (resp.actionId == 'medTaken') {
-          final parts = (resp.payload ?? '').split(':');
-          if (parts.length == 4 && parts[0] == 'med') {
-            final slot = int.tryParse(parts[2]) ?? -1;
-            final ok = await onMedTaken?.call(parts[1], slot) ?? false;
-            final nid = int.tryParse(parts[3]);
-            if (ok && nid != null) await _plugin.cancel(nid);
-          }
-          return;
-        }
-        final loc = resp.payload;
-        // med: 结构化 payload（点通知体）跳健康页用药区。
-        if (loc != null && loc.startsWith('med:')) {
-          final ctx = rootNavigatorKey.currentContext;
-          if (ctx == null) return;
-          Navigator.of(ctx, rootNavigator: true)
-              .popUntil((r) => r.isFirst);
-          ctx.push('/health');
-          return;
-        }
-        if (loc == null || !loc.startsWith('/')) return;
-        final ctx = rootNavigatorKey.currentContext;
-        if (ctx == null) return;
-        Navigator.of(ctx, rootNavigator: true).popUntil((r) => r.isFirst);
-        if (loc != '/home') ctx.push(loc);
-      },
+      onDidReceiveNotificationResponse: (resp) =>
+          handlePayload(resp.payload, actionId: resp.actionId),
     );
     _initialized = ok ?? false;
     return _initialized;
+  }
+
+  /// 统一处理通知响应（前台/后台点击 + 冷启动深链共用一份逻辑）。
+  ///
+  /// - `actionId == 'medTaken'`：通知栏直接打卡（payload = med:planId:slot:notifyId），
+  ///   成功则取消该条通知，不导航；
+  /// - payload 以 `med:` 开头：跳健康页（用药区）；
+  /// - payload 以 `/` 开头：回到根路由再 push（`/home` 不重复 push）。
+  static Future<void> handlePayload(String? payload, {String? actionId}) async {
+    // 「已服药」action：通知栏直接打卡，不进入页面。
+    if (actionId == 'medTaken') {
+      final parts = (payload ?? '').split(':');
+      if (parts.length == 4 && parts[0] == 'med') {
+        final slot = int.tryParse(parts[2]) ?? -1;
+        final ok = await onMedTaken?.call(parts[1], slot) ?? false;
+        final nid = int.tryParse(parts[3]);
+        if (ok && nid != null) await _plugin.cancel(nid);
+      }
+      return;
+    }
+    // med: 结构化 payload（点通知体）跳健康页用药区。
+    if (payload != null && payload.startsWith('med:')) {
+      final ctx = rootNavigatorKey.currentContext;
+      if (ctx == null) return;
+      Navigator.of(ctx, rootNavigator: true).popUntil((r) => r.isFirst);
+      ctx.push('/health');
+      return;
+    }
+    if (payload == null || !payload.startsWith('/')) return;
+    final ctx = rootNavigatorKey.currentContext;
+    if (ctx == null) return;
+    Navigator.of(ctx, rootNavigator: true).popUntil((r) => r.isFirst);
+    if (payload != '/home') ctx.push(payload);
+  }
+
+  /// 冷启动：App 是否由「点击通知」拉起？是则返回该响应。
+  ///
+  /// 插件不会为冷启动自动派发回调（回调只在 App 已运行时触发），
+  /// 必须在首帧后主动读一次，否则点通知冷启动完全没反应。
+  static Future<({String? payload, String? actionId})?>
+      consumeLaunchResponse() async {
+    try {
+      final details = await _plugin.getNotificationAppLaunchDetails();
+      if (details == null || !details.didNotificationLaunchApp) return null;
+      final resp = details.notificationResponse;
+      if (resp == null) return null;
+      return (payload: resp.payload, actionId: resp.actionId);
+    } catch (_) {
+      return null;
+    }
   }
 
   /// 请求权限（仅在用户开启提醒开关时调用，会弹系统授权框）。

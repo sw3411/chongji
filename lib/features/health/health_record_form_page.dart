@@ -127,16 +127,6 @@ class _HealthRecordFormPageState extends ConsumerState<HealthRecordFormPage> {
     super.dispose();
   }
 
-  Future<void> _pickDate() async {
-    final picked = await showDatePicker(
-      context: context,
-      initialDate: _date,
-      firstDate: DateTime(2000),
-      lastDate: DateTime.now().add(const Duration(days: 1)),
-    );
-    if (picked != null) setState(() => _date = picked);
-  }
-
   Future<void> _pickImages() async {
     final paths = await ImageStore.pickFromGallery(
         maxCount: 6 - _imagePaths.length);
@@ -343,6 +333,7 @@ class _HealthRecordFormPageState extends ConsumerState<HealthRecordFormPage> {
           children: [
             FormSection(
               label: '记录类型',
+              subtitle: '选好后只显示这个类型要填的字段',
               child: Wrap(
                 spacing: 8,
                 runSpacing: 8,
@@ -356,21 +347,18 @@ class _HealthRecordFormPageState extends ConsumerState<HealthRecordFormPage> {
                     .toList(),
               ),
             ),
-            const SizedBox(height: 16),
+            const SizedBox(height: 12),
 
             // 类型专属字段。
             if (_type == HealthRecordType.weight)
               FormSection(
                 label: '体重',
-                child: TextFormField(
+                child: UnitInput(
                   controller: _valueController,
-                  keyboardType:
-                      const TextInputType.numberWithOptions(decimal: true),
-                  decoration: const InputDecoration(
-                    labelText: '体重（kg）',
-                    hintText: '如 5.2',
-                  ),
-                  style: AppTheme.body(cs.onSurface),
+                  label: '数值',
+                  hint: '如 5.2',
+                  unit: 'kg',
+                  textInputAction: TextInputAction.next,
                   validator: (v) =>
                       double.tryParse(v?.trim() ?? '') == null ? '请输入数字' : null,
                 ),
@@ -393,6 +381,7 @@ class _HealthRecordFormPageState extends ConsumerState<HealthRecordFormPage> {
                   children: [
                     TextFormField(
                       controller: _textController,
+                      textInputAction: TextInputAction.next,
                       decoration: InputDecoration(
                         labelText: _type == HealthRecordType.vaccine
                             ? '疫苗名称'
@@ -404,7 +393,10 @@ class _HealthRecordFormPageState extends ConsumerState<HealthRecordFormPage> {
                       style: AppTheme.body(cs.onSurface),
                     ),
                     const SizedBox(height: 16),
-                    Text('下次间隔', style: AppTheme.label(cs.onSurfaceVariant)),
+                    Text(
+                      '下次间隔',
+                      style: AppTheme.fieldLabel(cs.onSurfaceVariant),
+                    ),
                     const SizedBox(height: 10),
                     Wrap(
                       spacing: 8,
@@ -443,6 +435,7 @@ class _HealthRecordFormPageState extends ConsumerState<HealthRecordFormPage> {
                   children: [
                     TextFormField(
                       controller: _textController,
+                      textInputAction: TextInputAction.next,
                       decoration: const InputDecoration(
                         labelText: '医院',
                         hintText: '如 安安宠医（万达店）',
@@ -452,6 +445,7 @@ class _HealthRecordFormPageState extends ConsumerState<HealthRecordFormPage> {
                     const SizedBox(height: 16),
                     TextFormField(
                       controller: _diagnosisController,
+                      textInputAction: TextInputAction.next,
                       decoration: const InputDecoration(
                         labelText: '诊断 / 结论',
                         hintText: '如 轻度肠胃炎',
@@ -459,16 +453,12 @@ class _HealthRecordFormPageState extends ConsumerState<HealthRecordFormPage> {
                       style: AppTheme.body(cs.onSurface),
                     ),
                     const SizedBox(height: 16),
-                    TextFormField(
+                    UnitInput(
                       controller: _costController,
-                      keyboardType:
-                          const TextInputType.numberWithOptions(decimal: true),
-                      decoration: const InputDecoration(
-                        labelText: '本次花费（元，可选）',
-                        hintText: '如 260',
-                        helperText: '填写后自动记入账本·医疗',
-                      ),
-                      style: AppTheme.body(cs.onSurface),
+                      label: '本次花费',
+                      hint: '如 260',
+                      currencyPrefix: '¥',
+                      helperText: '可选，填写后自动记入账本·医疗',
                     ),
                   ],
                 ),
@@ -502,23 +492,12 @@ class _HealthRecordFormPageState extends ConsumerState<HealthRecordFormPage> {
 
             FormSection(
               label: '日期',
-              child: InkWell(
-                onTap: _pickDate,
-                borderRadius: BorderRadius.circular(AppTheme.cardRadius - 6),
-                child: InputDecorator(
-                  decoration: InputDecoration(
-                    labelText: '记录日期',
-                    suffixIcon: Icon(PhosphorIconsDuotone.calendarBlank,
-                        size: 20, color: cs.primary),
-                  ),
-                  child: Text(
-                    '${_date.year}年${_date.month}月${_date.day}日',
-                    style: AppTheme.body(cs.onSurface).copyWith(
-                      fontWeight: FontWeight.w700,
-                      fontFeatures: const [FontFeature.tabularFigures()],
-                    ),
-                  ),
-                ),
+              child: FormDateField(
+                label: '记录日期',
+                value: _date,
+                firstDate: DateTime(2000),
+                lastDate: DateTime.now().add(const Duration(days: 1)),
+                onChanged: (d) => setState(() => _date = d),
               ),
             ),
             const SizedBox(height: 12),
@@ -531,6 +510,7 @@ class _HealthRecordFormPageState extends ConsumerState<HealthRecordFormPage> {
                   TextFormField(
                     controller: _notesController,
                     maxLines: 3,
+                    textInputAction: TextInputAction.newline,
                     decoration: const InputDecoration(
                       labelText: '备注（可选）',
                     ),

@@ -35,7 +35,7 @@ class AppDatabase extends _$AppDatabase {
       : super(executor ?? driftDatabase(name: 'chongji'));
 
   @override
-  int get schemaVersion => 6;
+  int get schemaVersion => 7;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -68,6 +68,12 @@ class AppDatabase extends _$AppDatabase {
             await m.addColumn(pets, pets.targetWeight);
             await m.createTable(medicationPlans);
             await m.createTable(medicationLogs);
+          }
+          if (from <= 6) {
+            // v7：时刻可见范围落库 + 社交层动态关联（撤回用）。
+            // addColumn 而非重建表：默认值 'family' 让老数据自动继承家庭可见。
+            await m.addColumn(moments, moments.visibility);
+            await m.addColumn(moments, moments.socialPostId);
           }
         },
       );
@@ -150,6 +156,8 @@ class AppDatabase extends _$AppDatabase {
         notes: r.notes,
         location: r.location,
         imagePaths: decodeList(r.imagePaths),
+        visibility: r.visibility,
+        socialPostId: r.socialPostId,
         createdAt: r.createdAt,
         updatedAt: r.updatedAt,
         deletedAt: r.deletedAt,
@@ -164,6 +172,8 @@ class AppDatabase extends _$AppDatabase {
         notes: Value(m.notes),
         location: Value(m.location),
         imagePaths: Value(jsonEncode(m.imagePaths)),
+        visibility: Value(m.visibility),
+        socialPostId: Value(m.socialPostId),
         createdAt: Value(m.createdAt),
         updatedAt: Value(m.updatedAt),
         deletedAt: Value(m.deletedAt),

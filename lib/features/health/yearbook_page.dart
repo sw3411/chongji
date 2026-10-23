@@ -7,6 +7,7 @@ import 'package:phosphor_flutter/phosphor_flutter.dart';
 
 import '../../app/providers.dart';
 import '../../app/theme.dart';
+import '../../core/utils/money.dart';
 import '../../domain/models/enums.dart';
 import '../../domain/models/moment.dart';
 import '../../domain/models/pet.dart';
@@ -36,25 +37,24 @@ class _YearbookPageState extends ConsumerState<YearbookPage> {
   Widget build(BuildContext context) {
     final p = context.palette;
     final pet = widget.pet;
-    final records = ref.watch(currentPetRecordsProvider)
+    final records = ref
+        .watch(currentPetRecordsProvider)
         .where((r) => r.date.year == year)
         .toList();
-    final moments = (ref.watch(allMomentsProvider).valueOrNull ??
-            const <Moment>[])
-        .where((m) => m.petId == pet.id && m.date.year == year)
-        .toList()
-      ..sort((a, b) => b.date.compareTo(a.date));
+    final moments =
+        (ref.watch(allMomentsProvider).valueOrNull ?? const <Moment>[])
+            .where((m) => m.petId == pet.id && m.date.year == year)
+            .toList()
+          ..sort((a, b) => b.date.compareTo(a.date));
     final expenses = (ref.watch(expensesProvider).valueOrNull ?? const [])
-        .where((e) =>
-            e.petId == pet.id &&
-            e.date.year == year &&
-            !e.isDeleted)
+        .where((e) => e.petId == pet.id && e.date.year == year && !e.isDeleted)
         .toList();
 
-    final weights = records
-        .where((r) => r.type == HealthRecordType.weight && r.value != null)
-        .toList()
-      ..sort((a, b) => a.date.compareTo(b.date));
+    final weights =
+        records
+            .where((r) => r.type == HealthRecordType.weight && r.value != null)
+            .toList()
+          ..sort((a, b) => a.date.compareTo(b.date));
     final firstW = weights.isEmpty ? null : weights.first.value!;
     final lastW = weights.isEmpty ? null : weights.last.value!;
     final spend = expenses.fold<int>(0, (s, e) => s + e.amount);
@@ -79,8 +79,10 @@ class _YearbookPageState extends ConsumerState<YearbookPage> {
           icon: const Icon(PhosphorIconsDuotone.share),
           onPressed: () async {
             HapticFeedback.mediumImpact();
-            await ShareCard.shareBoundary(_cardKey,
-                fileName: 'yearbook_${pet.name}_$year.png');
+            await ShareCard.shareBoundary(
+              _cardKey,
+              fileName: 'yearbook_${pet.name}_$year.png',
+            );
           },
         ),
       ],
@@ -97,22 +99,31 @@ class _YearbookPageState extends ConsumerState<YearbookPage> {
                 // 标题区（金色仪式）
                 Row(
                   children: [
-                    const Icon(PhosphorIconsDuotone.cake,
-                        size: 20, color: AppTheme.gold),
+                    const Icon(
+                      PhosphorIconsDuotone.cake,
+                      size: 20,
+                      color: AppTheme.gold,
+                    ),
                     const SizedBox(width: 8),
-                    Text('$year · ${pet.name}的一年',
-                        style: AppTheme.largeTitle(p.textPrimary, size: 24)),
+                    Text(
+                      '$year · ${pet.name}的一年',
+                      style: AppTheme.largeTitle(p.textPrimary, size: 24),
+                    ),
                   ],
                 ),
                 const SizedBox(height: 4),
-                Text('陪它走过 ${DateTime.now().year == year ? '正在进行的' : ''}$year',
-                    style: AppTheme.subhead(p.textSecondary)),
+                Text(
+                  '陪它走过 ${DateTime.now().year == year ? '正在进行的' : ''}$year',
+                  style: AppTheme.subhead(p.textSecondary),
+                ),
                 const SizedBox(height: 18),
 
                 // 大数字带
                 Container(
                   padding: const EdgeInsets.symmetric(
-                      horizontal: 16, vertical: 14),
+                    horizontal: 16,
+                    vertical: 14,
+                  ),
                   decoration: BoxDecoration(
                     color: AppTheme.gold.withValues(alpha: 0.10),
                     borderRadius: BorderRadius.circular(14),
@@ -122,7 +133,7 @@ class _YearbookPageState extends ConsumerState<YearbookPage> {
                       _stat(p, records.length.toString(), '条健康记录'),
                       _stat(p, moments.length.toString(), '个时刻'),
                       _stat(p, vaccines.toString(), '次疫苗'),
-                      _stat(p, '¥${(spend / 100).toStringAsFixed(0)}', '花费'),
+                      _stat(p, Money.format(spend), '花费'),
                     ],
                   ),
                 ),
@@ -142,9 +153,10 @@ class _YearbookPageState extends ConsumerState<YearbookPage> {
                   const Padding(
                     padding: EdgeInsets.only(top: 14),
                     child: SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: CircularProgressIndicator(strokeWidth: 2)),
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    ),
                   )
                 else if (_aiText != null) ...[
                   const SizedBox(height: 14),
@@ -154,8 +166,7 @@ class _YearbookPageState extends ConsumerState<YearbookPage> {
                     padding: const EdgeInsets.only(top: 12),
                     child: TextButton.icon(
                       onPressed: _generateAi,
-                      icon: const Icon(PhosphorIconsDuotone.sparkle,
-                          size: 16),
+                      icon: const Icon(PhosphorIconsDuotone.sparkle, size: 16),
                       label: const Text('让 AI 写一段年度总结'),
                     ),
                   ),
@@ -163,18 +174,23 @@ class _YearbookPageState extends ConsumerState<YearbookPage> {
                 // 照片墙
                 if (photoPaths.isNotEmpty) ...[
                   const SizedBox(height: 18),
-                  Text('这一年的高光时刻',
-                      style: AppTheme.label(p.textTertiary)),
+                  Text('这一年的高光时刻', style: AppTheme.label(p.textTertiary)),
                   const SizedBox(height: 8),
                   for (var row = 0; row < (photoPaths.length / 3).ceil(); row++)
                     Padding(
                       padding: const EdgeInsets.only(bottom: 4),
                       child: Row(
                         children: [
-                          for (var i = row * 3; i < (row + 1) * 3 && i < photoPaths.length; i++)
+                          for (
+                            var i = row * 3;
+                            i < (row + 1) * 3 && i < photoPaths.length;
+                            i++
+                          )
                             Expanded(
                               child: Padding(
-                                padding: const EdgeInsets.symmetric(horizontal: 2),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 2,
+                                ),
                                 child: ClipRRect(
                                   borderRadius: BorderRadius.circular(8),
                                   child: AspectRatio(
@@ -198,11 +214,16 @@ class _YearbookPageState extends ConsumerState<YearbookPage> {
                 const SizedBox(height: 18),
                 Row(
                   children: [
-                    const Icon(PhosphorIconsDuotone.pawPrint,
-                        size: 16, color: AppTheme.gold),
+                    const Icon(
+                      PhosphorIconsDuotone.pawPrint,
+                      size: 16,
+                      color: AppTheme.gold,
+                    ),
                     const SizedBox(width: 6),
-                    Text('宠迹 · $year 年度报告',
-                        style: AppTheme.captionSm(p.textTertiary)),
+                    Text(
+                      '宠迹 · $year 年度报告',
+                      style: AppTheme.captionSm(p.textTertiary),
+                    ),
                   ],
                 ),
               ],
@@ -216,19 +237,20 @@ class _YearbookPageState extends ConsumerState<YearbookPage> {
   String _deltaText(double firstW, double lastW) {
     final d = lastW - firstW;
     if ((d).abs() < 0.05) return '，稳稳的';
-    return d > 0 ? '，胖了 ${d.toStringAsFixed(1)}kg' : '，瘦了 ${(-d).toStringAsFixed(1)}kg';
+    return d > 0
+        ? '，胖了 ${d.toStringAsFixed(1)}kg'
+        : '，瘦了 ${(-d).toStringAsFixed(1)}kg';
   }
 
   Widget _stat(p, String value, String label) => Expanded(
-        child: Column(
-          children: [
-            Text(value,
-                style: AppTheme.bigNumber(p.textPrimary, size: 20)),
-            const SizedBox(height: 2),
-            Text(label, style: AppTheme.captionSm(p.textSecondary)),
-          ],
-        ),
-      );
+    child: Column(
+      children: [
+        Text(value, style: AppTheme.bigNumber(p.textPrimary, size: 20)),
+        const SizedBox(height: 2),
+        Text(label, style: AppTheme.captionSm(p.textSecondary)),
+      ],
+    ),
+  );
 
   Future<void> _generateAi() async {
     setState(() => _aiLoading = true);
@@ -236,7 +258,9 @@ class _YearbookPageState extends ConsumerState<YearbookPage> {
       final pet = widget.pet;
       final records = ref.read(currentPetRecordsProvider);
       final dues = buildDueItems(pet, records);
-      final text = await ref.read(aiServiceProvider).homeInsight(
+      final text = await ref
+          .read(aiServiceProvider)
+          .homeInsight(
             pet,
             records.where((r) => r.date.year == year).toList(),
             dues,

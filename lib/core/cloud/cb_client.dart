@@ -41,7 +41,8 @@ class CbException implements Exception {
 class CbDeviceId {
   CbDeviceId._();
   static const _storage = FlutterSecureStorage(
-      aOptions: AndroidOptions(encryptedSharedPreferences: true));
+    aOptions: AndroidOptions(encryptedSharedPreferences: true),
+  );
   static const _key = 'chongji.cb.deviceId';
   static String? _cached;
 
@@ -50,7 +51,8 @@ class CbDeviceId {
     var id = await _storage.read(key: _key);
     if (id == null || id.isEmpty) {
       final r = Random.secure();
-      id = 'dev-${List.generate(16, (_) => r.nextInt(16).toRadixString(16)).join()}';
+      id =
+          'dev-${List.generate(16, (_) => r.nextInt(16).toRadixString(16)).join()}';
       await _storage.write(key: _key, value: id);
     }
     _cached = id;
@@ -70,28 +72,41 @@ class CbClient {
   /// 单请求超时：弱网/网关挂起时保证 UI 能恢复（20s 后报可读错误）。
   static const _timeout = Duration(seconds: 20);
 
-  Future<http.Response> _hPost(Uri uri,
-          {Map<String, String>? headers, Object? body}) =>
-      _inner.post(uri, headers: headers, body: body).timeout(_timeout,
-          onTimeout: () => throw CbException('网络超时，请检查网络后重试'));
+  Future<http.Response> _hPost(
+    Uri uri, {
+    Map<String, String>? headers,
+    Object? body,
+  }) => _inner
+      .post(uri, headers: headers, body: body)
+      .timeout(_timeout, onTimeout: () => throw CbException('网络超时，请检查网络后重试'));
 
-  Future<http.Response> _hGet(Uri uri, {Map<String, String>? headers}) =>
-      _inner.get(uri, headers: headers).timeout(_timeout,
-          onTimeout: () => throw CbException('网络超时，请检查网络后重试'));
+  Future<http.Response> _hGet(Uri uri, {Map<String, String>? headers}) => _inner
+      .get(uri, headers: headers)
+      .timeout(_timeout, onTimeout: () => throw CbException('网络超时，请检查网络后重试'));
 
-  Future<http.Response> _hPut(Uri uri,
-          {Map<String, String>? headers, Object? body}) =>
-      _inner.put(uri, headers: headers, body: body).timeout(_timeout,
-          onTimeout: () => throw CbException('网络超时，请检查网络后重试'));
+  Future<http.Response> _hPut(
+    Uri uri, {
+    Map<String, String>? headers,
+    Object? body,
+  }) => _inner
+      .put(uri, headers: headers, body: body)
+      .timeout(_timeout, onTimeout: () => throw CbException('网络超时，请检查网络后重试'));
 
-  Future<http.Response> _hPatch(Uri uri,
-          {Map<String, String>? headers, Object? body}) =>
-      _inner.patch(uri, headers: headers, body: body).timeout(_timeout,
-          onTimeout: () => throw CbException('网络超时，请检查网络后重试'));
+  Future<http.Response> _hPatch(
+    Uri uri, {
+    Map<String, String>? headers,
+    Object? body,
+  }) => _inner
+      .patch(uri, headers: headers, body: body)
+      .timeout(_timeout, onTimeout: () => throw CbException('网络超时，请检查网络后重试'));
 
   Future<http.Response> _hDelete(Uri uri, {Map<String, String>? headers}) =>
-      _inner.delete(uri, headers: headers).timeout(_timeout,
-          onTimeout: () => throw CbException('网络超时，请检查网络后重试'));
+      _inner
+          .delete(uri, headers: headers)
+          .timeout(
+            _timeout,
+            onTimeout: () => throw CbException('网络超时，请检查网络后重试'),
+          );
 
   /// SocketException → 友好文案（无网/DNS 劫持/代理拦截统一提示）。
   static T guardNet<T>(Object e) {
@@ -109,6 +124,14 @@ class CbClient {
   DateTime _expiry = DateTime.fromMillisecondsSinceEpoch(0);
   String? _sub; // 用户唯一 ID
 
+  /// 冷启动「恢复上次会话」的 Future（幂等缓存）。
+  /// 必须在任何会发请求的入口前完成，否则恢复还没跑完就先匿名登录、
+  /// 把手机号身份顶掉（表现为"登录态时有时无"）。
+  Future<void>? _restoring;
+
+  /// 冷启动恢复会话（幂等）。main/provider 只负责点火，真正等在这里。
+  Future<void> restoreOnce() => _restoring ??= restoreSession();
+
   /// 会话过期回调（登录页监听后引导重登）。
   void Function()? onSessionExpired;
 
@@ -116,7 +139,8 @@ class CbClient {
   bool get isLoggedIn => _accessToken != null;
 
   static const _storage = FlutterSecureStorage(
-      aOptions: AndroidOptions(encryptedSharedPreferences: true));
+    aOptions: AndroidOptions(encryptedSharedPreferences: true),
+  );
   static const _kAccess = 'chongji.cb.access';
   static const _kRefresh = 'chongji.cb.refresh';
   static const _kExpiry = 'chongji.cb.expiry';
@@ -141,7 +165,9 @@ class CbClient {
     _accessToken = a;
     _refreshToken = r;
     _sub = s;
-    _expiry = e != null ? DateTime.tryParse(e) ?? DateTime.now() : DateTime.now();
+    _expiry = e != null
+        ? DateTime.tryParse(e) ?? DateTime.now()
+        : DateTime.now();
     return true;
   }
 
@@ -161,7 +187,9 @@ class CbClient {
     _refreshToken = json['refresh_token'] as String? ?? _refreshToken;
     _sub = json['sub'] as String? ?? _sub;
     final expiresIn = json['expires_in'];
-    final secs = expiresIn is int ? expiresIn : int.tryParse('$expiresIn') ?? 7200;
+    final secs = expiresIn is int
+        ? expiresIn
+        : int.tryParse('$expiresIn') ?? 7200;
     // 提前 5 分钟视为过期，避免边界请求 401。
     _expiry = DateTime.now().add(Duration(seconds: max(0, secs - 300)));
   }
@@ -172,8 +200,10 @@ class CbClient {
   /// 注意：认证类接口（登录/验证码）本身无 token，走 [_postAnon] 裸通道，
   /// 不能用 [_post]（它会先 _ensureToken → 未登录时死锁）。
   Future<void> signInAnonymously() async {
-    final resp = await _postAnon('/auth/v1/signin/anonymously',
-        headers: {'x-device-id': await CbDeviceId.get()});
+    final resp = await _postAnon(
+      '/auth/v1/signin/anonymously',
+      headers: {'x-device-id': await CbDeviceId.get()},
+    );
     _applyTokenResponse(resp);
     await saveSession();
   }
@@ -181,6 +211,7 @@ class CbClient {
   /// 确保会话可用：未登录→匿名登录；token 过期→先试 refresh，失败→重匿名。
   /// （匿名身份无需保留——设备号稳定，且过期 token 会让后续 REST 全 401。）
   Future<void> ensureSession() async {
+    await restoreOnce(); // 先等冷启动恢复，别把已登录身份匿名化
     if (_accessToken != null && DateTime.now().isBefore(_expiry)) return;
     if (await _refresh()) return;
     await signInAnonymously();
@@ -191,10 +222,13 @@ class CbClient {
   /// 返回 `verification_id`——校验验证码时必须回传（服务端据此定位本次
   /// 验证会话），UI 层需暂存到提交时。
   Future<String> sendSmsCode(String phone) async {
-    final resp = await _postAnon('/auth/v1/verification', body: {
-      'target': 'ANY',
-      'phone_number': phone.startsWith('+') ? phone : '+86 $phone',
-    });
+    final resp = await _postAnon(
+      '/auth/v1/verification',
+      body: {
+        'target': 'ANY',
+        'phone_number': phone.startsWith('+') ? phone : '+86 $phone',
+      },
+    );
     final id = resp['verification_id'] as String?;
     if (id == null || id.isEmpty) {
       throw CbException(resp['message'] as String? ?? '验证码发送失败');
@@ -208,10 +242,10 @@ class CbClient {
   /// 服务端按 id 定位验证会话，不认手机号。
   Future<String> _verifyCode(String verificationId, String code) async {
     try {
-      final resp = await _postAnon('/auth/v1/verification/verify', body: {
-        'verification_id': verificationId,
-        'verification_code': code,
-      });
+      final resp = await _postAnon(
+        '/auth/v1/verification/verify',
+        body: {'verification_id': verificationId, 'verification_code': code},
+      );
       final t = resp['verification_token'] as String?;
       if (t == null || t.isEmpty) throw CbException('验证码校验失败');
       return t;
@@ -227,33 +261,42 @@ class CbClient {
   ///
   /// [phone] 是 11 位裸号（signup 必填；signin 可不带但一并校验格式）。
   Future<void> signInWithPhoneCode(
-      String verificationId, String code, String phone) async {
+    String verificationId,
+    String code,
+    String phone,
+  ) async {
     final phoneArg = phone.startsWith('+') ? phone : '+86 $phone';
     final vt = await _verifyCode(verificationId, code);
     try {
-      final resp = await _postAnon('/auth/v1/signin',
-          body: {'verification_token': vt});
+      final resp = await _postAnon(
+        '/auth/v1/signin',
+        body: {'verification_token': vt},
+      );
       _applyTokenResponse(resp);
       await saveSession();
     } on CbException catch (e) {
       // signin 只认已注册用户；首次手机号使用需走 signup（注册+登录一体）。
-      final notExist = (e.code ?? '').contains('not exist') ||
+      final notExist =
+          (e.code ?? '').contains('not exist') ||
           e.message.contains('not exist') ||
-          e.message.contains('用户不存在') || e.message.contains('账号不存在');
+          e.message.contains('用户不存在') ||
+          e.message.contains('账号不存在');
       if (!notExist) rethrow;
       try {
         // signup 必须带 phone_number（服务端校验：email or phone can not be empty）。
-        final resp = await _postAnon('/auth/v1/signup', body: {
-          'phone_number': phoneArg,
-          'verification_token': vt,
-        });
+        final resp = await _postAnon(
+          '/auth/v1/signup',
+          body: {'phone_number': phoneArg, 'verification_token': vt},
+        );
         _applyTokenResponse(resp);
         await saveSession();
       } on CbException catch (e2) {
         // 竞态兜底：signup 说已注册 → 回 signin 再试一次。
         if (e2.message.contains('已注册') || e2.message.contains('already')) {
-          final resp = await _postAnon('/auth/v1/signin',
-              body: {'verification_token': vt});
+          final resp = await _postAnon(
+            '/auth/v1/signin',
+            body: {'verification_token': vt},
+          );
           _applyTokenResponse(resp);
           await saveSession();
         } else {
@@ -311,8 +354,11 @@ class CbClient {
     }
   }
 
-  Future<Map<String, dynamic>> _post(String path,
-      {Map<String, String>? headers, Object? body}) async {
+  Future<Map<String, dynamic>> _post(
+    String path, {
+    Map<String, String>? headers,
+    Object? body,
+  }) async {
     final token = await _ensureToken();
     final resp = await _hPost(
       Uri.parse('${CloudBaseConfig.gateway}$path'),
@@ -328,8 +374,11 @@ class CbClient {
 
   /// 匿名通道：认证类接口（登录/发验证码/校验）专用——无 Authorization 头。
   /// 这些接口在拿到 token 之前调用，天然不能携带 token。
-  Future<Map<String, dynamic>> _postAnon(String path,
-      {Map<String, String>? headers, Object? body}) async {
+  Future<Map<String, dynamic>> _postAnon(
+    String path, {
+    Map<String, String>? headers,
+    Object? body,
+  }) async {
     final resp = await _hPost(
       Uri.parse('${CloudBaseConfig.gateway}$path'),
       headers: {
@@ -341,8 +390,10 @@ class CbClient {
     return _decode(resp, path: path);
   }
 
-  Future<Map<String, dynamic>> _get(String path,
-      {Map<String, String>? headers}) async {
+  Future<Map<String, dynamic>> _get(
+    String path, {
+    Map<String, String>? headers,
+  }) async {
     final token = await _ensureToken();
     final resp = await _hGet(
       Uri.parse('${CloudBaseConfig.gateway}$path'),
@@ -361,20 +412,23 @@ class CbClient {
     }
     Map<String, dynamic> json;
     try {
-      json = jsonDecode(resp.body.isEmpty ? '{}' : resp.body)
-          as Map<String, dynamic>;
+      json =
+          jsonDecode(resp.body.isEmpty ? '{}' : resp.body)
+              as Map<String, dynamic>;
     } catch (_) {
       // 非 JSON body（网关 404 页面/代理拦截页）：带上路径与状态码便于定位。
       final preview = resp.body.length > 60
           ? '${resp.body.substring(0, 60)}…'
           : resp.body;
       throw CbException(
-          '服务异常（${resp.statusCode}${path == null ? '' : ' · $path'}）'
-          '${preview.isEmpty ? '' : '：$preview'}');
+        '服务异常（${resp.statusCode}${path == null ? '' : ' · $path'}）'
+        '${preview.isEmpty ? '' : '：$preview'}',
+      );
     }
     if (resp.statusCode >= 400) {
       final code = json['code'] as String?;
-      final raw = (json['message'] ?? json['error_description'] ?? '') as String;
+      final raw =
+          (json['message'] ?? json['error_description'] ?? '') as String;
       throw CbException(
         _friendlyMsg(code, raw, status: resp.statusCode),
         code: code,
@@ -418,27 +472,34 @@ class CbClient {
     String filter, {
     String select = '*',
     int limit = 20,
+    int offset = 0,
     String? order,
   }) async {
     final token = await _ensureToken();
-    // 解析 filter 为参数 map（& 分隔，每段 col=op.value）。
     // 统一严格编码（见 _encQuery）：select/order/filter 全走同一路径。
+    //
+    // ⚠️ 回归教训：这里曾经写成 `select=${Uri.encodeQueryComponent(select)}`，
+    // 而整个串又会进 _encQuery 编第二次——`id,owner_sub` 变成 `id%252Cowner_sub`，
+    // PostgREST 解一次码拿到 `id%2Cowner_sub` 当列名，直接 400
+    // "failed to parse select parameter"。凡显式传 select 的查询（社交层全部读路径）
+    // 全挂，而家庭链路因为用默认 '*' 恰好没暴露。**只编码一次**，不要预编码。
     final q = _encQuery(
-        'select=${Uri.encodeQueryComponent(select).replaceAll('+', '%20')}'
-        '&limit=$limit'
-        '${filter.isEmpty ? '' : '&$filter'}'
-        '${(order == null || order.isEmpty) ? '' : '&order=$order'}');
-    final uri = Uri.parse(
-        '${CloudBaseConfig.gateway}/v1/rdb/rest/$table?$q');
-    final resp = await _hGet(uri, headers: {
-      'Authorization': 'Bearer $token',
-    });
+      'select=$select'
+      '&limit=$limit'
+      '${offset > 0 ? '&offset=$offset' : ''}'
+      '${filter.isEmpty ? '' : '&$filter'}'
+      '${(order == null || order.isEmpty) ? '' : '&order=$order'}',
+    );
+    final uri = Uri.parse('${CloudBaseConfig.gateway}/v1/rdb/rest/$table?$q');
+    final resp = await _hGet(uri, headers: {'Authorization': 'Bearer $token'});
     if (resp.statusCode == 401) {
       onSessionExpired?.call();
       throw CbException('登录已过期，请重新登录', code: 'unauthorized');
     }
     if (resp.statusCode >= 400) {
-      throw CbException('查询失败（${resp.statusCode}）');
+      // 带上服务端 message（此前只会得到"查询失败（400）"，没法定位）。
+      final msg = _tryMessage(resp.body) ?? '查询失败（${resp.statusCode}）';
+      throw CbException(msg);
     }
     final list = jsonDecode(resp.body.isEmpty ? '[]' : resp.body);
     return (list is List ? list : const [])
@@ -482,16 +543,24 @@ class CbClient {
   }
 
   /// 按 where 条件更新列（如 `code=eq.xxx` 或 `id=eq.yyy`）。
-  Future<void> pgUpdateWhere(String table, String where,
-      Map<String, dynamic> fields) async {
+  ///
+  /// 返回受影响行数（服务端 `Content-Range` 的 total；拿不到时 -1）。
+  /// 调用方可据此做乐观锁（0 行 = 条件不匹配，被别人改过）。
+  Future<int> pgUpdateWhere(
+    String table,
+    String where,
+    Map<String, dynamic> fields,
+  ) async {
     final token = await _ensureToken();
     // 统一严格编码（同 pgQuery）。
     final resp = await _hPatch(
       Uri.parse(
-          '${CloudBaseConfig.gateway}/v1/rdb/rest/$table?${_encQuery(where)}'),
+        '${CloudBaseConfig.gateway}/v1/rdb/rest/$table?${_encQuery(where)}',
+      ),
       headers: {
         'Content-Type': 'application/json',
         'Authorization': 'Bearer $token',
+        'Prefer': 'count=exact',
       },
       body: jsonEncode(_pgToDb(fields)),
     );
@@ -503,45 +572,80 @@ class CbClient {
       final msg = _tryMessage(resp.body) ?? '更新失败（${resp.statusCode}）';
       throw CbException(msg);
     }
+    return _affectedRows(resp);
   }
 
   /// 按 code 列更新（families/keyrings 等以 code 为主键的表）。
-  Future<void> pgUpdateByCode(
-          String table, String code, Map<String, dynamic> fields) =>
-      pgUpdateWhere(table, 'code=eq.$code', fields);
+  Future<int> pgUpdateByCode(
+    String table,
+    String code,
+    Map<String, dynamic> fields,
+  ) => pgUpdateWhere(table, 'code=eq.$code', fields);
 
   /// 按 where 条件删除（如 `moment_id=eq.xxx&liker_sub=eq.yyy`）。
-  Future<void> pgDeleteWhere(String table, String where) async {
+  /// 返回受影响行数（-1 = 服务端没给）。
+  Future<int> pgDeleteWhere(String table, String where) async {
     final token = await _ensureToken();
     // 统一严格编码（同 pgQuery）。
     final resp = await _hDelete(
       Uri.parse(
-          '${CloudBaseConfig.gateway}/v1/rdb/rest/$table?${_encQuery(where)}'),
-      headers: {'Authorization': 'Bearer $token'},
+        '${CloudBaseConfig.gateway}/v1/rdb/rest/$table?${_encQuery(where)}',
+      ),
+      headers: {
+        'Authorization': 'Bearer $token',
+        'Prefer': 'count=exact',
+      },
     );
-    if (resp.statusCode >= 400) {
-      throw CbException('删除失败（${resp.statusCode}）');
+    if (resp.statusCode == 401) {
+      onSessionExpired?.call();
+      throw CbException('登录已过期，请重新登录', code: 'unauthorized');
     }
+    if (resp.statusCode >= 400) {
+      final msg = _tryMessage(resp.body) ?? '删除失败（${resp.statusCode}）';
+      throw CbException(msg);
+    }
+    return _affectedRows(resp);
   }
 
   /// 按 code 删除行。
-  Future<void> pgDeleteByCode(String table, String code) async {
+  Future<int> pgDeleteByCode(String table, String code) async {
     final token = await _ensureToken();
+    // 统一走 _encQuery（此前用 Uri.replace(queryParameters:) 是这条铁律的
+    // 唯一漏网分支，遇空格/加号会与其它 CRUD 行为不一致）。
     final resp = await _hDelete(
-      Uri.parse('${CloudBaseConfig.gateway}/v1/rdb/rest/$table')
-          .replace(queryParameters: {'code': 'eq.$code'}),
-      headers: {'Authorization': 'Bearer $token'},
+      Uri.parse(
+        '${CloudBaseConfig.gateway}/v1/rdb/rest/$table'
+        '?${_encQuery('code=eq.$code')}',
+      ),
+      headers: {
+        'Authorization': 'Bearer $token',
+        'Prefer': 'count=exact',
+      },
     );
-    if (resp.statusCode >= 400) {
-      throw CbException('删除失败（${resp.statusCode}）');
+    if (resp.statusCode == 401) {
+      onSessionExpired?.call();
+      throw CbException('登录已过期，请重新登录', code: 'unauthorized');
     }
+    if (resp.statusCode >= 400) {
+      final msg = _tryMessage(resp.body) ?? '删除失败（${resp.statusCode}）';
+      throw CbException(msg);
+    }
+    return _affectedRows(resp);
+  }
+
+  /// 解析 `Content-Range: 0-2/5` 或 `*/0` 的 total；拿不到返回 -1。
+  static int _affectedRows(http.Response resp) {
+    final cr = resp.headers['content-range'];
+    if (cr == null || cr.isEmpty) return -1;
+    final slash = cr.lastIndexOf('/');
+    if (slash < 0) return -1;
+    return int.tryParse(cr.substring(slash + 1)) ?? -1;
   }
 
   /// where 过滤串 → 严格编码 query（空格=%20、加号=%2B；实测规则见 enc 注释）。
   /// pgQuery/pgUpdateWhere/pgDeleteWhere 三处共用，杜绝编码路径分叉。
   static String _encQuery(String where) {
-    String enc(String v) =>
-        Uri.encodeQueryComponent(v).replaceAll('+', '%20');
+    String enc(String v) => Uri.encodeQueryComponent(v).replaceAll('+', '%20');
     final parts = <String>[];
     for (final seg in where.split('&')) {
       if (seg.isEmpty) continue;
@@ -564,7 +668,12 @@ class CbClient {
       final key = k
           .split('_')
           .asMap()
-          .map((i, part) => MapEntry(i, i == 0 ? part : '${part[0].toUpperCase()}${part.substring(1)}'))
+          .map(
+            (i, part) => MapEntry(
+              i,
+              i == 0 ? part : '${part[0].toUpperCase()}${part.substring(1)}',
+            ),
+          )
           .values
           .join();
       out[key] = (v is String && v.startsWith(r'\x')) ? _pgByteaToB64(v) : v;
@@ -587,7 +696,9 @@ class CbClient {
     final out = <String, dynamic>{};
     app.forEach((k, v) {
       final key = k.replaceAllMapped(
-          RegExp(r'[A-Z]'), (m) => '_${m.group(0)!.toLowerCase()}');
+        RegExp(r'[A-Z]'),
+        (m) => '_${m.group(0)!.toLowerCase()}',
+      );
       out[key] = v;
     });
     return out;
@@ -608,17 +719,20 @@ class CbClient {
     final token = await _ensureToken();
     // 1) 取上传信息。
     final infoResp = await _hPost(
-      Uri.parse('${CloudBaseConfig.gateway}/v1/storages/get-objects-upload-info'),
+      Uri.parse(
+        '${CloudBaseConfig.gateway}/v1/storages/get-objects-upload-info',
+      ),
       headers: {
         'Content-Type': 'application/json',
         'Authorization': 'Bearer $token',
       },
       body: jsonEncode([
-        {'objectId': objectId}
+        {'objectId': objectId},
       ]),
     );
     final arr = _decode(infoResp);
-    final list = (arr as dynamic)['data'] as List<dynamic>? ??
+    final list =
+        (arr as dynamic)['data'] as List<dynamic>? ??
         arr['list'] as List<dynamic>? ??
         const [];
     if (list.isEmpty) throw CbException('获取上传凭证失败');
@@ -647,17 +761,19 @@ class CbClient {
     final token = await _ensureToken();
     final resp = await _hPost(
       Uri.parse(
-          '${CloudBaseConfig.gateway}/v1/storages/get-objects-download-info'),
+        '${CloudBaseConfig.gateway}/v1/storages/get-objects-download-info',
+      ),
       headers: {
         'Content-Type': 'application/json',
         'Authorization': 'Bearer $token',
       },
       body: jsonEncode([
-        {'objectId': objectId}
+        {'objectId': objectId},
       ]),
     );
     final arr = _decode(resp);
-    final list = (arr as dynamic)['data'] as List<dynamic>? ??
+    final list =
+        (arr as dynamic)['data'] as List<dynamic>? ??
         arr['list'] as List<dynamic>? ??
         const [];
     if (list.isEmpty) return null;

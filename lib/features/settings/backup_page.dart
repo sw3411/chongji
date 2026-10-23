@@ -141,7 +141,8 @@ class _BackupPageState extends ConsumerState<BackupPage> {
                         const SizedBox(height: 6),
                         Text(
                           lastBackup == null
-                              ? '还没备份过。备份包含全部记录、设置与照片，建议每月一次。'
+                              ? '还没备份过。备份包含宠物、健康记录、时刻、账本、饮食、'
+                                  '用药计划与打卡、AI 会话、设置与全部照片，建议每月一次。'
                               : '上次备份：${Fmt.dateTime(lastBackup)}',
                           style: AppTheme.footnote(cs.onSurfaceVariant),
                         ),
@@ -232,7 +233,8 @@ class _BackupPageState extends ConsumerState<BackupPage> {
                 ),
                 const SizedBox(height: 16),
                 Text(
-                  '说明：备份不包含 AI API Key（安全考虑），恢复后请在 AI 设置中重新填写。',
+                  '说明：备份不包含 AI API Key、家庭密码、家庭云绑定与密钥（安全考虑）。'
+                  '恢复后请重新填写 AI 配置；家庭同步请在新设备上用配对码重新加入。',
                   style: AppTheme.caption(cs.onSurfaceVariant),
                 ),
               ],

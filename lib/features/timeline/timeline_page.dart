@@ -316,10 +316,15 @@ class _LoadMoreCell extends StatelessWidget {
   }
 }
 
-/// 瀑布流单卡：封面图随内容自然高度（单列大图流）。
 /// 已播放入场动画的时刻 id（滚动回收重建时不重播）。
+/// 上界 [_entranceCacheLimit]：集合只增不清会随浏览时长无限增长，
+/// 超限时整体清空，极端情况下滚动回旧卡会重播一次入场动画（可接受）。
 final _entrancePlayed = <String>{};
 
+/// [_entrancePlayed] 的容量上界。
+const _entranceCacheLimit = 200;
+
+/// 瀑布流单卡：封面图随内容自然高度（单列大图流）。
 class _MomentCell extends StatefulWidget {
   const _MomentCell({
     required this.moment,
@@ -347,6 +352,9 @@ class _MomentCellState extends State<_MomentCell> {
     if (_entrancePlayed.contains(id)) {
       _shown = true; // 滚动回来的旧项：直接就位不重播。
     } else {
+      if (_entrancePlayed.length >= _entranceCacheLimit) {
+        _entrancePlayed.clear(); // 到上界整体清空，避免无限增长。
+      }
       _entrancePlayed.add(id);
       Future.delayed(
           Duration(milliseconds: 45 * widget.entranceIndex.clamp(0, 7)), () {

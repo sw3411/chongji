@@ -8,7 +8,6 @@ import '../../app/image_store.dart';
 import '../../app/providers.dart';
 import '../../app/theme.dart';
 import '../../core/notifications/notification_service.dart';
-import '../../domain/models/enums.dart';
 import '../../domain/models/health_record.dart';
 import '../../domain/models/pet.dart';
 import '../../domain/services/health_calculator.dart';
@@ -60,12 +59,8 @@ class PetDetailPage extends ConsumerWidget {
         children: [
           Row(
             children: [
-              PetAvatar(
-                path: p0.avatarPath,
-                speciesIcon:
-                    p0.species == PetSpecies.cat ? PhosphorIconsDuotone.pawPrint : PhosphorIconsDuotone.pawPrint,
-                size: 84,
-              ),
+              // 无头像时统一用爪印占位（PetAvatar 的默认 speciesIcon）。
+              PetAvatar(path: p0.avatarPath, size: 84),
               const SizedBox(width: 18),
               Expanded(
                 child: Column(

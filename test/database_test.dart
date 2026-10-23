@@ -192,4 +192,30 @@ void main() {
       ['/local/images/abc.jpg', '/local/images/zzz.png', 'nope'],
     );
   });
+
+  test('编辑记录不覆盖 createdAt（回归：表单每次保存都传 now）', () async {
+    final created = DateTime(2026, 3, 1, 9);
+    await health.upsert(HealthRecord(
+      id: 'hr-1',
+      petId: 'pet-1',
+      type: HealthRecordType.weight,
+      date: DateTime(2026, 3, 1),
+      value: 5.2,
+      createdAt: created,
+      updatedAt: created,
+    ));
+    final first = await health.getById('hr-1');
+    expect(first!.createdAt, created);
+
+    // 模拟表单：id 已存在，但仍把 createdAt/updatedAt 都写成当前时间。
+    await health.upsert(first.copyWith(
+      value: 5.4,
+      createdAt: DateTime.now(),
+      updatedAt: DateTime.now(),
+    ));
+    final second = await health.getById('hr-1');
+    expect(second!.createdAt, created, reason: 'createdAt 应保留库内值');
+    expect(second.value, 5.4);
+    expect(second.updatedAt.isAfter(created), isTrue);
+  });
 }

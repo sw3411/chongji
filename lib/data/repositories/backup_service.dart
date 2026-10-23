@@ -6,21 +6,30 @@ import 'package:share_plus/share_plus.dart';
 
 import '../../app/image_store.dart';
 import '../../core/constants/app_info.dart';
+import '../../domain/models/chat_session.dart';
 import '../../domain/models/diet_profile.dart';
 import '../../domain/models/expense.dart';
 import '../../domain/models/health_record.dart';
 import '../../domain/models/meal_plan.dart';
+import '../../domain/models/medication.dart';
 import '../../domain/models/moment.dart';
 import '../../domain/models/pet.dart';
 import '../db/app_database.dart';
+import 'chat_session_repository.dart';
 import 'diet_repository.dart';
 import 'expense_repository.dart';
 import 'health_record_repository.dart';
+import 'medication_repository.dart';
 import 'moment_repository.dart';
 import 'pet_repository.dart';
 import 'settings_repository.dart';
 
 /// 备份恢复：单文件 JSON（含图片 base64），恢复前自动写回滚备份。
+///
+/// 覆盖范围（v2）：宠物/健康记录/时刻/账本/饮食偏好/喂食计划 +
+/// 用药计划与打卡 + AI 会话 + 设置（剔除设备本地敏感键）+ 图片。
+/// **不包含**：AI API Key（在系统钥匙串）、家庭密码本机记忆、家庭云绑定
+/// 与 dataKey（换机后需用配对码重新加入家庭）、设备身份。
 class BackupService {
   BackupService(
     this._db,
@@ -30,6 +39,8 @@ class BackupService {
     this._expenses,
     this._diet,
     this._settings,
+    this._medication,
+    this._chat,
   );
 
   final AppDatabase _db;
@@ -39,6 +50,18 @@ class BackupService {
   final ExpenseRepository _expenses;
   final DietRepository _diet;
   final SettingsRepository _settings;
+  final MedicationRepository _medication;
+  final ChatSessionRepository _chat;
+
+  /// 设备本地敏感键：**既不导出也不导入**。
+  /// - `familyPass`：家庭密码本机记忆（导出会把家庭密码写进可外发 JSON）
+  /// - `deviceIdentity`：设备身份（跨设备恢复后两台机同 id，家庭成员去重/
+  ///   删除对齐会错乱）
+  /// AI API Key 本身不在 settings 里（只存钥匙串），无需处理。
+  static const sensitiveSettingKeys = <String>{
+    'familyPass',
+    'deviceIdentity',
+  };
 
   /// 校验备份文件。返回错误信息，合法返回 null。
   String? validate(Map<String, dynamic> data) {
@@ -49,13 +72,17 @@ class BackupService {
     return null;
   }
 
-  Future<Map<String, dynamic>> _collect() async {
+  /// 组装完整备份 payload（导出与「恢复前回滚备份」共用；单测直接调用）。
+  Future<Map<String, dynamic>> buildPayload() async {
     final petRows = await _db.select(_db.pets).get();
     final healthRows = await _db.select(_db.healthRecords).get();
     final momentRows = await _db.select(_db.moments).get();
     final expenseRows = await _db.select(_db.expenses).get();
     final dietRows = await _db.select(_db.dietProfiles).get();
     final planRows = await _db.select(_db.mealPlans).get();
+    final medPlanRows = await _db.select(_db.medicationPlans).get();
+    final medLogRows = await _db.select(_db.medicationLogs).get();
+    final chatRows = await _db.select(_db.chatSessions).get();
 
     final images = <String, String>{};
     void collect(List<String> paths) {
@@ -85,6 +112,9 @@ class BackupService {
       collect(AppDatabase.decodeList(row.imagePaths));
     }
 
+    final settings = await _settings.exportAll()
+      ..removeWhere((k, _) => sensitiveSettingKeys.contains(k));
+
     return {
       'app': AppInfo.appName,
       'format': AppInfo.backupFormat,
@@ -100,14 +130,22 @@ class BackupService {
           dietRows.map((r) => AppDatabase.toDietProfile(r).toJson()).toList(),
       'mealPlans':
           planRows.map((r) => AppDatabase.toMealPlan(r).toJson()).toList(),
-      'settings': await _settings.exportAll(),
+      'medicationPlans':
+          medPlanRows.map((r) => MedicationPlan.fromRow(r).toJson()).toList(),
+      'medicationLogs':
+          medLogRows.map((r) => MedicationLog.fromRow(r).toJson()).toList(),
+      'chatSessions': chatRows
+          .map(AppDatabase.toChatSession)
+          .map((s) => s.toJson())
+          .toList(),
+      'settings': settings,
       'images': images,
     };
   }
 
   /// 导出到临时目录并拉起系统分享。返回备份文件路径。
   Future<String> export() async {
-    final data = await _collect();
+    final data = await buildPayload();
     final dir = Directory.systemTemp;
     final name =
         'chongji-backup-${DateTime.now().millisecondsSinceEpoch}.json';
@@ -129,7 +167,7 @@ class BackupService {
     String? rollbackPath;
     if (overwrite) {
       try {
-        final current = await _collect();
+        final current = await buildPayload();
         final file = File(p.join(Directory.systemTemp.path,
             'chongji-rollback-${DateTime.now().millisecondsSinceEpoch}.json'));
         await file.writeAsString(jsonEncode(current));
@@ -149,6 +187,9 @@ class BackupService {
         await _db.delete(_db.expenses).go();
         await _db.delete(_db.dietProfiles).go();
         await _db.delete(_db.mealPlans).go();
+        await _db.delete(_db.medicationLogs).go();
+        await _db.delete(_db.medicationPlans).go();
+        await _db.delete(_db.chatSessions).go();
       }
 
       for (final raw in data['pets'] as List<dynamic>? ?? const []) {
@@ -181,11 +222,39 @@ class BackupService {
       for (final raw in data['mealPlans'] as List<dynamic>? ?? const []) {
         await _diet.savePlan(MealPlan.fromJson(raw as Map<String, dynamic>));
       }
+      // v2 起的集合：旧备份没有这些键 → 空列表跳过；用药计划先于打卡。
+      for (final raw in data['medicationPlans'] as List<dynamic>? ?? const []) {
+        await _medication
+            .upsert(MedicationPlan.fromJson(raw as Map<String, dynamic>));
+      }
+      for (final raw in data['medicationLogs'] as List<dynamic>? ?? const []) {
+        await _medication
+            .upsertLog(MedicationLog.fromJson(raw as Map<String, dynamic>));
+      }
+      for (final raw in data['chatSessions'] as List<dynamic>? ?? const []) {
+        await _chat.upsert(ChatSession.fromJson(raw as Map<String, dynamic>));
+      }
       final settings = data['settings'] as Map<String, dynamic>?;
       if (settings != null) {
-        await _settings.importAll(
-            settings.map((k, v) => MapEntry(k, v.toString())),
-            overwrite: overwrite);
+        // 覆盖恢复会先清空 settings：本机的设备身份/家庭密码必须先留住，
+        // 否则恢复完这台手机就"换了个人"，家庭同步与成员列表都会错乱。
+        final localOnly = <String, String>{};
+        if (overwrite) {
+          final current = await _settings.exportAll();
+          for (final key in sensitiveSettingKeys) {
+            final v = current[key];
+            if (v != null) localOnly[key] = v;
+          }
+        }
+        final clean = <String, String>{
+          for (final e in settings.entries)
+            if (!sensitiveSettingKeys.contains(e.key))
+              e.key: '${e.value}',
+        };
+        await _settings.importAll(clean, overwrite: overwrite);
+        for (final e in localOnly.entries) {
+          await _settings.set(e.key, e.value);
+        }
       }
     });
     return rollbackPath;

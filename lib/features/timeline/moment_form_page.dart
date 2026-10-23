@@ -33,6 +33,7 @@ class _MomentFormPageState extends ConsumerState<MomentFormPage> {
   int _snapImages = 0;
 
   String _visibility = 'family'; // family/friends/public/private
+  String? _socialPostId; // 已发布的社交动态 id（撤回用）
   MomentType _type = MomentType.custom;
   DateTime _date = DateTime.now();
   List<String> _imagePaths = [];
@@ -41,6 +42,9 @@ class _MomentFormPageState extends ConsumerState<MomentFormPage> {
   bool _saving = false;
 
   bool get _isEdit => widget.existingId != null;
+
+  /// 朋友 / 全网可见才进入社交明文层；家庭 / 仅自己绝不出家庭加密层。
+  bool get _wantsSocial => _visibility == 'friends' || _visibility == 'public';
 
   @override
   void initState() {
@@ -59,6 +63,11 @@ class _MomentFormPageState extends ConsumerState<MomentFormPage> {
   static IconData _momentIcon(MomentType t) =>
       _momentIcons[t] ?? PhosphorIconsDuotone.camera;
 
+  static String _safeVisibility(String v) =>
+      const {'family', 'friends', 'public', 'private'}.contains(v)
+          ? v
+          : 'family';
+
   Future<void> _load() async {
     final pet = ref.read(currentPetProvider);
     _petId = pet?.id ?? '';
@@ -69,6 +78,10 @@ class _MomentFormPageState extends ConsumerState<MomentFormPage> {
         _type = m.type;
         _date = m.date;
         _imagePaths = m.imagePaths;
+        // 编辑态回填可见范围与社交动态关联（v7 前的旧行兜底 family/null）。
+        _visibility = _safeVisibility(m.visibility);
+        _socialPostId =
+            (m.socialPostId?.isEmpty ?? true) ? null : m.socialPostId;
         _titleController.text = m.title;
         _notesController.text = m.notes ?? '';
         _locationController.text = m.location ?? '';
@@ -140,7 +153,8 @@ class _MomentFormPageState extends ConsumerState<MomentFormPage> {
   }
 
   Future<void> _save() async {
-    if (!_formKey.currentState!.validate()) return;    if (!await ensureWritable(ref, context, _petId)) return;
+    if (!_formKey.currentState!.validate()) return;
+    if (!await ensureWritable(ref, context, _petId)) return;
     if (!mounted) return;
 
     if (_petId.isEmpty) {
@@ -149,6 +163,9 @@ class _MomentFormPageState extends ConsumerState<MomentFormPage> {
     }
     setState(() => _saving = true);
     try {
+      // 社交联动：朋友/全网 → 发布（编辑时先撤旧再重发）；家庭/仅自己 →
+      // 撤回已发动态。云端失败不阻塞本地保存，但必须 toast 告知。
+      final (socialPostId, socialError) = await _syncSocialPost();
       await ref.read(momentRepoProvider).upsert(Moment(
             id: widget.existingId ?? '',
             petId: _petId,
@@ -162,31 +179,15 @@ class _MomentFormPageState extends ConsumerState<MomentFormPage> {
                 ? null
                 : _locationController.text.trim(),
             imagePaths: _imagePaths,
+            visibility: _visibility,
+            socialPostId: socialPostId,
             createdAt: DateTime.now(),
             updatedAt: DateTime.now(),
           ));
       autoPushIfNeeded(ref, _petId);
-      // 朋友/全网可见 → 同时发布到社交层（明文；家庭层仍 E2E 加密同步）。
-      if (_visibility == 'friends' || _visibility == 'public') {
-        try {
-          final pet = await ref.read(petRepoProvider).getById(_petId);
-          await ref.read(cbClientProvider).ensureSession();
-          await CbSocial(ref.read(cbClientProvider)).publishMomentWithImages(
-            text: [
-              _titleController.text.trim(),
-              _notesController.text.trim(),
-            ].where((s) => s.isNotEmpty).join('\n'),
-            localImagePaths: _imagePaths,
-            petName: pet?.name ?? '',
-            visibility: _visibility,
-          );
-        } catch (_) {
-          // 社交发布失败不阻塞本地保存（家庭内仍可见）。
-        }
-      }
       if (mounted) {
         HapticFeedback.mediumImpact();
-        showAutoToast(context, '已保存 📸');
+        showAutoToast(context, socialError ?? '已保存 📸');
         context.pop();
       }
     } finally {
@@ -194,7 +195,51 @@ class _MomentFormPageState extends ConsumerState<MomentFormPage> {
     }
   }
 
-  Future<void> _delete() async {    if (!await ensureWritable(ref, context, _petId)) return;
+  /// 同步社交层，返回（本地应记录的云端动态 id，失败提示文案）。
+  ///
+  /// - 新建 + 朋友/全网 → 发布并记录 id；
+  /// - 编辑且已发布 + 朋友/全网 → 先撤回旧动态再重发（文本/图片都可能变，
+  ///   重新发布最简单可靠）；
+  /// - 编辑且已发布 + 家庭/仅自己 → 撤回旧动态，id 置空；
+  /// - 家庭/仅自己且从未发布 → 完全不碰社交层（绝不外泄）。
+  Future<(String?, String?)> _syncSocialPost() async {
+    final oldPostId = (_socialPostId?.isEmpty ?? true) ? null : _socialPostId;
+    if (!_wantsSocial && oldPostId == null) return (null, null);
+    var postId = oldPostId;
+    try {
+      final social = CbSocial(ref.read(cbClientProvider));
+      if (postId != null) {
+        try {
+          await social.deleteMoment(postId);
+          postId = null;
+        } catch (_) {
+          // 旧动态没撤掉就不要再发，否则一条时刻会出现两条动态。
+          return (postId, '已保存，但撤回旧动态失败');
+        }
+      }
+      if (!_wantsSocial) return (null, null);
+      try {
+        final pet = await ref.read(petRepoProvider).getById(_petId);
+        postId = await social.publishMomentWithImages(
+          text: [
+            _titleController.text.trim(),
+            _notesController.text.trim(),
+          ].where((s) => s.isNotEmpty).join('\n'),
+          localImagePaths: _imagePaths,
+          petName: pet?.name ?? '',
+          visibility: _visibility,
+        );
+      } catch (_) {
+        return (null, '已保存，但发布到动态圈失败');
+      }
+    } catch (_) {
+      return (postId, '已保存，但同步到动态圈失败');
+    }
+    return (postId, null);
+  }
+
+  Future<void> _delete() async {
+    if (!await ensureWritable(ref, context, _petId)) return;
     if (!mounted) return;
 
     final confirmed = await showDialog<bool>(
@@ -216,9 +261,23 @@ class _MomentFormPageState extends ConsumerState<MomentFormPage> {
       ),
     );
     if (confirmed != true) return;
+    // 已发布到动态圈 → 先撤回云端动态（失败不阻塞本地删除，但要 toast，
+    // 否则用户会以为动态也跟着没了）。
+    var socialWithdrawFailed = false;
+    if (_socialPostId != null && _socialPostId!.isNotEmpty) {
+      try {
+        await CbSocial(ref.read(cbClientProvider))
+            .deleteMoment(_socialPostId!);
+      } catch (_) {
+        socialWithdrawFailed = true;
+      }
+    }
     await ref.read(momentRepoProvider).delete(widget.existingId!);
     if (mounted) {
-      showAutoToast(context, '已删除');
+      showAutoToast(
+        context,
+        socialWithdrawFailed ? '已删除本地记录，但动态圈撤回失败' : '已删除',
+      );
       context.pop();
     }
   }
@@ -333,6 +392,16 @@ class _MomentFormPageState extends ConsumerState<MomentFormPage> {
                               : AppTheme.goldText,
                         ),
                   ),
+                  // 社交层图片上限 3 张：明确告知，不能让用户以为全发出去了。
+                  if (_wantsSocial && _imagePaths.length > 3) ...[
+                    const SizedBox(height: 6),
+                    Text(
+                      '动态圈只展示前 3 张照片，其余 ${_imagePaths.length - 3} 张不会出现在动态圈',
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                            color: AppTheme.goldText,
+                          ),
+                    ),
+                  ],
                 ],
               ),
             ),
@@ -416,7 +485,8 @@ class _MomentFormPageState extends ConsumerState<MomentFormPage> {
             ),
             const SizedBox(height: 12),
             FormSection(
-              label: '照片（$_imagePaths.length/9）',
+              label: '照片（$_imagePaths.length/9'
+                  '${_wantsSocial && _imagePaths.length > 3 ? ' · 动态圈前 3 张' : ''}）',
               child: SizedBox(
                 height: 86,
                 child: ListView(

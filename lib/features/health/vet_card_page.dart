@@ -14,8 +14,8 @@ import '../../domain/services/health_calculator.dart';
 import '../../shared/widgets/common.dart';
 import '../../shared/widgets/share_card.dart';
 
-/// 就诊健康卡：给医生看的一页纸——档案/体重趋势/BCS/疫苗驱虫史/
-/// 当前用药/近期就诊/过敏源。可导出长图分享。
+/// 就诊健康卡：给医生看的一页纸——基本情况（品种/年龄/性别/体重/BCS）、
+/// 近 6 次体重、疫苗驱虫史、当前用药、近期就诊/用药记录。可导出长图分享。
 class VetCardPage extends ConsumerStatefulWidget {
   const VetCardPage({super.key, required this.pet});
 

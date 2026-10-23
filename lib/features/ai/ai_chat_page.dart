@@ -41,9 +41,6 @@ class _ChatMsg {
 
   /// 工具查询状态（如“正在查询：体重趋势”）。
   String? toolStatus;
-
-  /// 用户手动展开/收起思考；null = 自动（回答出现前展开，之后折叠）。
-  bool? thinkingExpanded;
 }
 
 class _AiChatPageState extends ConsumerState<AiChatPage> {
@@ -570,7 +567,7 @@ class _BubbleState extends State<_Bubble> {
                         height: 12,
                         child: CircularProgressIndicator(strokeWidth: 1.8)),
                     const SizedBox(width: 8),
-                    Text('正在查询：${m.toolStatus}}…',
+                    Text('正在查询：${m.toolStatus}…',
                         style: AppTheme.captionSm(cs.onSurfaceVariant)),
                   ],
                 ),

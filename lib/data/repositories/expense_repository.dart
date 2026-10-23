@@ -33,21 +33,29 @@ class ExpenseRepository {
   }
 
   Future<void> upsert(Expense expense) async {
-    final e = expense.id.isEmpty
+    // 编辑：createdAt 以库内为准（表单会传 DateTime.now()）。
+    var base = expense;
+    if (base.id.isNotEmpty) {
+      final existing = await getById(base.id);
+      if (existing != null) {
+        base = base.copyWith(createdAt: existing.createdAt);
+      }
+    }
+    final e = base.id.isEmpty
         ? Expense(
             id: _uuid.v4(),
-            petId: expense.petId,
-            category: expense.category,
-            title: expense.title,
-            amount: expense.amount,
-            date: expense.date,
-            notes: expense.notes,
-            imagePaths: expense.imagePaths,
-            relatedRecordId: expense.relatedRecordId,
+            petId: base.petId,
+            category: base.category,
+            title: base.title,
+            amount: base.amount,
+            date: base.date,
+            notes: base.notes,
+            imagePaths: base.imagePaths,
+            relatedRecordId: base.relatedRecordId,
             createdAt: DateTime.now(),
             updatedAt: DateTime.now(),
           )
-        : expense.copyWith(updatedAt: DateTime.now());
+        : base.copyWith(updatedAt: DateTime.now());
     await _db.into(_db.expenses).insertOnConflictUpdate(
         AppDatabase.toExpensesCompanion(e));
   }

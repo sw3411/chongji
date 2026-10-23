@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:http/http.dart' as http;
 
 import 'ai_config.dart';
+import 'ai_vendors.dart';
 
 /// 消息角色。
 class AiMessage {
@@ -47,9 +48,12 @@ class AiToolReply {
 /// 适配 OpenAI / DeepSeek / GLM / Moonshot / 本地 Ollama 等所有
 /// 提供 /chat/completions 接口的服务，用户只需配置 baseUrl/apiKey/model。
 class AiClient {
-  AiClient(this.config);
+  AiClient(this.config, {http.Client? inner}) : _inner = inner;
 
   final AiConfig config;
+
+  /// 可选注入（单测用）；不传时按需自行建连并关闭。
+  final http.Client? _inner;
 
   Uri get _endpoint => Uri.parse(
       '${config.baseUrl.replaceAll(RegExp(r'/+$'), '')}/chat/completions');
@@ -318,5 +322,120 @@ class AiClient {
     return chat([
       AiMessage('user', '请只回复：ok'),
     ], timeoutSeconds: 30);
+  }
+
+  /// 拉取服务商可用模型列表（OpenAI 兼容 `GET {baseUrl}/models`）。
+  ///
+  /// 只服务设置页的模型下拉：失败时抛 [AiException]（可读原因），
+  /// 调用方回退到 [AiVendor.fallbackModels]，不阻塞用户手填。
+  Future<List<String>> listModels({int timeoutSeconds = 15}) async {
+    final base = normalizeBaseUrl(config.baseUrl);
+    if (base.isEmpty) throw AiException('请先选择服务商或填写 API 地址');
+    final client = _inner ?? http.Client();
+    try {
+      http.Response resp;
+      try {
+        resp = await client
+            .get(
+              Uri.parse('$base/models'),
+              headers: {
+                'Authorization': 'Bearer ${config.apiKey.trim()}',
+                'Accept': 'application/json',
+              },
+            )
+            .timeout(Duration(seconds: timeoutSeconds));
+      } on TimeoutException {
+        throw AiException('获取模型列表超时，请检查网络或接口地址');
+      } catch (e) {
+        if (e is AiException) rethrow;
+        throw AiException('网络请求失败：$e');
+      }
+      if (resp.statusCode == 401 || resp.statusCode == 403) {
+        throw AiException('API Key 无效或没有权限（${resp.statusCode}）');
+      }
+      if (resp.statusCode == 404) {
+        throw AiException('该接口不提供模型列表（404），可手动填写模型名');
+      }
+      if (resp.statusCode != 200) {
+        final detail = _errorDetail(resp.body);
+        throw AiException(
+            '获取模型列表失败（${resp.statusCode}）${detail.isEmpty ? '' : '：$detail'}');
+      }
+      final ids = parseModelIds(resp.body);
+      if (ids.isEmpty) throw AiException('接口没有返回可用模型，可手动填写');
+      return ids;
+    } finally {
+      if (_inner == null) client.close();
+    }
+  }
+
+  /// 从 `/models` 响应里挖出模型 id（兼容 OpenAI `{data:[{id}]}`、
+  /// Ollama `{models:[{name}]}`、裸数组、以及 `{result:[...]}` 等变体）。
+  @visibleForTesting
+  static List<String> parseModelIds(String body) {
+    dynamic data;
+    try {
+      data = jsonDecode(body);
+    } catch (_) {
+      return const [];
+    }
+    final out = <String>[];
+    void add(Object? v) {
+      final s = v?.toString().trim() ?? '';
+      if (s.isEmpty || s == 'null' || s == 'true' || s == 'false') return;
+      if (!out.contains(s)) out.add(s);
+    }
+
+    void walk(dynamic node) {
+      if (node is List) {
+        for (final e in node) {
+          walk(e);
+        }
+        return;
+      }
+      if (node is Map) {
+        for (final key in const ['data', 'models', 'result', 'model_list']) {
+          final v = node[key];
+          if (v is List) {
+            walk(v);
+            return;
+          }
+        }
+        add(node['id'] ?? node['name'] ?? node['model']);
+        return;
+      }
+      add(node);
+    }
+
+    walk(data);
+    // 过滤明显不是对话模型的（embedding / rerank / 语音 / 图像等）：
+    // 混在模型下拉里只会让人选错。过滤后全空则保留原列表（服务商命名特殊）。
+    final chat = out.where((id) => !_nonChatModel.hasMatch(id)).toList()..sort();
+    if (chat.isEmpty) {
+      out.sort();
+      return out;
+    }
+    return chat;
+  }
+
+  static final RegExp _nonChatModel = RegExp(
+    r'(embed|rerank|whisper|tts|speech|audio|transcri|moderation|dall-e|'
+    r'stable-diffusion|flux|sdxl|image|bge|clip|ocr|cosyvoice|sensevoice)',
+    caseSensitive: false,
+  );
+
+  /// 从错误响应里取 `error.message` / `message`（兼容各家格式）。
+  static String _errorDetail(String body) {
+    try {
+      final data = jsonDecode(body);
+      if (data is Map<String, dynamic>) {
+        final err = data['error'];
+        if (err is Map<String, dynamic>) {
+          return err['message']?.toString() ?? '';
+        }
+        return data['message']?.toString() ?? '';
+      }
+    } catch (_) {}
+    return '';
   }
 }

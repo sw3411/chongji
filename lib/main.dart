@@ -20,8 +20,11 @@ late final ProviderContainer containerGlobal;
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
-  // 局部渲染异常时不闪红屏：安静灰色面纱（release 下的默认体验兜底）。
-  ErrorWidget.builder = (details) => const _QuietError();
+  // 局部渲染异常时不闪红屏：安静面纱（深色模式给深色底，避免闪一屏白）。
+  ErrorWidget.builder = (details) => _QuietError(
+        dark: WidgetsBinding.instance.platformDispatcher.platformBrightness ==
+            Brightness.dark,
+      );
   final db = AppDatabase();
   final container =
       ProviderContainer(overrides: [dbProvider.overrideWithValue(db)]);
@@ -39,6 +42,8 @@ void main() {
   };
   unawaited(_startupTasks(container, db));
   unawaited(scheduleMemoryFlashback(container));
+  // 冷启动点通知：插件不会自动派发回调，必须在首帧后主动读一次。
+  unawaited(_routeColdStartNotification());
   runApp(UncontrolledProviderScope(
     container: container,
     // 字号缩放上限 1.3：大字号可读但不破版。
@@ -79,6 +84,19 @@ Future<void> _startupTasks(ProviderContainer container, AppDatabase db) async {
       } catch (_) {}
     }
   } catch (_) {}
+}
+
+/// 冷启动深链：等导航栈就绪后按通知 payload 跳转。
+/// （插件只在 App 已运行时回调；冷启动必须主动读 launch details。）
+Future<void> _routeColdStartNotification() async {
+  final resp = await NotificationService.consumeLaunchResponse();
+  if (resp == null) return;
+  // 首帧前 rootNavigator 还拿不到 context：轮询等它挂上，最多约 3 秒。
+  for (var i = 0; i < 20; i++) {
+    if (rootNavigatorKey.currentContext != null) break;
+    await Future.delayed(const Duration(milliseconds: 150));
+  }
+  await NotificationService.handlePayload(resp.payload, actionId: resp.actionId);
 }
 
 class ChongjiApp extends ConsumerStatefulWidget {
@@ -136,17 +154,24 @@ class _ChongjiAppState extends ConsumerState<ChongjiApp>
 }
 
 
-/// 渲染异常占位：中性灰底，不打断整个 App。
+/// 渲染异常占位：中性灰底（深色模式给深色底），不打断整个 App。
 class _QuietError extends StatelessWidget {
-  const _QuietError();
+  const _QuietError({this.dark = false});
+
+  final bool dark;
 
   @override
   Widget build(BuildContext context) {
-    return const ColoredBox(
-      color: Color(0xFFF3F1EC),
+    return ColoredBox(
+      color: dark ? AppTheme.darkBg : const Color(0xFFF3F1EC),
       child: Center(
-        child: Text('这块内容加载出了点问题',
-            style: TextStyle(color: Color(0xFF9A938A), fontSize: 13)),
+        child: Text(
+          '这块内容加载出了点问题',
+          style: TextStyle(
+            color: dark ? AppTheme.dInkSecondary : const Color(0xFF9A938A),
+            fontSize: 13,
+          ),
+        ),
       ),
     );
   }

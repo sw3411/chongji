@@ -57,6 +57,15 @@ class Moments extends Table {
   TextColumn get notes => text().nullable()();
   TextColumn get location => text().nullable()();
   TextColumn get imagePaths => text().withDefault(const Constant('[]'))();
+
+  /// 可见范围：family（家庭，默认）/ friends（好友）/ public（全网）/ private（仅自己）。
+  /// 只有 friends/public 会明文发布到社交层，family/private 绝不出加密层。
+  TextColumn get visibility => text().withDefault(const Constant('family'))();
+
+  /// 社交层动态 id（public_moments.id）；null = 未发布到动态圈。
+  /// 编辑改回家庭/仅自己、或删除时刻时，用它撤回云端动态。
+  TextColumn get socialPostId => text().nullable()();
+
   DateTimeColumn get createdAt => dateTime()();
   DateTimeColumn get updatedAt => dateTime()();
   DateTimeColumn get deletedAt => dateTime().nullable()();

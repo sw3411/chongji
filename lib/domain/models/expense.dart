@@ -47,6 +47,7 @@ class Expense {
     String? notes,
     List<String>? imagePaths,
     String? relatedRecordId,
+    DateTime? createdAt,
     DateTime? updatedAt,
   }) =>
       Expense(
@@ -59,7 +60,7 @@ class Expense {
         notes: notes ?? this.notes,
         imagePaths: imagePaths ?? this.imagePaths,
         relatedRecordId: relatedRecordId ?? this.relatedRecordId,
-        createdAt: createdAt,
+        createdAt: createdAt ?? this.createdAt,
         updatedAt: updatedAt ?? this.updatedAt,
       );
 

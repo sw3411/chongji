@@ -39,20 +39,33 @@ class MomentRepository {
   }
 
   Future<void> upsert(Moment moment) async {
-    final m = moment.id.isEmpty
+    // 编辑：createdAt 以库内为准——表单保存时会无脑传 DateTime.now()，
+    // 直接 copyWith 会把「创建时间」改成每次保存的时间。
+    var base = moment;
+    if (base.id.isNotEmpty) {
+      final existing = await getById(base.id);
+      if (existing != null) {
+        base = base.copyWith(createdAt: existing.createdAt);
+      }
+    }
+    final m = base.id.isEmpty
         ? Moment(
             id: _uuid.v4(),
-            petId: moment.petId,
-            type: moment.type,
-            date: moment.date,
-            title: moment.title,
-            notes: moment.notes,
-            location: moment.location,
-            imagePaths: moment.imagePaths,
+            petId: base.petId,
+            type: base.type,
+            date: base.date,
+            title: base.title,
+            notes: base.notes,
+            location: base.location,
+            imagePaths: base.imagePaths,
+            // 新建也必须透传：否则表单选了「朋友/全网」会被落成默认家庭可见，
+            // 且社交动态 id 丢失导致后续无法撤回。
+            visibility: base.visibility,
+            socialPostId: base.socialPostId,
             createdAt: DateTime.now(),
             updatedAt: DateTime.now(),
           )
-        : moment.copyWith(updatedAt: DateTime.now());
+        : base.copyWith(updatedAt: DateTime.now());
     await _db.into(_db.moments).insertOnConflictUpdate(
         AppDatabase.toMomentsCompanion(m));
   }

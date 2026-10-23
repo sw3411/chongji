@@ -157,7 +157,10 @@ class AppTheme {
   static const Color inkSecondary = Color(0xFF5D6772);
   static const Color inkTertiary = Color(0xFF68727D);
 
-  /// 浅色：暖纸画布 + 白瓷片 + 片内发丝线。
+  /// 浅色：白画布（页面底）+ 奶瓷片（卡片/瓷片，比画布暖一档）+ 片内发丝线。
+  /// 注意命名沿用旧约定：`lightBg` 是页面画布（纯白），`lightSurface` 是
+  /// 卡片瓷片（奶油 #F7F5F2）——与文件头 v5 注释里「暖纸画布 + 白瓷片」
+  /// 的说法相反，以本段为准。
   static const Color lightBg = Color(0xFFFFFFFF);
   static const Color lightSurface = Color(0xFFF7F5F2);
   static const Color lightDivider = Color(0xFFECE8E1);
@@ -184,14 +187,31 @@ class AppTheme {
   static const Color infoBlue = Color(0xFF7FA0B5);
 
   /// 卡片圆角：全局唯一圆角体系（场景卡 24，其余 20）。
-  /// 组件内微缩档：chipRadius（选择芯片）、cardRadius-8（点击区）。
+  /// 组件内微缩档：chipRadius（选择芯片 = fieldRadius-2，与大控件同族）、
+  /// cardRadius-8（点击区）。
   static const double cardRadius = 20;
-  static const double chipRadius = 10;
+  static const double chipRadius = 12;
 
   /// 输入框圆角（与 cardRadius 同族但独立一档）。
   static const double fieldRadius = 14;
 
-  /// 极轻投影：仅悬浮元素（FAB/底导）使用，卡片一律不用。
+  /// 单行表单控件的最小高度（日期字段等）：和输入框并排时不塌行。
+  static const double fieldHeight = 50;
+
+  /// 表单控件片底：浅色纯白（奶油卡上更"瓷"、和卡片拉开一层），
+  /// 深色比卡片亮一档（#2B312C vs #212622）。
+  /// 输入框 / 未选中芯片 / 日期字段共用这一层，保证"同一视觉语言"。
+  static Color fieldFill(bool dark) => dark ? darkSurfaceAlt : Colors.white;
+
+  /// 表单控件发丝线：比卡片描边更细更淡，只提供轮廓不提供重量。
+  static Color hairline(bool dark) =>
+      dark ? Colors.white.withValues(alpha: 0.09) : const Color(0xFFE6E9ED);
+
+  /// 聚焦 / 选中的描边色：深色提亮一档（cs.primary #1C7E56 在炭底上
+  /// 1.5px 线几乎不可辨），浅色用文字级强调绿 #17724B。
+  static Color focusLine(bool dark) => dark ? greenDark : lAccentText;
+
+  /// 极轻投影：仅悬浮元素（FAB/底导/保存栏）使用，卡片一律不用。
   static List<BoxShadow> softShadow([Color base = const Color(0x0A3D2E26)]) => [
         BoxShadow(color: base, blurRadius: 16, offset: const Offset(0, 4)),
       ];
@@ -245,7 +265,14 @@ class AppTheme {
 
   static ThemeData _common(ThemeData base) {
     final cs = base.colorScheme;
+    final dark = base.brightness == Brightness.dark;
     return base.copyWith(
+      // 文本选区 / 光标跟主色（系统默认蓝与绿系不搭）。
+      textSelectionTheme: TextSelectionThemeData(
+        cursorColor: focusLine(dark),
+        selectionColor: focusLine(dark).withValues(alpha: dark ? 0.30 : 0.16),
+        selectionHandleColor: focusLine(dark),
+      ),
       // 全局统一页面转场：淡入 + 16px 上浮 + 微缩放（现代 app 通行的
       // fade-through 细节，go_router 的 MaterialPage 会走到这里）。
       pageTransitionsTheme: const PageTransitionsTheme(
@@ -317,59 +344,97 @@ class AppTheme {
           borderRadius: BorderRadius.all(Radius.circular(20)),
         ),
       ),
+      // 输入语言：片底 + 1px 发丝线 + 1.5px 主色聚焦线，无投影。
+      // 与卡片同一逻辑——靠底色差和一根线分层，只有聚焦才"亮"。
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
-        fillColor: base.brightness == Brightness.light
-            ? const Color(0xFFF6F8FA)
-            : darkSurfaceAlt,
-        // 描边式：细边框提供结构感（浅色模式灰、深色模式深灰），
-        // 聚焦时主色描边 + 外发光；错误用 warnRed；悬浮微加深。
+        fillColor: fieldFill(dark),
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(fieldRadius),
-          borderSide: BorderSide(
-            color: base.brightness == Brightness.light
-                ? const Color(0xFFE2E8EE)
-                : Colors.white.withValues(alpha: 0.10),
-            width: 1,
-          ),
+          borderSide: BorderSide(color: hairline(dark), width: 1),
         ),
         enabledBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(fieldRadius),
-          borderSide: BorderSide(
-            color: base.brightness == Brightness.light
-                ? const Color(0xFFE2E8EE)
-                : Colors.white.withValues(alpha: 0.10),
-            width: 1,
-          ),
+          borderSide: BorderSide(color: hairline(dark), width: 1),
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(fieldRadius),
-          borderSide: BorderSide(color: cs.primary, width: 1.6),
+          borderSide: BorderSide(color: focusLine(dark), width: 1.5),
         ),
+        // 错误：红色描边不改变圆角与内边距，避免错误态"跳一下"。
         errorBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(fieldRadius),
-          borderSide: const BorderSide(color: AppTheme.warnRed, width: 1.2),
+          borderSide: const BorderSide(color: warnRed, width: 1.2),
         ),
         focusedErrorBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(fieldRadius),
-          borderSide: const BorderSide(color: AppTheme.warnRed, width: 1.6),
+          borderSide: const BorderSide(color: warnRed, width: 1.5),
         ),
-        hoverColor: base.brightness == Brightness.light
-            ? const Color(0xFFEEF2F6)
-            : Colors.white.withValues(alpha: 0.04),
+        hoverColor: dark
+            ? Colors.white.withValues(alpha: 0.03)
+            : const Color(0xFFF5F7F9),
+        // 标签：未聚焦二级色（不抢内容），聚焦浮起主色 13/w600；
+        // 错误态保留红色标签（用 WidgetStateTextStyle 才不会吞掉默认错误色）。
+        labelStyle: WidgetStateTextStyle.resolveWith(
+          (states) => TextStyle(
+            fontSize: 14.5,
+            color: states.contains(WidgetState.error)
+                ? cs.error
+                : cs.onSurfaceVariant,
+          ),
+        ),
+        // 提示语比正文弱一档，但仍要看得清：实测对比度
+        // 浅色 ≈3.3:1（#929AA1 on 白）、深色 ≈3.5:1 —— 达到占位符的
+        // 行业下限（≳3:1），同时仍明显弱于浮动标签（6:1+）。
         hintStyle: TextStyle(
-          color: base.brightness == Brightness.light
-              ? const Color(0xFF9AA6B2)
-              : Colors.white.withValues(alpha: 0.35),
+          color: dark
+              ? dInkTertiary.withValues(alpha: 0.72)
+              : inkTertiary.withValues(alpha: 0.80),
+          fontSize: 14.5,
           fontWeight: FontWeight.w400,
         ),
-        floatingLabelStyle: TextStyle(
-          color: cs.primary,
-          fontWeight: FontWeight.w600,
-          fontSize: 13,
+        floatingLabelStyle: WidgetStateTextStyle.resolveWith(
+          (states) => TextStyle(
+            color: states.contains(WidgetState.error)
+                ? cs.error
+                : focusLine(dark),
+            fontWeight: FontWeight.w600,
+            fontSize: 13,
+          ),
         ),
-        contentPadding:
-            const EdgeInsets.symmetric(horizontal: 16, vertical: 13.5),
+        // 字段级说明/错误/计数：统一 12 号，成对出现时基线不打架。
+        helperStyle: TextStyle(
+          fontSize: 12,
+          height: 1.4,
+          color: cs.onSurfaceVariant,
+        ),
+        helperMaxLines: 2,
+        // 错误文字不覆写颜色：沿用 ColorScheme.error（浅色 #BA1A1A 对白
+        // 6.4:1；深色为高亮红），描边仍用语义色 warnRed（3.6:1，满足
+        // 非文字控件 3:1）——文字对比度优先于"和描边同色"。
+        errorStyle: const TextStyle(
+          fontSize: 12,
+          height: 1.4,
+          fontWeight: FontWeight.w500,
+        ),
+        errorMaxLines: 2,
+        counterStyle: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+        // 行内图标收一档：默认 24/48 的图标会把输入行顶高，破坏行高节奏。
+        iconColor: cs.onSurfaceVariant,
+        suffixIconColor: cs.onSurfaceVariant,
+        prefixIconColor: cs.onSurfaceVariant,
+        prefixIconConstraints: const BoxConstraints(
+          minWidth: 40,
+          minHeight: 40,
+        ),
+        suffixIconConstraints: const BoxConstraints(
+          minWidth: 40,
+          minHeight: 40,
+        ),
+        contentPadding: const EdgeInsets.symmetric(
+          horizontal: 16,
+          vertical: 14,
+        ),
       ),
       bottomSheetTheme: BottomSheetThemeData(
         showDragHandle: true,
@@ -511,6 +576,16 @@ class AppTheme {
         fontSize: 10.5,
         fontWeight: FontWeight.w600,
         letterSpacing: 0.6,
+        color: color,
+      );
+
+  /// 表单分组小标签（物种 / 性别 / 每天几餐…）：12.5/w600 二级色。
+  /// 比 [label] 大一档、无字距——它是字段标签，不是"标签文字"，
+  /// 与 13/w700 的分区标题一起构成 13 → 12.5 → 14.5(输入) 的层级。
+  static TextStyle fieldLabel(Color color) => TextStyle(
+        fontSize: 12.5,
+        fontWeight: FontWeight.w600,
+        height: 1.3,
         color: color,
       );
 

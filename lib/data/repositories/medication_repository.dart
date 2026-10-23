@@ -96,6 +96,19 @@ class MedicationRepository {
         .go();
   }
 
+  /// 备份恢复用：按原样写入一条打卡（日期/时间戳都来自备份，不归一化）。
+  Future<void> upsertLog(MedicationLog log) async {
+    await _db.into(_db.medicationLogs).insertOnConflictUpdate(
+          MedicationLogsCompanion(
+            id: Value(log.id),
+            planId: Value(log.planId),
+            date: Value(log.date),
+            slot: Value(log.slot),
+            takenAt: Value(log.takenAt),
+          ),
+        );
+  }
+
   /// 某计划的（planId, date, slot）→ takenAt 全量（就诊卡/统计用）。
   Future<List<MedicationLog>> logsOf(String planId) async {
     final rows = await (_db.select(_db.medicationLogs)

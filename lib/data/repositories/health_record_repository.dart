@@ -34,22 +34,30 @@ class HealthRecordRepository {
 
   /// 新建（生成 uuid）或更新。
   Future<void> upsert(HealthRecord record) async {
-    final r = record.id.isEmpty
+    // 编辑：createdAt 以库内为准（表单会传 DateTime.now()）。
+    var base = record;
+    if (base.id.isNotEmpty) {
+      final existing = await getById(base.id);
+      if (existing != null) {
+        base = base.copyWith(createdAt: existing.createdAt);
+      }
+    }
+    final r = base.id.isEmpty
         ? HealthRecord(
             id: _uuid.v4(),
-            petId: record.petId,
-            type: record.type,
-            date: record.date,
-            value: record.value,
-            textValue: record.textValue,
-            diagnosis: record.diagnosis,
-            cycleDays: record.cycleDays,
-            notes: record.notes,
-            imagePaths: record.imagePaths,
+            petId: base.petId,
+            type: base.type,
+            date: base.date,
+            value: base.value,
+            textValue: base.textValue,
+            diagnosis: base.diagnosis,
+            cycleDays: base.cycleDays,
+            notes: base.notes,
+            imagePaths: base.imagePaths,
             createdAt: DateTime.now(),
             updatedAt: DateTime.now(),
           )
-        : record.copyWith(updatedAt: DateTime.now());
+        : base.copyWith(updatedAt: DateTime.now());
     await _db.into(_db.healthRecords).insertOnConflictUpdate(
         AppDatabase.toHealthRecordsCompanion(r));
   }

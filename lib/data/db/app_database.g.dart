@@ -1644,6 +1644,29 @@ class $MomentsTable extends Moments with TableInfo<$MomentsTable, MomentRow> {
     requiredDuringInsert: false,
     defaultValue: const Constant('[]'),
   );
+  static const VerificationMeta _visibilityMeta = const VerificationMeta(
+    'visibility',
+  );
+  @override
+  late final GeneratedColumn<String> visibility = GeneratedColumn<String>(
+    'visibility',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('family'),
+  );
+  static const VerificationMeta _socialPostIdMeta = const VerificationMeta(
+    'socialPostId',
+  );
+  @override
+  late final GeneratedColumn<String> socialPostId = GeneratedColumn<String>(
+    'social_post_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
   static const VerificationMeta _createdAtMeta = const VerificationMeta(
     'createdAt',
   );
@@ -1687,6 +1710,8 @@ class $MomentsTable extends Moments with TableInfo<$MomentsTable, MomentRow> {
     notes,
     location,
     imagePaths,
+    visibility,
+    socialPostId,
     createdAt,
     updatedAt,
     deletedAt,
@@ -1758,6 +1783,21 @@ class $MomentsTable extends Moments with TableInfo<$MomentsTable, MomentRow> {
         imagePaths.isAcceptableOrUnknown(data['image_paths']!, _imagePathsMeta),
       );
     }
+    if (data.containsKey('visibility')) {
+      context.handle(
+        _visibilityMeta,
+        visibility.isAcceptableOrUnknown(data['visibility']!, _visibilityMeta),
+      );
+    }
+    if (data.containsKey('social_post_id')) {
+      context.handle(
+        _socialPostIdMeta,
+        socialPostId.isAcceptableOrUnknown(
+          data['social_post_id']!,
+          _socialPostIdMeta,
+        ),
+      );
+    }
     if (data.containsKey('created_at')) {
       context.handle(
         _createdAtMeta,
@@ -1821,6 +1861,14 @@ class $MomentsTable extends Moments with TableInfo<$MomentsTable, MomentRow> {
         DriftSqlType.string,
         data['${effectivePrefix}image_paths'],
       )!,
+      visibility: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}visibility'],
+      )!,
+      socialPostId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}social_post_id'],
+      ),
       createdAt: attachedDatabase.typeMapping.read(
         DriftSqlType.dateTime,
         data['${effectivePrefix}created_at'],
@@ -1851,6 +1899,14 @@ class MomentRow extends DataClass implements Insertable<MomentRow> {
   final String? notes;
   final String? location;
   final String imagePaths;
+
+  /// 可见范围：family（家庭，默认）/ friends（好友）/ public（全网）/ private（仅自己）。
+  /// 只有 friends/public 会明文发布到社交层，family/private 绝不出加密层。
+  final String visibility;
+
+  /// 社交层动态 id（public_moments.id）；null = 未发布到动态圈。
+  /// 编辑改回家庭/仅自己、或删除时刻时，用它撤回云端动态。
+  final String? socialPostId;
   final DateTime createdAt;
   final DateTime updatedAt;
   final DateTime? deletedAt;
@@ -1863,6 +1919,8 @@ class MomentRow extends DataClass implements Insertable<MomentRow> {
     this.notes,
     this.location,
     required this.imagePaths,
+    required this.visibility,
+    this.socialPostId,
     required this.createdAt,
     required this.updatedAt,
     this.deletedAt,
@@ -1882,6 +1940,10 @@ class MomentRow extends DataClass implements Insertable<MomentRow> {
       map['location'] = Variable<String>(location);
     }
     map['image_paths'] = Variable<String>(imagePaths);
+    map['visibility'] = Variable<String>(visibility);
+    if (!nullToAbsent || socialPostId != null) {
+      map['social_post_id'] = Variable<String>(socialPostId);
+    }
     map['created_at'] = Variable<DateTime>(createdAt);
     map['updated_at'] = Variable<DateTime>(updatedAt);
     if (!nullToAbsent || deletedAt != null) {
@@ -1904,6 +1966,10 @@ class MomentRow extends DataClass implements Insertable<MomentRow> {
           ? const Value.absent()
           : Value(location),
       imagePaths: Value(imagePaths),
+      visibility: Value(visibility),
+      socialPostId: socialPostId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(socialPostId),
       createdAt: Value(createdAt),
       updatedAt: Value(updatedAt),
       deletedAt: deletedAt == null && nullToAbsent
@@ -1926,6 +1992,8 @@ class MomentRow extends DataClass implements Insertable<MomentRow> {
       notes: serializer.fromJson<String?>(json['notes']),
       location: serializer.fromJson<String?>(json['location']),
       imagePaths: serializer.fromJson<String>(json['imagePaths']),
+      visibility: serializer.fromJson<String>(json['visibility']),
+      socialPostId: serializer.fromJson<String?>(json['socialPostId']),
       createdAt: serializer.fromJson<DateTime>(json['createdAt']),
       updatedAt: serializer.fromJson<DateTime>(json['updatedAt']),
       deletedAt: serializer.fromJson<DateTime?>(json['deletedAt']),
@@ -1943,6 +2011,8 @@ class MomentRow extends DataClass implements Insertable<MomentRow> {
       'notes': serializer.toJson<String?>(notes),
       'location': serializer.toJson<String?>(location),
       'imagePaths': serializer.toJson<String>(imagePaths),
+      'visibility': serializer.toJson<String>(visibility),
+      'socialPostId': serializer.toJson<String?>(socialPostId),
       'createdAt': serializer.toJson<DateTime>(createdAt),
       'updatedAt': serializer.toJson<DateTime>(updatedAt),
       'deletedAt': serializer.toJson<DateTime?>(deletedAt),
@@ -1958,6 +2028,8 @@ class MomentRow extends DataClass implements Insertable<MomentRow> {
     Value<String?> notes = const Value.absent(),
     Value<String?> location = const Value.absent(),
     String? imagePaths,
+    String? visibility,
+    Value<String?> socialPostId = const Value.absent(),
     DateTime? createdAt,
     DateTime? updatedAt,
     Value<DateTime?> deletedAt = const Value.absent(),
@@ -1970,6 +2042,8 @@ class MomentRow extends DataClass implements Insertable<MomentRow> {
     notes: notes.present ? notes.value : this.notes,
     location: location.present ? location.value : this.location,
     imagePaths: imagePaths ?? this.imagePaths,
+    visibility: visibility ?? this.visibility,
+    socialPostId: socialPostId.present ? socialPostId.value : this.socialPostId,
     createdAt: createdAt ?? this.createdAt,
     updatedAt: updatedAt ?? this.updatedAt,
     deletedAt: deletedAt.present ? deletedAt.value : this.deletedAt,
@@ -1986,6 +2060,12 @@ class MomentRow extends DataClass implements Insertable<MomentRow> {
       imagePaths: data.imagePaths.present
           ? data.imagePaths.value
           : this.imagePaths,
+      visibility: data.visibility.present
+          ? data.visibility.value
+          : this.visibility,
+      socialPostId: data.socialPostId.present
+          ? data.socialPostId.value
+          : this.socialPostId,
       createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
       updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
       deletedAt: data.deletedAt.present ? data.deletedAt.value : this.deletedAt,
@@ -2003,6 +2083,8 @@ class MomentRow extends DataClass implements Insertable<MomentRow> {
           ..write('notes: $notes, ')
           ..write('location: $location, ')
           ..write('imagePaths: $imagePaths, ')
+          ..write('visibility: $visibility, ')
+          ..write('socialPostId: $socialPostId, ')
           ..write('createdAt: $createdAt, ')
           ..write('updatedAt: $updatedAt, ')
           ..write('deletedAt: $deletedAt')
@@ -2020,6 +2102,8 @@ class MomentRow extends DataClass implements Insertable<MomentRow> {
     notes,
     location,
     imagePaths,
+    visibility,
+    socialPostId,
     createdAt,
     updatedAt,
     deletedAt,
@@ -2036,6 +2120,8 @@ class MomentRow extends DataClass implements Insertable<MomentRow> {
           other.notes == this.notes &&
           other.location == this.location &&
           other.imagePaths == this.imagePaths &&
+          other.visibility == this.visibility &&
+          other.socialPostId == this.socialPostId &&
           other.createdAt == this.createdAt &&
           other.updatedAt == this.updatedAt &&
           other.deletedAt == this.deletedAt);
@@ -2050,6 +2136,8 @@ class MomentsCompanion extends UpdateCompanion<MomentRow> {
   final Value<String?> notes;
   final Value<String?> location;
   final Value<String> imagePaths;
+  final Value<String> visibility;
+  final Value<String?> socialPostId;
   final Value<DateTime> createdAt;
   final Value<DateTime> updatedAt;
   final Value<DateTime?> deletedAt;
@@ -2063,6 +2151,8 @@ class MomentsCompanion extends UpdateCompanion<MomentRow> {
     this.notes = const Value.absent(),
     this.location = const Value.absent(),
     this.imagePaths = const Value.absent(),
+    this.visibility = const Value.absent(),
+    this.socialPostId = const Value.absent(),
     this.createdAt = const Value.absent(),
     this.updatedAt = const Value.absent(),
     this.deletedAt = const Value.absent(),
@@ -2077,6 +2167,8 @@ class MomentsCompanion extends UpdateCompanion<MomentRow> {
     this.notes = const Value.absent(),
     this.location = const Value.absent(),
     this.imagePaths = const Value.absent(),
+    this.visibility = const Value.absent(),
+    this.socialPostId = const Value.absent(),
     required DateTime createdAt,
     required DateTime updatedAt,
     this.deletedAt = const Value.absent(),
@@ -2097,6 +2189,8 @@ class MomentsCompanion extends UpdateCompanion<MomentRow> {
     Expression<String>? notes,
     Expression<String>? location,
     Expression<String>? imagePaths,
+    Expression<String>? visibility,
+    Expression<String>? socialPostId,
     Expression<DateTime>? createdAt,
     Expression<DateTime>? updatedAt,
     Expression<DateTime>? deletedAt,
@@ -2111,6 +2205,8 @@ class MomentsCompanion extends UpdateCompanion<MomentRow> {
       if (notes != null) 'notes': notes,
       if (location != null) 'location': location,
       if (imagePaths != null) 'image_paths': imagePaths,
+      if (visibility != null) 'visibility': visibility,
+      if (socialPostId != null) 'social_post_id': socialPostId,
       if (createdAt != null) 'created_at': createdAt,
       if (updatedAt != null) 'updated_at': updatedAt,
       if (deletedAt != null) 'deleted_at': deletedAt,
@@ -2127,6 +2223,8 @@ class MomentsCompanion extends UpdateCompanion<MomentRow> {
     Value<String?>? notes,
     Value<String?>? location,
     Value<String>? imagePaths,
+    Value<String>? visibility,
+    Value<String?>? socialPostId,
     Value<DateTime>? createdAt,
     Value<DateTime>? updatedAt,
     Value<DateTime?>? deletedAt,
@@ -2141,6 +2239,8 @@ class MomentsCompanion extends UpdateCompanion<MomentRow> {
       notes: notes ?? this.notes,
       location: location ?? this.location,
       imagePaths: imagePaths ?? this.imagePaths,
+      visibility: visibility ?? this.visibility,
+      socialPostId: socialPostId ?? this.socialPostId,
       createdAt: createdAt ?? this.createdAt,
       updatedAt: updatedAt ?? this.updatedAt,
       deletedAt: deletedAt ?? this.deletedAt,
@@ -2175,6 +2275,12 @@ class MomentsCompanion extends UpdateCompanion<MomentRow> {
     if (imagePaths.present) {
       map['image_paths'] = Variable<String>(imagePaths.value);
     }
+    if (visibility.present) {
+      map['visibility'] = Variable<String>(visibility.value);
+    }
+    if (socialPostId.present) {
+      map['social_post_id'] = Variable<String>(socialPostId.value);
+    }
     if (createdAt.present) {
       map['created_at'] = Variable<DateTime>(createdAt.value);
     }
@@ -2201,6 +2307,8 @@ class MomentsCompanion extends UpdateCompanion<MomentRow> {
           ..write('notes: $notes, ')
           ..write('location: $location, ')
           ..write('imagePaths: $imagePaths, ')
+          ..write('visibility: $visibility, ')
+          ..write('socialPostId: $socialPostId, ')
           ..write('createdAt: $createdAt, ')
           ..write('updatedAt: $updatedAt, ')
           ..write('deletedAt: $deletedAt, ')
@@ -6991,6 +7099,8 @@ typedef $$MomentsTableCreateCompanionBuilder =
       Value<String?> notes,
       Value<String?> location,
       Value<String> imagePaths,
+      Value<String> visibility,
+      Value<String?> socialPostId,
       required DateTime createdAt,
       required DateTime updatedAt,
       Value<DateTime?> deletedAt,
@@ -7006,6 +7116,8 @@ typedef $$MomentsTableUpdateCompanionBuilder =
       Value<String?> notes,
       Value<String?> location,
       Value<String> imagePaths,
+      Value<String> visibility,
+      Value<String?> socialPostId,
       Value<DateTime> createdAt,
       Value<DateTime> updatedAt,
       Value<DateTime?> deletedAt,
@@ -7058,6 +7170,16 @@ class $$MomentsTableFilterComposer
 
   ColumnFilters<String> get imagePaths => $composableBuilder(
     column: $table.imagePaths,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get visibility => $composableBuilder(
+    column: $table.visibility,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get socialPostId => $composableBuilder(
+    column: $table.socialPostId,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -7126,6 +7248,16 @@ class $$MomentsTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get visibility => $composableBuilder(
+    column: $table.visibility,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get socialPostId => $composableBuilder(
+    column: $table.socialPostId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<DateTime> get createdAt => $composableBuilder(
     column: $table.createdAt,
     builder: (column) => ColumnOrderings(column),
@@ -7177,6 +7309,16 @@ class $$MomentsTableAnnotationComposer
     builder: (column) => column,
   );
 
+  GeneratedColumn<String> get visibility => $composableBuilder(
+    column: $table.visibility,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get socialPostId => $composableBuilder(
+    column: $table.socialPostId,
+    builder: (column) => column,
+  );
+
   GeneratedColumn<DateTime> get createdAt =>
       $composableBuilder(column: $table.createdAt, builder: (column) => column);
 
@@ -7223,6 +7365,8 @@ class $$MomentsTableTableManager
                 Value<String?> notes = const Value.absent(),
                 Value<String?> location = const Value.absent(),
                 Value<String> imagePaths = const Value.absent(),
+                Value<String> visibility = const Value.absent(),
+                Value<String?> socialPostId = const Value.absent(),
                 Value<DateTime> createdAt = const Value.absent(),
                 Value<DateTime> updatedAt = const Value.absent(),
                 Value<DateTime?> deletedAt = const Value.absent(),
@@ -7236,6 +7380,8 @@ class $$MomentsTableTableManager
                 notes: notes,
                 location: location,
                 imagePaths: imagePaths,
+                visibility: visibility,
+                socialPostId: socialPostId,
                 createdAt: createdAt,
                 updatedAt: updatedAt,
                 deletedAt: deletedAt,
@@ -7251,6 +7397,8 @@ class $$MomentsTableTableManager
                 Value<String?> notes = const Value.absent(),
                 Value<String?> location = const Value.absent(),
                 Value<String> imagePaths = const Value.absent(),
+                Value<String> visibility = const Value.absent(),
+                Value<String?> socialPostId = const Value.absent(),
                 required DateTime createdAt,
                 required DateTime updatedAt,
                 Value<DateTime?> deletedAt = const Value.absent(),
@@ -7264,6 +7412,8 @@ class $$MomentsTableTableManager
                 notes: notes,
                 location: location,
                 imagePaths: imagePaths,
+                visibility: visibility,
+                socialPostId: socialPostId,
                 createdAt: createdAt,
                 updatedAt: updatedAt,
                 deletedAt: deletedAt,

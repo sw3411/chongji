@@ -62,7 +62,7 @@ class _HomePageState extends ConsumerState<HomePage> {
                   title: '欢迎来到宠迹',
                   subtitle: '添加第一只宠物，开始记录它的健康与日常',
                   action: FilledButton.icon(
-                    onPressed: null,
+                    onPressed: () => context.push('/pet/new'),
                     icon: const Icon(PhosphorIconsDuotone.plus),
                     label: const Text('添加宠物'),
                   ),
@@ -106,27 +106,27 @@ class _HomePageState extends ConsumerState<HomePage> {
           controller: _scrollCtrl,
           padding: EdgeInsets.zero,
           children: [
-          // 照片英雄区：白字核心信息坐照片上，下方接全局深底信息流。
-          _HeroSection(
-            scrollController: _scrollCtrl,
-            pet: pet,
-            pets: pets,
-            // 轮播源 = 该宠物的时刻照片（最新在前，上限 30 张）。
-            images: [
-              for (final m in petMoments)
-                for (final path in m.imagePaths)
-                  if (ImageStore.exists(path)) path,
-            ].take(30).toList(),
-            weight: weight?.value,
-            weightDelta: weightChange?.$1,
-            bcs: bcs?.value?.toInt(),
-            nextDue: nextDue,
-          ),
-          // 近期关注（AI 判断）。
-          Padding(
-            padding: const EdgeInsets.only(top: 26),
-            child: _InsightCard(pet: pet, records: records),
-          ),
+            // 照片英雄区：白字核心信息坐照片上，下方接全局深底信息流。
+            _HeroSection(
+              scrollController: _scrollCtrl,
+              pet: pet,
+              pets: pets,
+              // 轮播源 = 该宠物的时刻照片（最新在前，上限 30 张）。
+              images: [
+                for (final m in petMoments)
+                  for (final path in m.imagePaths)
+                    if (ImageStore.exists(path)) path,
+              ].take(30).toList(),
+              weight: weight?.value,
+              weightDelta: weightChange?.$1,
+              bcs: bcs?.value?.toInt(),
+              nextDue: nextDue,
+            ),
+            // 近期关注（AI 判断）。
+            Padding(
+              padding: const EdgeInsets.only(top: 26),
+              child: _InsightCard(pet: pet, records: records),
+            ),
             // 今日用药（有进行中计划才显示）。
             _TodayMedsCard(pet: pet),
             // 体重骤变预警（本地规则，无需 AI）。
@@ -144,8 +144,12 @@ class _HomePageState extends ConsumerState<HomePage> {
                       onTap: () => context.go('/health'),
                       child: Padding(
                         padding: const EdgeInsets.symmetric(vertical: 4),
-                        child: Text('全部',
-                            style: AppTheme.footnote(context.palette.textSecondary)),
+                        child: Text(
+                          '全部',
+                          style: AppTheme.footnote(
+                            context.palette.textSecondary,
+                          ),
+                        ),
                       ),
                     ),
               child: dues.isEmpty
@@ -167,8 +171,10 @@ class _HomePageState extends ConsumerState<HomePage> {
                   onTap: () => context.go('/timeline'),
                   child: Padding(
                     padding: const EdgeInsets.symmetric(vertical: 4),
-                    child: Text('全部',
-                        style: AppTheme.footnote(context.palette.textSecondary)),
+                    child: Text(
+                      '全部',
+                      style: AppTheme.footnote(context.palette.textSecondary),
+                    ),
                   ),
                 ),
                 child: SizedBox(
@@ -182,7 +188,7 @@ class _HomePageState extends ConsumerState<HomePage> {
                   ),
                 ),
               ),
-          const SizedBox(height: 96),
+            const SizedBox(height: 96),
           ],
         ),
       ),
@@ -227,15 +233,16 @@ class _HeroSectionState extends State<_HeroSection> {
   static final _aspectCache = <String, double>{};
   double? _aspect;
 
-  // ---- 轮播：5 秒自动切换，可手动滑动，页数>1 才启用 ----
+  // ---- 轮播：8 秒自动切换，可手动滑动，页数>1 才启用 ----
   static const _carouselInterval = Duration(seconds: 8);
   PageController? _pageController;
   Timer? _timer;
   int _page = 0;
 
   // 轮播只用用户添加的图；一张都没有时回退头像单张。
-  int get _pageCount =>
-      widget.images.isNotEmpty ? widget.images.length : (widget.pet.avatarPath != null ? 1 : 0);
+  int get _pageCount => widget.images.isNotEmpty
+      ? widget.images.length
+      : (widget.pet.avatarPath != null ? 1 : 0);
   bool get _carouselActive => _pageCount > 1;
 
   void _ensureCarousel(int pageCount) {
@@ -259,12 +266,14 @@ class _HeroSectionState extends State<_HeroSection> {
         setState(() => _page = 0);
       } else {
         _pageController!
-            .animateToPage(next,
-                duration: const Duration(milliseconds: 450),
-                curve: Curves.easeOutCubic)
+            .animateToPage(
+              next,
+              duration: const Duration(milliseconds: 450),
+              curve: Curves.easeOutCubic,
+            )
             .whenComplete(() {
-          if (mounted) setState(() => _page = next);
-        });
+              if (mounted) setState(() => _page = next);
+            });
       }
     });
   }
@@ -347,8 +356,7 @@ class _HeroSectionState extends State<_HeroSection> {
     final hasAvatar =
         pet.avatarPath != null && ImageStore.exists(pet.avatarPath!);
     final fallback = LinearGradient(
-      colors:
-          dark ? AppTheme.sceneGradientDark : AppTheme.sceneGradientLight,
+      colors: dark ? AppTheme.sceneGradientDark : AppTheme.sceneGradientLight,
       begin: Alignment.topLeft,
       end: Alignment.bottomRight,
     );
@@ -357,8 +365,7 @@ class _HeroSectionState extends State<_HeroSection> {
     // 照片区高度：以目标线为基准（有轮播 70% 屏高、仅头像 62%），
     // 头像自然比例能到多高就到多高；不足则至少抬到目标线 92%，
     // 保证区域足够高、轮播图少裁切。
-    final targetH =
-        screenH * (widget.images.isNotEmpty ? 0.70 : 0.62);
+    final targetH = screenH * (widget.images.isNotEmpty ? 0.70 : 0.62);
     final photoH = hasAvatar && _aspect != null
         ? (screenW * _aspect!).clamp(targetH * 0.92, screenH * 0.85)
         : targetH;
@@ -375,7 +382,7 @@ class _HeroSectionState extends State<_HeroSection> {
         children: [
           // ---- 照片轮播：第一张=头像（fitWidth 完整显示），其后为用户
           //      在设置里添加的轮播图（同高度 cover 顶部对齐，高度不跳）。
-          //      手动可滑动；多于一张时每 5 秒自动切换。----
+          //      手动可滑动；多于一张时每 8 秒自动切换。----
           Positioned(
             top: hasParallax ? -maxShift : 0.0,
             left: 0,
@@ -387,24 +394,27 @@ class _HeroSectionState extends State<_HeroSection> {
                     child: _buildPhotoPages(hasAvatar, fallback, pet),
                     builder: (context, child) => Transform.translate(
                       offset: Offset(
-                          0,
-                          (widget.scrollController!.offset * 0.35)
-                              .clamp(0.0, maxShift)),
+                        0,
+                        (widget.scrollController!.offset * 0.35).clamp(
+                          0.0,
+                          maxShift,
+                        ),
+                      ),
                       child: child,
                     ),
                   )
                 : _buildPhotoPages(hasAvatar, fallback, pet),
           ),
 
-
           // ---- 整体压暗：降低亮度突出白字（深色模式底色已暗，减半） ----
           Positioned.fill(
             child: IgnorePointer(
               child: ColoredBox(
                 color: Colors.black.withValues(
-                    alpha: Theme.of(context).brightness == Brightness.dark
-                        ? 0.05
-                        : 0.10),
+                  alpha: Theme.of(context).brightness == Brightness.dark
+                      ? 0.05
+                      : 0.10,
+                ),
               ),
             ),
           ),
@@ -476,19 +486,20 @@ class _HeroSectionState extends State<_HeroSection> {
                       Row(
                         children: [
                           const Spacer(),
-                          Text('当前体重',
-                              style: TextStyle(
-                                fontSize: 12,
-                                fontWeight: FontWeight.w600,
-                                letterSpacing: 2.5,
-                                color: Colors.white.withValues(alpha: 0.85),
-                              )),
+                          Text(
+                            '当前体重',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              letterSpacing: 2.5,
+                              color: Colors.white.withValues(alpha: 0.85),
+                            ),
+                          ),
                         ],
                       ),
                       const SizedBox(height: 8),
                       Row(
-                        crossAxisAlignment:
-                            CrossAxisAlignment.baseline,
+                        crossAxisAlignment: CrossAxisAlignment.baseline,
                         textBaseline: TextBaseline.alphabetic,
                         mainAxisAlignment: MainAxisAlignment.end,
                         children: [
@@ -499,12 +510,14 @@ class _HeroSectionState extends State<_HeroSection> {
                             style: AppTheme.displayNumber(Colors.white),
                           ),
                           const SizedBox(width: 6),
-                          Text('kg',
-                              style: TextStyle(
-                                fontSize: 16,
-                                fontWeight: FontWeight.w300,
-                                color: Colors.white.withValues(alpha: 0.78),
-                              )),
+                          Text(
+                            'kg',
+                            style: TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.w300,
+                              color: Colors.white.withValues(alpha: 0.78),
+                            ),
+                          ),
                         ],
                       ),
                     ],
@@ -512,8 +525,9 @@ class _HeroSectionState extends State<_HeroSection> {
                 ),
                 const SizedBox(height: 16),
                 Container(
-                    height: 1,
-                    color: Colors.white.withValues(alpha: 0.22)),
+                  height: 1,
+                  color: Colors.white.withValues(alpha: 0.22),
+                ),
                 const SizedBox(height: 12),
                 Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -521,24 +535,24 @@ class _HeroSectionState extends State<_HeroSection> {
                     // 体型 BCS：左半，内部居中
                     Expanded(
                       child: GestureDetector(
-                        onTap: () => context
-                            .push('/health/record/new', extra: 'bcs'),
+                        onTap: () =>
+                            context.push('/health/record/new', extra: 'bcs'),
                         behavior: HitTestBehavior.opaque,
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.center,
                           children: [
-                            Text('体型 BCS',
-                                style: TextStyle(
-                                  fontSize: 11.5,
-                                  fontWeight: FontWeight.w600,
-                                  letterSpacing: 1.5,
-                                  color: Colors.white.withValues(alpha: 0.72),
-                                )),
+                            Text(
+                              '体型 BCS',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w600,
+                                letterSpacing: 1.5,
+                                color: Colors.white.withValues(alpha: 0.72),
+                              ),
+                            ),
                             const SizedBox(height: 5),
                             Text(
-                              widget.bcs == null
-                                  ? '未评估'
-                                  : '${widget.bcs!}/9',
+                              widget.bcs == null ? '未评估' : '${widget.bcs!}/9',
                               style: TextStyle(
                                 fontSize: 16,
                                 fontWeight: FontWeight.w300,
@@ -564,13 +578,15 @@ class _HeroSectionState extends State<_HeroSection> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.center,
                           children: [
-                            Text('下次到期',
-                                style: TextStyle(
-                                  fontSize: 11.5,
-                                  fontWeight: FontWeight.w600,
-                                  letterSpacing: 1.5,
-                                  color: Colors.white.withValues(alpha: 0.72),
-                                )),
+                            Text(
+                              '下次到期',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w600,
+                                letterSpacing: 1.5,
+                                color: Colors.white.withValues(alpha: 0.72),
+                              ),
+                            ),
                             const SizedBox(height: 5),
                             Text(
                               widget.nextDue == null
@@ -627,11 +643,15 @@ class _HeroSectionState extends State<_HeroSection> {
                   padding: const EdgeInsets.symmetric(horizontal: 20),
                   child: Row(
                     children: [
-                      Expanded(child: _PetTitle(pet: pet, pets: widget.pets)),
+                      Expanded(
+                        child: _PetTitle(pet: pet, pets: widget.pets),
+                      ),
                       const SyncButtonLight(),
                       IconButton(
-                        icon: const Icon(PhosphorIconsDuotone.gear,
-                            color: Colors.white),
+                        icon: const Icon(
+                          PhosphorIconsDuotone.gear,
+                          color: Colors.white,
+                        ),
                         tooltip: '设置',
                         onPressed: () => context.push('/settings'),
                       ),
@@ -654,79 +674,76 @@ class _HeroSectionState extends State<_HeroSection> {
   /// [hasAvatar]/[fallback]/[pet] 来自 build 的局部上下文。
   Widget _buildPhotoPages(bool hasAvatar, Gradient fallback, Pet pet) {
     return _pageCount > 1 || widget.images.isNotEmpty
-                ? PageView.builder(
-                    controller: _pageController,
-                    itemCount: _pageCount,
-                    onPageChanged: _onPageChanged,
-                    itemBuilder: (context, i) {
-                      final path = widget.images.isNotEmpty
-                          ? widget.images[i]
-                          : widget.pet.avatarPath!;
-                      // 毛玻璃底铺满（重度模糊的同图 cover），
-                      // 原图居中且向上下边缘渐隐——边缘毛玻璃慢慢加重，
-                      // 中心保持清晰，无硬边界。
-                      return ClipRect(
-                        child: Stack(
-                          fit: StackFit.expand,
-                          children: [
-                            ImageFiltered(
-                              imageFilter: ImageFilter.blur(
-                                  sigmaX: 26,
-                                  sigmaY: 26,
-                                  tileMode: TileMode.clamp),
-                              child: Image.file(
-                                io.File(path),
-                                fit: BoxFit.cover,
-                                cacheWidth: 220, // 模糊底用低清解码即可
-                                errorBuilder: (_, __, ___) =>
-                                    const SizedBox.shrink(),
-                              ),
-                            ),
-                            ShaderMask(
-                              blendMode: BlendMode.dstIn,
-                              shaderCallback: (rect) {
-                                return LinearGradient(
-                                  begin: Alignment.topCenter,
-                                  end: Alignment.bottomCenter,
-                                  colors: const [
-                                    Colors.transparent,
-                                    Colors.black,
-                                    Colors.black,
-                                    Colors.transparent,
-                                  ],
-                                  stops: const [0, 0.26, 0.74, 1],
-                                ).createShader(rect);
-                              },
-                              child: Center(
-                                child: Image.file(
-                                  io.File(path),
-                                  fit: BoxFit.fitWidth,
-                                  errorBuilder: (_, __, ___) => DecoratedBox(
-                                    decoration:
-                                        BoxDecoration(gradient: fallback),
-                                  ),
-                                ),
-                              ),
-                            ),
+        ? PageView.builder(
+            controller: _pageController,
+            itemCount: _pageCount,
+            onPageChanged: _onPageChanged,
+            itemBuilder: (context, i) {
+              final path = widget.images.isNotEmpty
+                  ? widget.images[i]
+                  : widget.pet.avatarPath!;
+              // 毛玻璃底铺满（重度模糊的同图 cover），
+              // 原图居中且向上下边缘渐隐——边缘毛玻璃慢慢加重，
+              // 中心保持清晰，无硬边界。
+              return ClipRect(
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    ImageFiltered(
+                      imageFilter: ImageFilter.blur(
+                        sigmaX: 26,
+                        sigmaY: 26,
+                        tileMode: TileMode.clamp,
+                      ),
+                      child: Image.file(
+                        io.File(path),
+                        fit: BoxFit.cover,
+                        cacheWidth: 220, // 模糊底用低清解码即可
+                        errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+                      ),
+                    ),
+                    ShaderMask(
+                      blendMode: BlendMode.dstIn,
+                      shaderCallback: (rect) {
+                        return LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: const [
+                            Colors.transparent,
+                            Colors.black,
+                            Colors.black,
+                            Colors.transparent,
                           ],
-                        ),
-                      );
-                    },
-                  )
-                : hasAvatar
-                    ? Align(
-                        alignment: Alignment.topCenter,
+                          stops: const [0, 0.26, 0.74, 1],
+                        ).createShader(rect);
+                      },
+                      child: Center(
                         child: Image.file(
-                          io.File(pet.avatarPath!),
+                          io.File(path),
                           fit: BoxFit.fitWidth,
-                          cacheWidth: 1080,
                           errorBuilder: (_, __, ___) => DecoratedBox(
                             decoration: BoxDecoration(gradient: fallback),
                           ),
                         ),
-                      )
-                    : DecoratedBox(
-                        decoration: BoxDecoration(gradient: fallback));
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            },
+          )
+        : hasAvatar
+        ? Align(
+            alignment: Alignment.topCenter,
+            child: Image.file(
+              io.File(pet.avatarPath!),
+              fit: BoxFit.fitWidth,
+              cacheWidth: 1080,
+              errorBuilder: (_, __, ___) =>
+                  DecoratedBox(decoration: BoxDecoration(gradient: fallback)),
+            ),
+          )
+        : DecoratedBox(decoration: BoxDecoration(gradient: fallback));
   }
 }
 
@@ -786,8 +803,11 @@ class _PetTitle extends StatelessWidget {
             ),
           ),
           const SizedBox(width: 2),
-          Icon(PhosphorIconsDuotone.caretDown,
-              color: Colors.white.withValues(alpha: 0.7), size: 20),
+          Icon(
+            PhosphorIconsDuotone.caretDown,
+            color: Colors.white.withValues(alpha: 0.7),
+            size: 20,
+          ),
         ],
       ),
     );
@@ -805,19 +825,28 @@ class _PetTitle extends StatelessWidget {
               children: [
                 Padding(
                   padding: const EdgeInsets.only(top: 6, bottom: 4),
-                  child: Text('切换宠物',
-                      style: Theme.of(context).textTheme.titleMedium),
+                  child: Text(
+                    '切换宠物',
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
                 ),
                 for (final p in pets)
                   ListTile(
                     leading: PetAvatar(path: p.avatarPath, size: 40),
-                    title:
-                        Text(p.name, style: AppTheme.cardTitle(cs.onSurface)),
-                    subtitle: Text('${p.speciesLabel} · ${p.breedLabel}',
-                        style: AppTheme.caption(cs.onSurfaceVariant)),
+                    title: Text(
+                      p.name,
+                      style: AppTheme.cardTitle(cs.onSurface),
+                    ),
+                    subtitle: Text(
+                      '${p.speciesLabel} · ${p.breedLabel}',
+                      style: AppTheme.caption(cs.onSurfaceVariant),
+                    ),
                     trailing: p.id == pet.id
-                        ? Icon(PhosphorIconsDuotone.check,
-                            color: cs.primary, size: 20)
+                        ? Icon(
+                            PhosphorIconsDuotone.check,
+                            color: cs.primary,
+                            size: 20,
+                          )
                         : null,
                     onTap: () {
                       ref.read(currentPetIdProvider.notifier).select(p.id);
@@ -835,8 +864,7 @@ class _PetTitle extends StatelessWidget {
                     ),
                     child: Icon(PhosphorIconsDuotone.plus, color: cs.primary),
                   ),
-                  title:
-                      Text('添加宠物', style: AppTheme.cardTitle(cs.primary)),
+                  title: Text('添加宠物', style: AppTheme.cardTitle(cs.primary)),
                   onTap: () {
                     Navigator.pop(context);
                     context.push('/pet/new');
@@ -880,7 +908,9 @@ class _Greeting extends StatelessWidget {
     final now = DateTime.now();
     const weekdays = ['一', '二', '三', '四', '五', '六', '日'];
     // 无生日时不硬凑年龄，句尾也不再补语气词（问候已带「呀」）。
-    final tail = pet.birthday == null ? '' : '，我们的${pet.name} ${HealthCalculator.ageText(pet.birthday)}啦';
+    final tail = pet.birthday == null
+        ? ''
+        : '，我们的${pet.name} ${HealthCalculator.ageText(pet.birthday)}啦';
     return Text(
       '${helloNow()}，今天是${now.month}月${now.day}日 星期${weekdays[now.weekday - 1]}$tail',
       style: AppTheme.subhead(subColor),
@@ -909,9 +939,9 @@ class _HomeSection extends StatelessWidget {
               children: [
                 Expanded(
                   child: Text(
-                      title,
-                      style: AppTheme.cardTitle(
-                          context.palette.textPrimary)),
+                    title,
+                    style: AppTheme.cardTitle(context.palette.textPrimary),
+                  ),
                 ),
                 if (trailing != null) trailing!,
               ],
@@ -946,15 +976,14 @@ class _MiniCard extends StatelessWidget {
       ),
       child: Row(
         children: [
-          Icon(icon,
-              size: 16,
-              color: context.palette.textSecondary),
+          Icon(icon, size: 16, color: context.palette.textSecondary),
           const SizedBox(width: 10),
           Expanded(
-              child: Text(
-                  text,
-                  style: AppTheme.subhead(
-                      context.palette.textPrimary))),
+            child: Text(
+              text,
+              style: AppTheme.subhead(context.palette.textPrimary),
+            ),
+          ),
         ],
       ),
     );
@@ -970,7 +999,8 @@ class _MomentCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final color = momentTypeColor(moment.type);
-    final hasPhoto = moment.imagePaths.isNotEmpty &&
+    final hasPhoto =
+        moment.imagePaths.isNotEmpty &&
         ImageStore.exists(moment.imagePaths.first);
     return InkWell(
       onTap: () => context.push('/moment/${moment.id}/detail'),
@@ -1005,14 +1035,14 @@ class _MomentCard extends StatelessWidget {
                     moment.title,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: AppTheme.footnote(context.palette.textPrimary)
-                        .copyWith(fontWeight: FontWeight.w600, fontSize: 12),
+                    style: AppTheme.footnote(
+                      context.palette.textPrimary,
+                    ).copyWith(fontWeight: FontWeight.w600, fontSize: 12),
                   ),
                   const SizedBox(height: 2),
                   Text(
                     '${moment.date.month}/${moment.date.day} · ${moment.type.label}',
-                    style:
-                        AppTheme.captionSm(context.palette.textSecondary),
+                    style: AppTheme.captionSm(context.palette.textSecondary),
                   ),
                 ],
               ),
@@ -1024,14 +1054,21 @@ class _MomentCard extends StatelessWidget {
   }
 
   Widget _coverPlaceholder(Color color) => Center(
-        child: Icon(PhosphorIconsDuotone.image,
-            size: 24, color: color.withValues(alpha: 0.6)),
-      );
+    child: Icon(
+      PhosphorIconsDuotone.image,
+      size: 24,
+      color: color.withValues(alpha: 0.6),
+    ),
+  );
 }
 
 /// 到期提醒组：一张白瓷片内多行细分隔线；图标单色，颜色只留给状态徽标。
 class _DueGroup extends ConsumerWidget {
-  const _DueGroup({required this.dues, required this.pet, required this.records});
+  const _DueGroup({
+    required this.dues,
+    required this.pet,
+    required this.records,
+  });
 
   final List<DueItem> dues;
   final Pet pet;
@@ -1062,10 +1099,11 @@ class _DueGroup extends ConsumerWidget {
           for (var i = 0; i < dues.length; i++) ...[
             if (i > 0)
               Divider(
-                  height: 1,
-                  indent: 60,
-                  endIndent: 14,
-                  color: context.palette.divider),
+                height: 1,
+                indent: 60,
+                endIndent: 14,
+                color: context.palette.divider,
+              ),
             _dueRow(context, ref, dues[i]),
           ],
         ],
@@ -1097,9 +1135,10 @@ class _DueGroup extends ConsumerWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(due.title,
-                    style: AppTheme.cardTitle(
-                        context.palette.textPrimary)),
+                Text(
+                  due.title,
+                  style: AppTheme.cardTitle(context.palette.textPrimary),
+                ),
                 const SizedBox(height: 1),
                 Text(
                   '${due.date.month}月${due.date.day}日 到期',
@@ -1115,9 +1154,7 @@ class _DueGroup extends ConsumerWidget {
           DueBadge(daysLeft: due.daysLeft),
           if (canComplete) ...[
             const SizedBox(width: 6),
-            _CompleteButton(
-              onTap: () => _confirmComplete(context, ref, due),
-            ),
+            _CompleteButton(onTap: () => _confirmComplete(context, ref, due)),
           ],
         ],
       ),
@@ -1126,17 +1163,16 @@ class _DueGroup extends ConsumerWidget {
 
   /// 一键完成：确认后写入今天完成的记录（继承上次周期），提醒自动续排。
   Future<void> _confirmComplete(
-      BuildContext context, WidgetRef ref, DueItem due) async {
+    BuildContext context,
+    WidgetRef ref,
+    DueItem due,
+  ) async {
     final type = HealthRecordType.fromName(due.kind);
-    final lastSame = [...records]
-      ..sort((a, b) => b.date.compareTo(a.date));
+    final lastSame = [...records]..sort((a, b) => b.date.compareTo(a.date));
     final last = lastSame.where((r) => r.type == type).firstOrNull;
     final cycle = last?.cycleDays;
-    final next =
-        DateTime.now().add(Duration(days: cycle ?? 0));
-    final nextText = cycle == null
-        ? ''
-        : '\n下次提醒：${next.month}月${next.day}日';
+    final next = DateTime.now().add(Duration(days: cycle ?? 0));
+    final nextText = cycle == null ? '' : '\n下次提醒：${next.month}月${next.day}日';
     final ok = await showModalBottomSheet<bool>(
       context: context,
       builder: (sheetCtx) => SafeArea(
@@ -1146,8 +1182,10 @@ class _DueGroup extends ConsumerWidget {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('今天完成「${due.title}」？',
-                  style: AppTheme.title(context.palette.textPrimary)),
+              Text(
+                '今天完成「${due.title}」？',
+                style: AppTheme.title(context.palette.textPrimary),
+              ),
               const SizedBox(height: 8),
               Text(
                 '会记一条今天的记录${cycle == null ? '' : '，周期沿用每 $cycle 天'}$nextText',
@@ -1175,16 +1213,23 @@ class _DueGroup extends ConsumerWidget {
       ),
     );
     if (ok != true) return;
+    if (!context.mounted) return;
+    // 写前守卫（与健康表单保存一致）：只读家庭成员直接提示，不写本地。
+    if (!await ensureWritable(ref, context, pet.id)) return;
     final now = DateTime.now();
-    await ref.read(healthRepoProvider).upsert(HealthRecord(
-          id: '',
-          petId: pet.id,
-          type: type,
-          date: DateTime(now.year, now.month, now.day),
-          cycleDays: cycle,
-          createdAt: now,
-          updatedAt: now,
-        ));
+    await ref
+        .read(healthRepoProvider)
+        .upsert(
+          HealthRecord(
+            id: '',
+            petId: pet.id,
+            type: type,
+            date: DateTime(now.year, now.month, now.day),
+            cycleDays: cycle,
+            createdAt: now,
+            updatedAt: now,
+          ),
+        );
     // 记录变化后重排本地提醒（与表单保存同一条链路）。
     try {
       final petFresh = await ref.read(petRepoProvider).getById(pet.id);
@@ -1198,10 +1243,14 @@ class _DueGroup extends ConsumerWidget {
       }
       await rescheduleDailyDigest(ref.read);
     } catch (_) {}
+    // 保存后自动推送（与表单页同一链路，有家庭且可写才推）。
+    autoPushIfNeeded(ref, pet.id);
     if (context.mounted) {
       HapticFeedback.mediumImpact();
-      showAutoToast(context,
-          cycle == null ? '已记录 🐾' : '已记录，下次 ${next.month}月${next.day}日 🐾');
+      showAutoToast(
+        context,
+        cycle == null ? '已记录 🐾' : '已记录，下次 ${next.month}月${next.day}日 🐾',
+      );
     }
   }
 }
@@ -1230,8 +1279,10 @@ class _AlertStrip extends StatelessWidget {
           Icon(PhosphorIconsDuotone.warningCircle, size: 20, color: amber),
           const SizedBox(width: 10),
           Expanded(
-            child: Text(text, style: AppTheme.subhead(
-                context.palette.textPrimary)),
+            child: Text(
+              text,
+              style: AppTheme.subhead(context.palette.textPrimary),
+            ),
           ),
         ],
       ),
@@ -1313,8 +1364,7 @@ class _InsightCardState extends ConsumerState<_InsightCard> {
     if (json['petId'] != widget.pet.id) return;
     setState(() {
       _text = json['text'] as String?;
-      _at =
-          json['at'] == null ? null : DateTime.tryParse(json['at'] as String);
+      _at = json['at'] == null ? null : DateTime.tryParse(json['at'] as String);
     });
   }
 
@@ -1353,6 +1403,16 @@ class _InsightCardState extends ConsumerState<_InsightCard> {
     }
   }
 
+  /// 更新时间文案：缓存里只有 text 没有 at 时安全兜底（不空断言）。
+  String _updatedLabel() {
+    final at = _at;
+    if (at == null) return '已更新';
+    final now = DateTime.now();
+    return at.month == now.month && at.day == now.day
+        ? '今天更新'
+        : '${at.month}/${at.day} 更新';
+  }
+
   @override
   Widget build(BuildContext context) {
     final inkSec = context.palette.textSecondary;
@@ -1368,8 +1428,10 @@ class _InsightCardState extends ConsumerState<_InsightCard> {
             Row(
               children: [
                 Expanded(
-                  child: Text('配置 AI 后，会根据近期到期、体重与症状给出综合建议',
-                      style: AppTheme.subhead(inkSec)),
+                  child: Text(
+                    '配置 AI 后，会根据近期到期、体重与症状给出综合建议',
+                    style: AppTheme.subhead(inkSec),
+                  ),
                 ),
                 TextButton(
                   onPressed: () => context.push('/settings/ai'),
@@ -1381,9 +1443,10 @@ class _InsightCardState extends ConsumerState<_InsightCard> {
             Row(
               children: [
                 const SizedBox(
-                    width: 14,
-                    height: 14,
-                    child: CircularProgressIndicator(strokeWidth: 2)),
+                  width: 14,
+                  height: 14,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                ),
                 const SizedBox(width: 10),
                 Text('AI 正在分析近期情况…', style: AppTheme.subhead(inkSec)),
               ],
@@ -1406,24 +1469,33 @@ class _InsightCardState extends ConsumerState<_InsightCard> {
             Row(
               children: [
                 Expanded(
-                  child: Text('让 AI 结合近期情况给出判断与建议',
-                      style: AppTheme.subhead(inkSec)),
+                  child: Text(
+                    '让 AI 结合近期情况给出判断与建议',
+                    style: AppTheme.subhead(inkSec),
+                  ),
                 ),
                 InkWell(
                   onTap: _generate,
                   borderRadius: BorderRadius.circular(AppTheme.cardRadius - 6),
                   child: Container(
                     padding: const EdgeInsets.symmetric(
-                        horizontal: 13, vertical: 7),
+                      horizontal: 13,
+                      vertical: 7,
+                    ),
                     decoration: BoxDecoration(
                       color: context.palette.accentSoft,
-                      borderRadius: BorderRadius.circular(AppTheme.cardRadius - 6),
+                      borderRadius: BorderRadius.circular(
+                        AppTheme.cardRadius - 6,
+                      ),
                     ),
-                    child: Text('生成',
-                        style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
-                            color: context.palette.accentText)),
+                    child: Text(
+                      '生成',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: context.palette.accentText,
+                      ),
+                    ),
                   ),
                 ),
               ],
@@ -1432,41 +1504,46 @@ class _InsightCardState extends ConsumerState<_InsightCard> {
             const SizedBox(height: 8),
             Row(
               children: [
-                Text(
-                  _at!.month == DateTime.now().month &&
-                          _at!.day == DateTime.now().day
-                      ? '今天更新'
-                      : '${_at!.month}/${_at!.day} 更新',
-                  style: AppTheme.captionSm(inkSec),
-                ),
+                Text(_updatedLabel(), style: AppTheme.captionSm(inkSec)),
                 const Spacer(),
                 if (_loading)
                   const SizedBox(
-                      width: 16,
-                      height: 16,
-                      child: CircularProgressIndicator(strokeWidth: 2))
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
                 else
                   GestureDetector(
                     onTap: aiReady ? _generate : null,
                     behavior: HitTestBehavior.opaque,
                     child: Container(
                       padding: const EdgeInsets.symmetric(
-                          horizontal: 12, vertical: 6),
+                        horizontal: 12,
+                        vertical: 6,
+                      ),
                       decoration: BoxDecoration(
                         color: AppTheme.green.withValues(alpha: 0.12),
-                        borderRadius: BorderRadius.circular(AppTheme.cardRadius - 6),
+                        borderRadius: BorderRadius.circular(
+                          AppTheme.cardRadius - 6,
+                        ),
                       ),
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          const Icon(PhosphorIconsDuotone.arrowClockwise,
-                              size: 13, color: AppTheme.green),
+                          const Icon(
+                            PhosphorIconsDuotone.arrowClockwise,
+                            size: 13,
+                            color: AppTheme.green,
+                          ),
                           const SizedBox(width: 4),
-                          Text('更新',
-                              style: TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w600,
-                                  color: AppTheme.green)),
+                          Text(
+                            '更新',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: AppTheme.green,
+                            ),
+                          ),
                         ],
                       ),
                     ),
@@ -1477,15 +1554,16 @@ class _InsightCardState extends ConsumerState<_InsightCard> {
           if (_error != null && _text != null)
             Padding(
               padding: const EdgeInsets.only(top: 6),
-              child: Text('（刷新失败：$_error）',
-                  style: AppTheme.captionSm(AppTheme.warnRed)),
+              child: Text(
+                '（刷新失败：$_error）',
+                style: AppTheme.captionSm(AppTheme.warnRed),
+              ),
             ),
         ],
       ),
     );
   }
 }
-
 
 /// 首页「今日用药」打卡卡：进行中计划 × 时段圆点，点按即打卡。
 class _TodayMedsCard extends ConsumerWidget {
@@ -1496,13 +1574,15 @@ class _TodayMedsCard extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final p = context.palette;
-    final plans = (ref.watch(medicationPlansProvider(pet.id)).valueOrNull ??
-            const <MedicationPlan>[])
-        .where((x) => x.isOngoing)
-        .toList();
+    final plans =
+        (ref.watch(medicationPlansProvider(pet.id)).valueOrNull ??
+                const <MedicationPlan>[])
+            .where((x) => x.isOngoing)
+            .toList();
     if (plans.isEmpty) return const SizedBox.shrink();
     final logs =
-        ref.watch(medLogsProvider(pet.id)).valueOrNull ?? const <String, Set<int>>{};
+        ref.watch(medLogsProvider(pet.id)).valueOrNull ??
+        const <String, Set<int>>{};
 
     return Padding(
       padding: const EdgeInsets.only(top: 22),
@@ -1511,8 +1591,7 @@ class _TodayMedsCard extends ConsumerWidget {
         children: [
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 20),
-            child: Text('今日用药 💊',
-                style: AppTheme.cardTitle(p.textPrimary)),
+            child: Text('今日用药 💊', style: AppTheme.cardTitle(p.textPrimary)),
           ),
           const SizedBox(height: 10),
           Padding(
@@ -1528,7 +1607,9 @@ class _TodayMedsCard extends ConsumerWidget {
                     if (i > 0) Divider(height: 1, indent: 52, color: p.divider),
                     Padding(
                       padding: const EdgeInsets.symmetric(
-                          horizontal: 14, vertical: 12),
+                        horizontal: 14,
+                        vertical: 12,
+                      ),
                       child: Row(
                         children: [
                           Container(
@@ -1538,8 +1619,11 @@ class _TodayMedsCard extends ConsumerWidget {
                               color: AppTheme.gold.withValues(alpha: 0.16),
                               shape: BoxShape.circle,
                             ),
-                            child: const Icon(PhosphorIconsDuotone.pill,
-                                size: 20, color: AppTheme.goldText),
+                            child: const Icon(
+                              PhosphorIconsDuotone.pill,
+                              size: 20,
+                              color: AppTheme.goldText,
+                            ),
                           ),
                           const SizedBox(width: 12),
                           Expanded(
@@ -1550,12 +1634,13 @@ class _TodayMedsCard extends ConsumerWidget {
                               style: AppTheme.cardTitle(p.textPrimary),
                             ),
                           ),
-                          for (var slot = 0;
-                              slot < plans[i].timesPerDay;
-                              slot++)
+                          for (
+                            var slot = 0;
+                            slot < plans[i].timesPerDay;
+                            slot++
+                          )
                             Padding(
-                              padding:
-                                  EdgeInsets.only(left: slot == 0 ? 8 : 6),
+                              padding: EdgeInsets.only(left: slot == 0 ? 8 : 6),
                               child: InkWell(
                                 onTap: () async {
                                   HapticFeedback.selectionClick();
@@ -1580,34 +1665,37 @@ class _TodayMedsCard extends ConsumerWidget {
                                   button: true,
                                   // 打卡状态切换时的过冲弹跳（手感反馈）。
                                   child: AnimatedScale(
-                                    scale: (logs[plans[i].id] ??
-                                                const <int>{})
+                                    scale:
+                                        (logs[plans[i].id] ?? const <int>{})
                                             .contains(slot)
                                         ? 1.12
                                         : 1.0,
                                     duration: Motion.normal,
                                     curve: Curves.easeOutBack,
                                     child: Container(
-                                  width: 24,
-                                  height: 24,
-                                  decoration: BoxDecoration(
-                                    shape: BoxShape.circle,
-                                    color: (logs[plans[i].id] ?? const <int>{})
-                                            .contains(slot)
-                                        ? AppTheme.gold
-                                        : p.textTertiary
-                                            .withValues(alpha: 0.14),
+                                      width: 24,
+                                      height: 24,
+                                      decoration: BoxDecoration(
+                                        shape: BoxShape.circle,
+                                        color:
+                                            (logs[plans[i].id] ?? const <int>{})
+                                                .contains(slot)
+                                            ? AppTheme.gold
+                                            : p.textTertiary.withValues(
+                                                alpha: 0.14,
+                                              ),
+                                      ),
+                                      child: Icon(
+                                        PhosphorIconsFill.check,
+                                        size: 13,
+                                        color:
+                                            (logs[plans[i].id] ?? const <int>{})
+                                                .contains(slot)
+                                            ? Colors.white
+                                            : p.textTertiary,
+                                      ),
+                                    ),
                                   ),
-                                  child: Icon(
-                                    PhosphorIconsFill.check,
-                                    size: 13,
-                                    color: (logs[plans[i].id] ?? const <int>{})
-                                            .contains(slot)
-                                        ? Colors.white
-                                        : p.textTertiary,
-                                  ),
-                                  ),
-                                ),
                                 ),
                               ),
                             ),

@@ -73,13 +73,16 @@ final spaceSyncProvider = Provider<SpaceSync>(
 final cbClientProvider = Provider<CbClient>((ref) {
   final client = CbClient();
   // 冷启动恢复上次会话（失败静默——未登录状态）。
-  client.restoreSession();
+  // 只是"点火"：真正等恢复完成由 ensureSession()/restoreOnce() 兜住，
+  // 避免恢复还没跑完就先匿名登录、把手机号身份顶掉。
+  client.restoreOnce();
   return client;
 });
 
-/// CloudBase 登录态（惰性：首次 watch 触发恢复检查）。
+/// CloudBase 登录态（惰性：首次 watch 会等冷启动会话恢复完成）。
 final cbAuthStateProvider = FutureProvider<bool>((ref) async {
   final cb = ref.read(cbClientProvider);
+  await cb.restoreOnce();
   return cb.isLoggedIn;
 });
 
@@ -147,11 +150,8 @@ Future<bool> ensureWritable(
     if (space.endpoint == 'cloudbase') {
       await ref.read(cbSpaceSyncProvider).sync(space);
     } else {
-      if (space.endpoint == 'cloudbase') {
-          await ref.read(cbSpaceSyncProvider).sync(space);
-        } else {
-          await ref.read(spaceSyncProvider).pull(space);
-        }
+      // 旧 TOS 空间：写前只拉不推（推送由 autoPushIfNeeded 负责）。
+      await ref.read(spaceSyncProvider).pull(space);
     }
   } catch (_) {} // 拉取失败不阻塞：冲突留给下次同步合并
   scheduleAutoSync(ref.read, petId ?? '');
@@ -359,6 +359,8 @@ final backupServiceProvider = Provider<BackupService>((ref) => BackupService(
       ref.read(expenseRepoProvider),
       ref.read(dietRepoProvider),
       ref.read(settingsRepoProvider),
+      ref.read(medicationRepoProvider),
+      ref.read(chatSessionRepoProvider),
     ));
 
 // ---------- 设置 ----------
@@ -539,6 +541,7 @@ class AiConfigNotifier extends StateNotifier<AiConfig> {
     }
     state = AiConfig(
       enabled: config.enabled,
+      provider: config.provider,
       baseUrl: config.baseUrl,
       apiKey: key ?? '',
       model: config.model,
@@ -559,8 +562,9 @@ final aiClientProvider = Provider<AiClient>((ref) {
   return AiClient(config);
 });
 
-final aiServiceProvider = Provider<AiService>(
-    (ref) => AiService(ref.read(aiClientProvider)));
+/// AI 服务门面（依赖 client，配置保存后立即生效；此前用 read 导致改配置要重启）。
+final aiServiceProvider =
+    Provider<AiService>((ref) => AiService(ref.watch(aiClientProvider)));
 
 // ---------- 其他 ----------
 

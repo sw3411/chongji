@@ -36,10 +36,16 @@ class CbSocial {
 
   /// 按手机号查用户（加好友用）。
   Future<Map<String, dynamic>?> findByPhone(String phone) async {
-    final phoneArg = (phone.startsWith('+') ? phone : '+86$phone')
-        .replaceAll(' ', '');
-    final rows = await _cb.pgQuery('users', 'phone=eq.$phoneArg',
-        select: 'sub,name,phone', limit: 1);
+    final phoneArg = (phone.startsWith('+') ? phone : '+86$phone').replaceAll(
+      ' ',
+      '',
+    );
+    final rows = await _cb.pgQuery(
+      'users',
+      'phone=eq.$phoneArg',
+      select: 'sub,name,phone',
+      limit: 1,
+    );
     return rows.isEmpty ? null : rows.first;
   }
 
@@ -53,11 +59,15 @@ class CbSocial {
     if (target == null) return '该手机号未注册宠迹';
     final targetSub = target['sub'] as String;
     if (targetSub == me) return '不能添加自己';
-    // 已有任一方向的好友关系？
-    final either = await _cb.pgQuery('friendships',
-        'or=(requester_sub.eq.$me,and(addressee_sub.eq.$targetSub)),'
-        'or=(requester_sub.eq.$targetSub,and(addressee_sub.eq.$me))',
-        limit: 5);
+    // 已有任一方向的好友关系？——PostgREST 的 or= 只能出现一次，
+    // 两个 or= 参数时后者会被丢弃（曾经漏掉反方向申请）。正确写法是
+    // 一个 or，里面并列两个 and。
+    final either = await _cb.pgQuery(
+      'friendships',
+      'or=(and(requester_sub.eq.$me,addressee_sub.eq.$targetSub),'
+          'and(requester_sub.eq.$targetSub,addressee_sub.eq.$me))',
+      limit: 5,
+    );
     for (final r in either) {
       if (r['status'] == 'accepted') return '你们已经是好友';
       if (r['status'] == 'pending') return '已有待处理的好友申请';
@@ -75,16 +85,26 @@ class CbSocial {
   /// 我收到的好友申请。
   Future<List<Map<String, dynamic>>> pendingRequests() async {
     await _cb.ensureSession();
-    return _cb.pgQuery('friendships',
-        'addressee_sub=eq.${_cb.sub}&status=eq.pending',
-        select: 'id,requester_sub,requester_name,status,created_at',
-        order: 'created_at.desc', limit: 50);
+    // ⚠️ 只能 select 真实存在的列：friendships 建表里没有 requester_name
+    // （名字由上层 nameOf(requester_sub) 补），带上它 PostgREST 会 400
+    // "column friendships.requester_name does not exist"。
+    return _cb.pgQuery(
+      'friendships',
+      'addressee_sub=eq.${_cb.sub}&status=eq.pending',
+      select: 'id,requester_sub,status,created_at',
+      order: 'created_at.desc',
+      limit: 50,
+    );
   }
 
   /// 申请发起方的名字（联表查询用简化法：查 users）。
   Future<String> nameOf(String sub) async {
-    final rows = await _cb.pgQuery('users', 'sub=eq.$sub',
-        select: 'name,phone', limit: 1);
+    final rows = await _cb.pgQuery(
+      'users',
+      'sub=eq.$sub',
+      select: 'name,phone',
+      limit: 1,
+    );
     if (rows.isEmpty) return '宠友';
     final n = rows.first['name'] as String?;
     if (n != null && n.isNotEmpty) return n;
@@ -105,8 +125,12 @@ class CbSocial {
     await _cb.ensureSession();
     final me = _cb.sub!;
     final out = <Map<String, dynamic>>[];
-    final rows = await _cb.pgQuery('friendships', 'status=eq.accepted',
-        select: 'requester_sub,addressee_sub', limit: 200);
+    final rows = await _cb.pgQuery(
+      'friendships',
+      'status=eq.accepted',
+      select: 'requester_sub,addressee_sub',
+      limit: 200,
+    );
     for (final r in rows) {
       final req = r['requesterSub'] as String;
       final addr = r['addresseeSub'] as String;
@@ -131,29 +155,10 @@ class CbSocial {
 
   // ---------- 公开时刻 ----------
 
-  /// 发布到社交层（visibility: friends / public）。
-  Future<void> publishMoment({
-    required String text,
-    required List<String> imageUrls,
-    required String petName,
-    required String visibility,
-  }) async {
-    await upsertMyProfile();
-    await _cb.pgInsert('public_moments', {
-      'id': 'pm-${DateTime.now().microsecondsSinceEpoch}',
-      'ownerSub': _cb.sub!,
-      'ownerName': await nameOf(_cb.sub!),
-      'petName': petName,
-      'text': text,
-      'imageUrls': imageUrls,
-      'visibility': visibility,
-      'createdAt': DateTime.now().toIso8601String(),
-    });
-  }
-
   /// 发布动态（带图片）：图片 base64 入 social_images 表（与家庭图同模式，
   /// 但明文——社交层用户主动公开）。图片与动态用 momentId 关联，feed 按需拉取。
-  Future<void> publishMomentWithImages({
+  /// 返回云端动态 id（供调用方记录关联、后续撤回）。
+  Future<String> publishMomentWithImages({
     required String text,
     required List<String> localImagePaths,
     required String petName,
@@ -161,8 +166,7 @@ class CbSocial {
   }) async {
     await upsertMyProfile();
     // 先建动态拿 id，再挂图。
-    final momentId =
-        'pm-${DateTime.now().microsecondsSinceEpoch}';
+    final momentId = 'pm-${DateTime.now().microsecondsSinceEpoch}';
     await _cb.pgInsert('public_moments', {
       'id': momentId,
       'ownerSub': _cb.sub!,
@@ -180,12 +184,14 @@ class CbSocial {
         // 压缩失败回退原图（>4MB 则跳过该图）。
         Uint8List bytes;
         try {
-          bytes = await FlutterImageCompress.compressWithFile(
-            path,
-            minWidth: 1080,
-            minHeight: 1080,
-            quality: 82,
-          ) ?? await File(path).readAsBytes();
+          bytes =
+              await FlutterImageCompress.compressWithFile(
+                path,
+                minWidth: 1080,
+                minHeight: 1080,
+                quality: 82,
+              ) ??
+              await File(path).readAsBytes();
         } catch (_) {
           bytes = await File(path).readAsBytes();
         }
@@ -202,57 +208,105 @@ class CbSocial {
         // 单图失败跳过。
       }
     }
+    return momentId;
+  }
+
+  /// 更新已发布动态的文本 / 宠物名 / 可见范围（PATCH）。
+  ///
+  /// 必须同时带 owner_sub 条件：PostgREST 的 PATCH 对 0 行也返回 204，
+  /// 只按 id 更新时无法确认改到的是不是自己的动态。
+  Future<void> updateMoment(
+    String momentId, {
+    String? text,
+    String? petName,
+    String? visibility,
+  }) async {
+    await _cb.ensureSession();
+    final fields = <String, dynamic>{
+      if (text != null) 'text': text,
+      if (petName != null) 'petName': petName,
+      if (visibility != null) 'visibility': visibility,
+    };
+    if (fields.isEmpty) return;
+    await _cb.pgUpdateWhere(
+      'public_moments',
+      'id=eq.$momentId&owner_sub=eq.${_cb.sub}',
+      fields,
+    );
   }
 
   /// 拉某条动态的图片（base64 列表，按 idx 排序）。
   Future<List<String>> imagesOf(String momentId) async {
-    final rows = await _cb.pgQuery('social_images',
-        'moment_id=eq.$momentId&select=bytes',
-        order: 'idx.asc', limit: 10);
+    // select 走参数（不要塞进 filter 里：pgQuery 本身就会带一个 select=，
+    // 重复参数谁生效取决于服务端实现）。
+    final rows = await _cb.pgQuery(
+      'social_images',
+      'moment_id=eq.$momentId',
+      select: 'bytes',
+      order: 'idx.asc',
+      limit: 10,
+    );
     return rows.map((r) => '${r['bytes']}').toList();
   }
 
   /// 某用户的全部公开动态（好友主页）。
-  Future<List<Map<String, dynamic>>> momentsOf(String ownerSub,
-      {int limit = 50}) async {
+  Future<List<Map<String, dynamic>>> momentsOf(
+    String ownerSub, {
+    int limit = 50,
+  }) async {
     await _cb.ensureSession();
-    return _cb.pgQuery('public_moments', 'owner_sub=eq.$ownerSub',
-        select: 'id,owner_sub,owner_name,pet_name,text,image_urls,'
-            'visibility,like_count,comment_count,created_at',
-        order: 'created_at.desc', limit: limit);
+    return _cb.pgQuery(
+      'public_moments',
+      'owner_sub=eq.$ownerSub',
+      select: _feedFields,
+      order: 'created_at.desc',
+      limit: limit,
+    );
   }
 
+  /// feed 统一字段（momentsOf / feed 共用，避免两处漂移）。
+  static const _feedFields =
+      'id,owner_sub,owner_name,pet_name,text,'
+      'image_urls,visibility,like_count,comment_count,created_at';
+
   /// 拉动态：scope=friends（好友+自己）/ public（全部公开）。
-  Future<List<Map<String, dynamic>>> feed(String scope,
-      {int limit = 30}) async {
+  Future<List<Map<String, dynamic>>> feed(
+    String scope, {
+    int limit = 30,
+  }) async {
     await _cb.ensureSession();
     if (scope == 'public') {
-      return _cb.pgQuery('public_moments', 'visibility=eq.public',
-          select: 'id,owner_sub,owner_name,pet_name,text,image_urls,'
-              'visibility,like_count,comment_count,created_at',
-          order: 'created_at.desc', limit: limit);
+      return _cb.pgQuery(
+        'public_moments',
+        'visibility=eq.public',
+        select: _feedFields,
+        order: 'created_at.desc',
+        limit: limit,
+      );
     }
     final subs = await friendSubs();
     subs.add(_cb.sub!);
-    // friends 可见 = visibility in (friends, public) 且 owner 在好友集。
-    final all = <Map<String, dynamic>>[];
-    for (final vis in ['friends', 'public']) {
-      final rows = await _cb.pgQuery('public_moments', 'visibility=eq.$vis',
-          select: 'id,owner_sub,owner_name,pet_name,text,image_urls,'
-              'visibility,like_count,comment_count,created_at',
-          order: 'created_at.desc', limit: limit);
-      all.addAll(rows.where((r) => subs.contains(r['ownerSub'])));
-    }
-    all.sort((a, b) => ('${b['createdAt']}').compareTo('${a['createdAt']}'));
-    return all.take(limit).toList();
+    // friends 可见 = visibility in (friends, public) 且作者在好友集内。
+    // 旧实现是把两种可见范围的全量拉回来再在本地过滤：无关用户的行会
+    // 先吃掉 limit 配额，好友内容反而可能缺失。改成服务端过滤。
+    return _cb.pgQuery(
+      'public_moments',
+      'visibility=in.(friends,public)&owner_sub=in.(${subs.join(',')})',
+      select: _feedFields,
+      order: 'created_at.desc',
+      limit: limit,
+    );
   }
 
   // ---------- 点赞 / 评论 ----------
 
   Future<bool> isLiked(String momentId) async {
-    final rows = await _cb.pgQuery('moment_likes',
-        'moment_id=eq.$momentId&liker_sub=eq.${_cb.sub}',
-        select: 'liker_sub', limit: 1);
+    final rows = await _cb.pgQuery(
+      'moment_likes',
+      'moment_id=eq.$momentId&liker_sub=eq.${_cb.sub}',
+      select: 'liker_sub',
+      limit: 1,
+    );
     return rows.isNotEmpty;
   }
 
@@ -261,17 +315,24 @@ class CbSocial {
     await _cb.ensureSession();
     final liked = await isLiked(momentId);
     if (liked) {
-      await _cb.pgDeleteWhere('moment_likes', 'moment_id=eq.$momentId');
-      await _cb.pgUpdateWhere('public_moments', 'id=eq.$momentId',
-          {'likeCount': currentCount > 0 ? currentCount - 1 : 0});
+      // 必须带 liker_sub：moment_likes 主键是 (moment_id, liker_sub)，
+      // 只按 moment_id 删会把这条动态上**所有人**的赞一起清掉。
+      await _cb.pgDeleteWhere(
+        'moment_likes',
+        'moment_id=eq.$momentId&liker_sub=eq.${_cb.sub}',
+      );
+      await _cb.pgUpdateWhere('public_moments', 'id=eq.$momentId', {
+        'likeCount': currentCount > 0 ? currentCount - 1 : 0,
+      });
       return false;
     }
     await _cb.pgInsert('moment_likes', {
       'momentId': momentId,
       'likerSub': _cb.sub!,
     });
-    await _cb.pgUpdateWhere(
-        'public_moments', 'id=eq.$momentId', {'likeCount': currentCount + 1});
+    await _cb.pgUpdateWhere('public_moments', 'id=eq.$momentId', {
+      'likeCount': currentCount + 1,
+    });
     return true;
   }
 
@@ -281,18 +342,26 @@ class CbSocial {
     await _cb.ensureSession();
     final me = _cb.sub!;
     // 我的动态 id 集。
-    final mine = await _cb.pgQuery('public_moments', 'owner_sub=eq.$me',
-        select: 'id,text', limit: 100);
+    final mine = await _cb.pgQuery(
+      'public_moments',
+      'owner_sub=eq.$me',
+      select: 'id,text',
+      limit: 100,
+    );
     if (mine.isEmpty) return const [];
     final out = <Map<String, dynamic>>[];
-    final weekAgo =
-        DateTime.now().subtract(const Duration(days: 7)).toIso8601String();
+    final weekAgo = DateTime.now()
+        .subtract(const Duration(days: 7))
+        .toIso8601String();
     for (final m in mine) {
       final mid = m['id'] as String;
       // 谁赞了。
       final likes = await _cb.pgQuery(
-          'moment_likes', 'moment_id=eq.$mid&created_at=gte.$weekAgo',
-          select: 'liker_sub,created_at', limit: 50);
+        'moment_likes',
+        'moment_id=eq.$mid&created_at=gte.$weekAgo',
+        select: 'liker_sub,created_at',
+        limit: 50,
+      );
       for (final l in likes) {
         final who = '${l['likerSub']}';
         if (who == me) continue;
@@ -306,8 +375,11 @@ class CbSocial {
       }
       // 谁评了。
       final cmts = await _cb.pgQuery(
-          'moment_comments', 'moment_id=eq.$mid&created_at=gte.$weekAgo',
-          select: 'author_sub,author_name,text,created_at', limit: 50);
+        'moment_comments',
+        'moment_id=eq.$mid&created_at=gte.$weekAgo',
+        select: 'author_sub,author_name,text,created_at',
+        limit: 50,
+      );
       for (final c in cmts) {
         final who = '${c['authorSub']}';
         if (who == me) continue;
@@ -326,20 +398,40 @@ class CbSocial {
   }
 
   /// 删除自己的动态（校验 owner）。
+  ///
+  /// 归属必须先查：PostgREST 的 DELETE 对 0 行也是 204，用「id + owner」
+  /// 双条件删时无法从结果判断是否删到了——若直接接着删评论/点赞，非本人
+  /// 调用会把别人动态下的互动清空而动态本身还在。
   Future<void> deleteMoment(String momentId) async {
     await _cb.ensureSession();
-    // 只删自己的：按 id + owner 双条件。
+    final me = _cb.sub!;
+    final rows = await _cb.pgQuery(
+      'public_moments',
+      'id=eq.$momentId',
+      select: 'owner_sub',
+      limit: 1,
+    );
+    if (rows.isEmpty) return; // 已不存在（他端已删），幂等返回
+    if ('${rows.first['ownerSub']}' != me) {
+      throw CbException('只能删除自己发布的动态');
+    }
     await _cb.pgDeleteWhere(
-        'public_moments', 'id=eq.$momentId&owner_sub=eq.${_cb.sub}');
+      'public_moments',
+      'id=eq.$momentId&owner_sub=eq.$me',
+    );
     await _cb.pgDeleteWhere('moment_comments', 'moment_id=eq.$momentId');
     await _cb.pgDeleteWhere('moment_likes', 'moment_id=eq.$momentId');
     await _cb.pgDeleteWhere('social_images', 'moment_id=eq.$momentId');
   }
 
   Future<List<Map<String, dynamic>>> comments(String momentId) async {
-    return _cb.pgQuery('moment_comments', 'moment_id=eq.$momentId',
-        select: 'id,author_sub,author_name,text,created_at',
-        order: 'created_at.asc', limit: 100);
+    return _cb.pgQuery(
+      'moment_comments',
+      'moment_id=eq.$momentId',
+      select: 'id,author_sub,author_name,text,created_at',
+      order: 'created_at.asc',
+      limit: 100,
+    );
   }
 
   Future<void> addComment(String momentId, String text) async {
@@ -353,9 +445,14 @@ class CbSocial {
       'createdAt': DateTime.now().toIso8601String(),
     });
     // 计数以服务端实际行为准（避免本地未加载完导致偏小）。
-    final rows = await _cb.pgQuery('moment_comments',
-        'moment_id=eq.$momentId&select=1', limit: 200);
-    await _cb.pgUpdateWhere('public_moments', 'id=eq.$momentId',
-        {'commentCount': rows.length});
+    final rows = await _cb.pgQuery(
+      'moment_comments',
+      'moment_id=eq.$momentId',
+      select: 'id',
+      limit: 200,
+    );
+    await _cb.pgUpdateWhere('public_moments', 'id=eq.$momentId', {
+      'commentCount': rows.length,
+    });
   }
 }

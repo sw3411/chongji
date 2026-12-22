@@ -139,7 +139,7 @@ class QuickAddLocalParser {
       cycleDays:
           healthType == HealthRecordType.vaccine ? 365 : null,
       expenseCategory: expenseCategory,
-      amountYuan: isExpense ? amountYuan : null,
+      amountYuan: amountYuan,
       momentType: momentType,
       notes: notes,
     );

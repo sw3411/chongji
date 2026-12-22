@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
-import 'package:phosphor_flutter/phosphor_flutter.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:phosphor_flutter/phosphor_flutter.dart';
 
 import '../../app/providers.dart';
 import '../../app/theme.dart';
@@ -12,18 +12,20 @@ class SyncButton extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final busy = ref.watch(syncBusyProvider);
-    final cs = Theme.of(context).colorScheme;
+    final p = context.palette;
     return IconButton(
       tooltip: busy ? '同步中…' : '同步云空间',
-      onPressed:
-          busy ? null : () => manualSyncCurrentPet(ref, context),
+      onPressed: busy ? null : () => manualSyncCurrentPet(ref, context),
       icon: busy
-          ? const SizedBox(
+          ? SizedBox(
               width: 18,
               height: 18,
-              child: CircularProgressIndicator(strokeWidth: 2),
+              child: CircularProgressIndicator(
+                strokeWidth: 2,
+                color: p.accentText,
+              ),
             )
-          : Icon(PhosphorIconsDuotone.arrowsClockwise, color: cs.primary),
+          : Icon(PhosphorIconsDuotone.arrowsClockwise, color: p.accentText),
     );
   }
 }
@@ -37,11 +39,13 @@ class SyncButtonLight extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final busy = ref.watch(syncBusyProvider);
-    final status = ref.watch(familySyncStatusProvider).value ?? FamilySyncStatus.none;
+    final status =
+        ref.watch(familySyncStatusProvider).value ?? FamilySyncStatus.none;
+    final p = context.palette;
     final dotColor = switch (status) {
-      FamilySyncStatus.dirty => const Color(0xFFE0A84F), // 有未推送修改
-      FamilySyncStatus.synced => const Color(0xFF57CF97), // 已同步
-      _ => null, // 无家庭
+      FamilySyncStatus.dirty => p.warning,
+      FamilySyncStatus.synced => p.success,
+      _ => null,
     };
     return IconButton(
       tooltip: busy
@@ -51,13 +55,15 @@ class SyncButtonLight extends ConsumerWidget {
               FamilySyncStatus.synced => '家庭数据已同步',
               _ => '同步云空间',
             },
-      onPressed:
-          busy ? null : () => manualSyncCurrentPet(ref, context),
+      onPressed: busy ? null : () => manualSyncCurrentPet(ref, context),
       icon: busy
           ? const SizedBox(
               width: 18,
               height: 18,
-              child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+              child: CircularProgressIndicator(
+                strokeWidth: 2,
+                color: Colors.white,
+              ),
             )
           : Stack(
               clipBehavior: Clip.none,
@@ -72,13 +78,12 @@ class SyncButtonLight extends ConsumerWidget {
                     right: -1,
                     top: -1,
                     child: Container(
-                      width: 7,
-                      height: 7,
+                      width: 7.5,
+                      height: 7.5,
                       decoration: BoxDecoration(
                         color: dotColor,
                         shape: BoxShape.circle,
-                        border: Border.all(
-                            color: Colors.black45, width: 1),
+                        border: Border.all(color: Colors.black45, width: 1),
                       ),
                     ),
                   ),

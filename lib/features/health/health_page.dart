@@ -1,22 +1,23 @@
 import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
-import 'package:phosphor_flutter/phosphor_flutter.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:phosphor_flutter/phosphor_flutter.dart';
 
 import '../../app/providers.dart';
 import '../../app/theme.dart';
 import '../../core/constants/bcs.dart';
+import '../../core/notifications/notification_service.dart';
 import '../../domain/models/enums.dart';
 import '../../domain/models/health_record.dart';
 import '../../domain/models/pet.dart';
 import '../../domain/services/health_calculator.dart';
 import '../../shared/widgets/common.dart';
-import '../health/medication_section.dart';
 import '../../shared/widgets/sync_button.dart';
+import '../health/medication_section.dart';
 
-/// 健康页：沉浸式健康大卡（渐变 + 背景 sparkline）+ 趋势图 +
-/// 疫苗/驱虫到期 + 类型筛选 + 按月分组记录。
+/// 健康页：宠物切换 + 体重/体型状态大卡 + 趋势图 + 疫苗/驱虫一键完成 + 用药计划 + 搜索筛选记录。
 class HealthPage extends ConsumerStatefulWidget {
   const HealthPage({super.key});
 
@@ -25,17 +26,23 @@ class HealthPage extends ConsumerStatefulWidget {
 }
 
 class _HealthPageState extends ConsumerState<HealthPage> {
-  /// 体重图窗口（天）：90/180/365/0=全部。
   int _chartWindowDays = 90;
-
   HealthRecordType? _filter;
+  String _searchQuery = '';
+  final _searchCtl = TextEditingController();
+
+  @override
+  void dispose() {
+    _searchCtl.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
     final pets = ref.watch(petsProvider).valueOrNull ?? const <Pet>[];
     if (pets.isEmpty) {
-      return Scaffold(
-        appBar: AppBar(title: const Text('健康')),
+      return PageScaffold(
+        title: '健康',
         body: EmptyView(
           icon: PhosphorIconsDuotone.pawPrint,
           title: '先添加一只宠物吧',
@@ -46,16 +53,16 @@ class _HealthPageState extends ConsumerState<HealthPage> {
         ),
       );
     }
+
+    final p = context.palette;
     final pet = ref.watch(currentPetProvider) ?? pets.first;
     final records = ref.watch(currentPetRecordsProvider);
-    final dark = Theme.of(context).brightness == Brightness.dark;
     final sorted = [...records]..sort((a, b) => b.date.compareTo(a.date));
 
     final weights = records
         .where((r) => r.type == HealthRecordType.weight && r.value != null)
         .toList()
       ..sort((a, b) => a.date.compareTo(b.date));
-    // 折线图窗口可切（3 月/半年/1 年/全部）；窗口内不足 2 点时回退全部。
     var chartWeights = _chartWindowDays == 0
         ? weights
         : weights
@@ -63,6 +70,7 @@ class _HealthPageState extends ConsumerState<HealthPage> {
                 DateTime.now().subtract(Duration(days: _chartWindowDays))))
             .toList();
     if (chartWeights.length < 2) chartWeights = weights;
+
     final bcsRecords = records
         .where((r) => r.type == HealthRecordType.bcs && r.value != null)
         .toList()
@@ -70,8 +78,8 @@ class _HealthPageState extends ConsumerState<HealthPage> {
     final latestWeight = weights.isEmpty ? null : weights.last;
     final latestBcs = HealthCalculator.latestBcs(records);
     final weightChange = HealthCalculator.weightChange(records, 30);
+    final weightStatus = HealthCalculator.weightStatus(pet, records);
 
-    // 体型趋势：最近两次评估对比（变胖/变瘦/维持）。
     (String, Color?)? bcsTrend;
     if (bcsRecords.length >= 2 &&
         bcsRecords.last.value != null &&
@@ -79,13 +87,12 @@ class _HealthPageState extends ConsumerState<HealthPage> {
       final d = bcsRecords.last.value!.toInt() -
           bcsRecords[bcsRecords.length - 2].value!.toInt();
       bcsTrend = d > 0
-          ? ('变胖', AppTheme.warnRed)
+          ? ('变胖', p.danger)
           : d < 0
-              ? ('变瘦', AppTheme.okGreen)
+              ? ('变瘦', p.success)
               : ('维持', null);
     }
 
-    // 体重/体型每条记录的「上一次」，用于行内较上次对比。
     final prevById = <String, HealthRecord>{};
     for (final t in [HealthRecordType.weight, HealthRecordType.bcs]) {
       final asc = records.where((r) => r.type == t).toList()
@@ -95,7 +102,6 @@ class _HealthPageState extends ConsumerState<HealthPage> {
       }
     }
 
-    // 类型筛选：全部 + 出现过的类型（带计数）。
     final typeCounts = <HealthRecordType, int>{};
     for (final r in records) {
       typeCounts[r.type] = (typeCounts[r.type] ?? 0) + 1;
@@ -103,187 +109,257 @@ class _HealthPageState extends ConsumerState<HealthPage> {
     final presentTypes = HealthRecordType.values
         .where((t) => typeCounts.containsKey(t))
         .toList();
-    final filtered = _filter == null
-        ? sorted
-        : sorted.where((r) => r.type == _filter).toList();
+
+    final q = _searchQuery.trim().toLowerCase();
+    final filtered = sorted.where((r) {
+      if (_filter != null && r.type != _filter) return false;
+      if (q.isEmpty) return true;
+      final hay = [
+        r.type.label,
+        r.textValue ?? '',
+        r.diagnosis ?? '',
+        r.notes ?? '',
+      ].join(' ').toLowerCase();
+      return hay.contains(q);
+    }).toList();
+
     final hasCycleRecords =
         records.any((r) => r.type == HealthRecordType.vaccine) ||
             records.any((r) => r.type == HealthRecordType.dewormIn) ||
             records.any((r) => r.type == HealthRecordType.dewormOut);
 
     return PageScaffold(
-      title: '${pet.name} · 健康',
+      title: '健康',
+      leading: PetSwitcherChip(
+        pet: pet,
+        pets: pets,
+        onSelect: (id) => ref.read(currentPetIdProvider.notifier).select(id),
+        onAddPet: () => context.push('/pet/new'),
+      ),
       actions: [
         const SyncButton(),
         IconButton(
-          icon: Icon(PhosphorIconsDuotone.fileText,
-              color: AppTheme.goldText),
+          icon: Icon(PhosphorIconsDuotone.fileText, color: p.goldText),
           tooltip: '就诊健康卡',
+          constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+          padding: const EdgeInsets.all(6),
           onPressed: () => context.push('/health/vetcard', extra: pet),
         ),
         IconButton(
-          icon: Icon(PhosphorIconsDuotone.cake,
-              color: AppTheme.goldText),
+          icon: Icon(PhosphorIconsDuotone.cake, color: p.goldText),
           tooltip: '健康年报',
+          constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+          padding: const EdgeInsets.all(6),
           onPressed: () => context.push('/health/yearbook', extra: pet),
         ),
         IconButton(
-          icon: Icon(PhosphorIconsDuotone.calendarBlank,
-              color: context.palette.textSecondary),
+          icon: Icon(
+            PhosphorIconsDuotone.calendarBlank,
+            color: p.textSecondary,
+          ),
           tooltip: '日历',
+          constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+          padding: const EdgeInsets.all(6),
           onPressed: () => context.push('/calendar'),
-        ),
-        IconButton(
-          icon: Icon(PhosphorIconsDuotone.plus,
-              color: context.palette.textSecondary),
-          tooltip: '添加记录',
-          onPressed: () => context.push('/health/record/new'),
         ),
       ],
       body: sorted.isEmpty
           ? EmptyView(
               icon: PhosphorIconsDuotone.heartbeat,
               title: '还没有健康记录',
-              subtitle: '记录体重、疫苗、驱虫，到期自动提醒 ⏰',
-              action: FilledButton(
+              subtitle: '记录体重、疫苗、驱虫，到期自动提醒',
+              action: FilledButton.icon(
                 onPressed: () => context.push('/health/record/new'),
-                child: const Text('记第一条'),
+                icon: const Icon(PhosphorIconsDuotone.plus),
+                label: const Text('记第一条'),
               ),
             )
           : RefreshIndicator.adaptive(
               onRefresh: () => manualSyncCurrentPet(ref, context),
               child: ListView(
-              padding: const EdgeInsets.fromLTRB(16, 4, 16, 100),
-              children: [
-                // ---- 顶部数据区：大数字直接落在画布上 ----
-                _DataHeader(
-                  latestWeight: latestWeight?.value,
-                  weightChange: weightChange?.$1,
-                  bcs: latestBcs?.value?.toInt(),
-                  bcsBandText:
-                      latestBcs == null ? null : bcsBand(latestBcs.value!.toInt()),
-                  bcsTrend: bcsTrend,
-                  recordCount: sorted.length,
-                  onBcsTap: () => context.push(
+                padding: const EdgeInsets.fromLTRB(16, 6, 16, 108),
+                children: [
+                  _DataHeader(
+                    latestWeight: latestWeight?.value,
+                    weightChange: weightChange?.$1,
+                    weightStatus: weightStatus,
+                    bcs: latestBcs?.value?.toInt(),
+                    bcsBandText: latestBcs == null
+                        ? null
+                        : bcsBand(latestBcs.value!.toInt()),
+                    bcsTrend: bcsTrend,
+                    recordCount: sorted.length,
+                    onBcsTap: () => context.push(
                       '/health/record/new',
-                      extra: HealthRecordType.bcs.name),
-                  onAddTap: () => context.push('/health/record/new'),
-                ),
-
-                // ---- 趋势图：窗口可切（3 月/半年/1 年/全部），融入页面 ----
-                if (chartWeights.length >= 2) ...[
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(4, 0, 4, 8),
-                    child: Row(
-                      children: [
-                        const Spacer(),
-                        for (final (days, label) in [
-                          (90, '3月'),
-                          (180, '半年'),
-                          (365, '1年'),
-                          (0, '全部'),
-                        ])
-                          Padding(
-                            padding: const EdgeInsets.only(left: 14),
-                            child: InkWell(
-                              onTap: () =>
-                                  setState(() => _chartWindowDays = days),
-                              borderRadius: BorderRadius.circular(8),
-                              child: Text(
-                                label,
-                                style: AppTheme.footnote(
-                                  _chartWindowDays == days
-                                      ? context.palette.accentText
-                                      : context.palette.textTertiary,
-                                ).copyWith(
-                                  fontWeight: _chartWindowDays == days
-                                      ? FontWeight.w700
-                                      : FontWeight.w500,
+                      extra: HealthRecordType.bcs.name,
+                    ),
+                    onAddTap: () => context.push('/health/record/new'),
+                  ),
+                  const SizedBox(height: 14),
+                  if (chartWeights.length >= 2) ...[
+                    Card(
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(14, 14, 14, 12),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Text(
+                                  '体重走势',
+                                  style: AppTheme.cardTitle(p.textPrimary),
+                                ),
+                                const Spacer(),
+                                AppSegmentedControl<int>(
+                                  compact: true,
+                                  value: _chartWindowDays,
+                                  items: const [
+                                    (value: 90, label: '3月', icon: null),
+                                    (value: 180, label: '半年', icon: null),
+                                    (value: 365, label: '1年', icon: null),
+                                    (value: 0, label: '全部', icon: null),
+                                  ],
+                                  onChanged: (v) =>
+                                      setState(() => _chartWindowDays = v),
+                                ),
+                              ],
+                            ),
+                            _TrendChart(
+                              weights: chartWeights,
+                              targetWeight: pet.targetWeight,
+                            ),
+                            if (pet.targetWeight == null)
+                              Padding(
+                                padding: const EdgeInsets.only(top: 6),
+                                child: Align(
+                                  alignment: Alignment.centerRight,
+                                  child: InkWell(
+                                    onTap: () =>
+                                        context.push('/pet/${pet.id}/edit'),
+                                    borderRadius: BorderRadius.circular(8),
+                                    child: Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 4,
+                                        vertical: 2,
+                                      ),
+                                      child: Text(
+                                        '设置目标体重，曲线显示参考线 →',
+                                        style: AppTheme.footnote(p.accentText)
+                                            .copyWith(
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
                                 ),
                               ),
-                            ),
-                          ),
-                      ],
-                    ),
-                  ),
-                  _TrendChart(
-                    weights: chartWeights,
-                    targetWeight: pet.targetWeight,
-                  ),
-                  if (pet.targetWeight == null)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 8, right: 4),
-                      child: Align(
-                        alignment: Alignment.centerRight,
-                        child: GestureDetector(
-                          onTap: () => context.push('/pet/${pet.id}/edit'),
-                          child: Text('设置目标体重，曲线显示参考线 →',
-                              style: AppTheme.footnote(
-                                      context.palette.textTertiary)
-                                  .copyWith(decoration: TextDecoration.underline)),
+                          ],
                         ),
                       ),
                     ),
-                ] else
-                  _ChartTeaser(weightCount: weights.length),
-                const SizedBox(height: 20),
+                  ] else
+                    _ChartTeaser(weightCount: weights.length),
 
-                // ---- 疫苗与驱虫 ----
-                if (hasCycleRecords) ...[
-                  const _SectionLabel('疫苗与驱虫 💉'),
-                  _DueGroup(records: records),
-                  const SizedBox(height: 18),
-                ],
-                // ---- 用药计划 ----
-                MedicationSection(pet: pet),
-                const SizedBox(height: 18),
+                  if (hasCycleRecords) ...[
+                    AppSectionHeader(
+                      title: '疫苗与驱虫',
+                      icon: PhosphorIconsDuotone.syringe,
+                      iconColor: p.accentText,
+                    ),
+                    _DueGroup(pet: pet, records: records),
+                  ],
+                  const SizedBox(height: 16),
+                  MedicationSection(pet: pet),
 
-                // ---- 记录 ----
-                const _SectionLabel('记录 📋'),
-                if (presentTypes.length > 1) ...[
-                  SizedBox(
-                    height: 32,
-                    child: ListView(
-                      scrollDirection: Axis.horizontal,
-                      children: [
-                        _TypeChip(
-                          '全部 ${sorted.length}',
-                          selected: _filter == null,
-                          onTap: () => setState(() => _filter = null),
+                  AppSectionHeader(
+                    title: '健康记录',
+                    icon: PhosphorIconsDuotone.clipboardText,
+                    iconColor: p.info,
+                    badge: '${filtered.length}',
+                  ),
+                  if (records.length > 5) ...[
+                    TextField(
+                      controller: _searchCtl,
+                      onChanged: (v) => setState(() => _searchQuery = v),
+                      decoration: InputDecoration(
+                        isDense: true,
+                        hintText: '搜索疫苗、药名、医院、诊断或备注…',
+                        prefixIcon: const Icon(
+                          PhosphorIconsDuotone.magnifyingGlass,
+                          size: 18,
                         ),
-                        ...presentTypes.map((t) => _TypeChip(
+                        suffixIcon: _searchQuery.isEmpty
+                            ? null
+                            : IconButton(
+                                icon: const Icon(
+                                  PhosphorIconsDuotone.x,
+                                  size: 16,
+                                ),
+                                onPressed: () {
+                                  _searchCtl.clear();
+                                  setState(() => _searchQuery = '');
+                                },
+                              ),
+                      ),
+                      style: AppTheme.subhead(p.textPrimary),
+                    ),
+                    const SizedBox(height: 10),
+                  ],
+                  if (presentTypes.length > 1) ...[
+                    SizedBox(
+                      height: 38,
+                      child: ListView(
+                        scrollDirection: Axis.horizontal,
+                        children: [
+                          SelectChip(
+                            '全部 ${sorted.length}',
+                            selected: _filter == null,
+                            onSelected: (_) => setState(() => _filter = null),
+                          ),
+                          const SizedBox(width: 8),
+                          for (final t in presentTypes) ...[
+                            SelectChip(
                               '${t.label} ${typeCounts[t]}',
                               selected: _filter == t,
                               color: recordTypeColor(t),
-                              onTap: () => setState(() => _filter = t),
-                            )),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                ],
-                if (filtered.isEmpty)
-                  _QuietCard(
-                    child: Padding(
-                      padding: const EdgeInsets.all(20),
-                      child: Center(
-                        child: Text('该类型还没有记录',
-                            style: AppTheme.subhead(
-                                context.palette.textTertiary)),
+                              onSelected: (_) => setState(
+                                () => _filter = _filter == t ? null : t,
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                          ],
+                        ],
                       ),
                     ),
-                  )
-                else
-                  ..._groupedByMonth(filtered, prevById, dark),
-              ],
-            ),
+                    const SizedBox(height: 12),
+                  ],
+                  if (filtered.isEmpty)
+                    Card(
+                      child: Padding(
+                        padding: const EdgeInsets.all(22),
+                        child: Center(
+                          child: Text(
+                            _searchQuery.isNotEmpty
+                                ? '没有匹配的记录'
+                                : '该类型还没有记录',
+                            style: AppTheme.subhead(p.textTertiary),
+                          ),
+                        ),
+                      ),
+                    )
+                  else
+                    ..._groupedByMonth(filtered, prevById),
+                ],
+              ),
             ),
     );
   }
 
-  /// 按月分组（月标题 + 行）。[prevById] 提供体重/体型的上一次记录。
-  List<Widget> _groupedByMonth(List<HealthRecord> records,
-      Map<String, HealthRecord> prevById, bool dark) {
+  List<Widget> _groupedByMonth(
+    List<HealthRecord> records,
+    Map<String, HealthRecord> prevById,
+  ) {
+    final p = context.palette;
     final groups = <String, List<HealthRecord>>{};
     for (final r in records) {
       final key = '${r.date.year}年${r.date.month}月';
@@ -291,36 +367,40 @@ class _HealthPageState extends ConsumerState<HealthPage> {
     }
     final widgets = <Widget>[];
     for (final entry in groups.entries) {
-      widgets.add(_SectionLabel(entry.key));
-      widgets.add(_QuietCard(
-        child: Column(
+      widgets.add(
+        AppSectionHeader(
+          title: entry.key,
+          badge: '${entry.value.length}',
+          padding: const EdgeInsets.fromLTRB(4, 12, 4, 8),
+        ),
+      );
+      widgets.add(
+        GroupedCard(
+          dividerIndent: 58,
           children: [
-            for (var i = 0; i < entry.value.length; i++) ...[
-              if (i > 0)
-                Divider(
-                  height: 1,
-                  indent: 58,
-                  color: context.palette.divider,
-                ),
-              _RecordRow(record: entry.value[i], previous: prevById[entry.value[i].id]),
-            ],
+            for (final r in entry.value)
+              _RecordRow(record: r, previous: prevById[r.id]),
           ],
         ),
-      ));
-      widgets.add(const SizedBox(height: 14));
+      );
+      widgets.add(const SizedBox(height: 4));
+    }
+    if (widgets.isEmpty) {
+      widgets.add(
+        Center(
+          child: Text('暂无记录', style: AppTheme.subhead(p.textTertiary)),
+        ),
+      );
     }
     return widgets;
   }
 }
 
-// ============================================================
-// 顶部数据区：大数字直接落在画布上（与首页照片场景卡形成差异）
-// ============================================================
-
 class _DataHeader extends StatelessWidget {
   const _DataHeader({
     required this.latestWeight,
     required this.weightChange,
+    required this.weightStatus,
     required this.bcs,
     required this.bcsBandText,
     required this.bcsTrend,
@@ -331,6 +411,7 @@ class _DataHeader extends StatelessWidget {
 
   final double? latestWeight;
   final double? weightChange;
+  final WeightStatus? weightStatus;
   final int? bcs;
   final String? bcsBandText;
   final (String, Color?)? bcsTrend;
@@ -341,200 +422,251 @@ class _DataHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = context.palette;
-    final ink = p.textPrimary;
-    final inkSec = p.textSecondary;
-    final inkTer = p.textTertiary;
     final deltaColor = weightChange == null || weightChange == 0
-        ? inkSec
+        ? p.textSecondary
         : weightChange! > 0
-            ? AppTheme.warnRed
-            : AppTheme.okGreen;
+            ? p.danger
+            : p.success;
 
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(4, 8, 4, 0),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              // 体重大数字 + 30 天变化。
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text('当前体重',
-                        style: TextStyle(
-                            fontSize: 11, letterSpacing: 2, color: inkTer)),
-                    const SizedBox(height: 6),
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.baseline,
-                      textBaseline: TextBaseline.alphabetic,
+    Color bcsScoreColor(int score) {
+      if (score <= 2 || score >= 8) return p.danger;
+      if (score == 5) return p.success;
+      return p.warning;
+    }
+
+    final statusToneColor = switch (weightStatus?.tone) {
+      WeightStatusTone.ok => p.success,
+      WeightStatusTone.warn => p.warning,
+      WeightStatusTone.info => p.info,
+      null => p.textSecondary,
+    };
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '当前体重',
+                        style: AppTheme.label(p.textSecondary),
+                      ),
+                      const SizedBox(height: 6),
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.baseline,
+                        textBaseline: TextBaseline.alphabetic,
+                        children: [
+                          Text(
+                            latestWeight == null
+                                ? '—'
+                                : latestWeight!.toStringAsFixed(1),
+                            style: AppTheme.displayNumber(
+                              p.textPrimary,
+                              size: 40,
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                          Text(
+                            'kg',
+                            style: AppTheme.subhead(p.textSecondary).copyWith(
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                          if (weightChange != null &&
+                              weightChange!.abs() >= 0.01) ...[
+                            const SizedBox(width: 10),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 7,
+                                vertical: 2,
+                              ),
+                              decoration: BoxDecoration(
+                                color: deltaColor.withValues(alpha: 0.12),
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                              child: Text(
+                                '30天 ${weightChange! >= 0 ? "+" : ""}${weightChange!.toStringAsFixed(2)}',
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w700,
+                                  color: deltaColor,
+                                  fontFeatures: const [
+                                    FontFeature.tabularFigures(),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+                PressScale(
+                  child: InkWell(
+                    onTap: onAddTap,
+                    borderRadius: BorderRadius.circular(20),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 13,
+                        vertical: 8,
+                      ),
+                      decoration: BoxDecoration(
+                        color: p.accentSoft,
+                        borderRadius: BorderRadius.circular(20),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            PhosphorIconsDuotone.plus,
+                            size: 15,
+                            color: p.accentText,
+                          ),
+                          const SizedBox(width: 4),
+                          Text(
+                            '记一笔',
+                            style: AppTheme.footnote(p.accentText).copyWith(
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            if (weightStatus != null) ...[
+              const SizedBox(height: 8),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                decoration: BoxDecoration(
+                  color: statusToneColor.withValues(alpha: 0.11),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Text(
+                  weightStatus!.label,
+                  style: AppTheme.captionSm(statusToneColor).copyWith(
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ],
+            const SizedBox(height: 14),
+            Divider(height: 1, color: p.divider),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: GestureDetector(
+                    onTap: onBcsTap,
+                    behavior: HitTestBehavior.opaque,
+                    child: Row(
                       children: [
-                        Text(
-                          latestWeight == null
-                              ? '—'
-                              : latestWeight!.toStringAsFixed(1),
-                          style: TextStyle(
-                            fontFamily: 'Manrope',
-                            fontSize: 42,
-                            fontWeight: FontWeight.w300,
-                            letterSpacing: -1.2,
-                            height: 1.05,
-                            color: ink,
-                            fontFeatures: const [FontFeature.tabularFigures()],
+                        Text('体型 BCS ', style: AppTheme.subhead(p.textSecondary)),
+                        Flexible(
+                          child: Text(
+                            bcs == null
+                                ? '未评估 · 点击记录'
+                                : '$bcs/9${bcsBandText == null ? '' : ' · $bcsBandText'}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: AppTheme.subhead(p.textPrimary).copyWith(
+                              fontWeight: FontWeight.w700,
+                            ),
                           ),
                         ),
-                        const SizedBox(width: 4),
-                        Text('kg',
-                            style: TextStyle(
-                                fontSize: 15,
-                                fontWeight: FontWeight.w300,
-                                color: inkSec)),
-                        if (weightChange != null && weightChange != 0) ...[
-                          const SizedBox(width: 10),
+                        if (bcsTrend != null) ...[
+                          const SizedBox(width: 6),
                           Text(
-                            '30天 ${weightChange! >= 0 ? "+" : ""}${weightChange!.toStringAsFixed(2)}',
-                            style: TextStyle(
-                              fontSize: 11,
-                              fontWeight: FontWeight.w600,
-                              color: deltaColor,
-                              fontFeatures: const [
-                                FontFeature.tabularFigures()
-                              ],
-                            ),
+                            '较上次${bcsTrend!.$1}',
+                            style: AppTheme.captionSm(
+                              bcsTrend!.$2 ?? p.textSecondary,
+                            ).copyWith(fontWeight: FontWeight.w600),
                           ),
                         ],
                       ],
                     ),
-                  ],
-                ),
-              ),
-              // 记一笔。
-              GestureDetector(
-                onTap: onAddTap,
-                child: Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                  decoration: BoxDecoration(
-                    color: AppTheme.green.withValues(alpha: 0.12),
-                    borderRadius: BorderRadius.circular(20),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(PhosphorIconsDuotone.plus, size: 16, color: AppTheme.green),
-                      const SizedBox(width: 3),
-                      Text('记一笔',
-                          style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w600,
-                              color: AppTheme.green)),
-                    ],
                   ),
                 ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          // 次级信息：体型（可点击记录） + 记录数。
-          Row(
-            children: [
-              Expanded(
-                child: GestureDetector(
-                  onTap: onBcsTap,
-                  behavior: HitTestBehavior.opaque,
-                  child: Row(
-                    children: [
-                      Text('体型 BCS ', style: AppTheme.subhead(inkSec)),
-                      Text(
-                        bcs == null
-                            ? '未评估 · 点击记录'
-                            : '$bcs/9${bcsBandText == null ? '' : ' · $bcsBandText'}',
-                        style: AppTheme.subhead(ink)
-                            .copyWith(fontWeight: FontWeight.w600),
-                      ),
-                      if (bcsTrend != null) ...[
-                        const SizedBox(width: 6),
-                        Text(
-                          '较上次${bcsTrend!.$1}',
-                          style: AppTheme.subhead(bcsTrend!.$2 ?? inkSec)
-                              .copyWith(fontWeight: FontWeight.w600),
+                Text(
+                  '共 $recordCount 条',
+                  style: AppTheme.captionSm(p.textTertiary).copyWith(
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            InkWell(
+              borderRadius: BorderRadius.circular(10),
+              onTap: onBcsTap,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: Row(
+                  children: [
+                    Text('1', style: AppTheme.captionSm(p.textTertiary)),
+                    const SizedBox(width: 6),
+                    for (var i = 1; i <= 9; i++) ...[
+                      AnimatedContainer(
+                        duration: Motion.fast,
+                        width: i == bcs ? 24 : 9,
+                        height: i == bcs ? 7 : 5,
+                        decoration: BoxDecoration(
+                          color: i == bcs
+                              ? bcsScoreColor(i)
+                              : bcsScoreColor(i).withValues(
+                                  alpha: i == 5 ? 0.40 : 0.20,
+                                ),
+                          borderRadius: BorderRadius.circular(4),
                         ),
-                      ],
+                      ),
+                      if (i < 9) const SizedBox(width: 4),
                     ],
-                  ),
-                ),
-              ),
-              Text('共 $recordCount 条',
-                  style: AppTheme.captionSm(inkTer)),
-            ],
-          ),
-          const SizedBox(height: 14),
-          // BCS 九档刻度：当前档高亮，5 档（理想）稍深作参照；
-          // 点按任意档位 = 快捷记录一次体型评估。
-          InkWell(
-            borderRadius: BorderRadius.circular(10),
-            onTap: () => context.push('/health/record/new', extra: 'bcs'),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 4),
-              child: Row(
-                children: [
-                  Text('1', style: AppTheme.captionSm(inkTer)),
-                  const SizedBox(width: 6),
-                  for (var i = 1; i <= 9; i++) ...[
-                    Container(
-                      width: i == bcs ? 20 : 7,
-                      height: 5,
-                      decoration: BoxDecoration(
-                        color: bcs == null
-                            ? inkTer.withValues(alpha: 0.35)
-                            : i == bcs
-                                ? AppTheme.green
-                                : i == 5
-                                    ? inkSec.withValues(alpha: 0.45)
-                                    : inkTer.withValues(alpha: 0.35),
-                        borderRadius: BorderRadius.circular(3),
+                    const SizedBox(width: 6),
+                    Text('9', style: AppTheme.captionSm(p.textTertiary)),
+                    const Spacer(),
+                    Icon(
+                      PhosphorIconsDuotone.pencilSimple,
+                      size: 13,
+                      color: p.accentText,
+                    ),
+                    const SizedBox(width: 3),
+                    Text(
+                      '评估',
+                      style: AppTheme.captionSm(p.accentText).copyWith(
+                        fontWeight: FontWeight.w600,
                       ),
                     ),
-                    if (i < 9) const SizedBox(width: 4),
                   ],
-                  const SizedBox(width: 6),
-                  Text('9', style: AppTheme.captionSm(inkTer)),
-                  const Spacer(),
-                  Icon(PhosphorIconsDuotone.pencilSimple,
-                      size: 13, color: inkTer),
-                  const SizedBox(width: 3),
-                  Text('评估', style: AppTheme.captionSm(inkTer)),
-                ],
+                ),
               ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
 }
 
-// ============================================================
-// 趋势图：仅体重，融入画布（无卡片盒、无网格，底部发丝基线）
-// ============================================================
-
 class _TrendChart extends StatelessWidget {
   const _TrendChart({required this.weights, this.targetWeight});
 
   final List<HealthRecord> weights;
-
-  /// 目标体重参考虚线（null=未设置）。
   final double? targetWeight;
 
   @override
   Widget build(BuildContext context) {
-    final dark = Theme.of(context).brightness == Brightness.dark;
     final p = context.palette;
-    final inkSec = p.textSecondary;
-    final surface = p.surface;
-    final weightColor = AppTheme.green;
+    final weightColor = p.accent;
 
     final first = weights.first.date;
     final lastDate = weights.last.date;
@@ -542,14 +674,17 @@ class _TrendChart extends StatelessWidget {
     final maxX = xOf(lastDate).clamp(1.0, double.infinity);
 
     final wValues = weights.map((r) => r.value!).toList();
-    final minW = wValues.reduce((a, b) => a < b ? a : b);
-    final maxW = wValues.reduce((a, b) => a > b ? a : b);
+    var minW = wValues.reduce((a, b) => a < b ? a : b);
+    var maxW = wValues.reduce((a, b) => a > b ? a : b);
+    if (targetWeight != null) {
+      if (targetWeight! < minW) minW = targetWeight!;
+      if (targetWeight! > maxW) maxW = targetWeight!;
+    }
     final pad = (maxW - minW).clamp(0.2, 10.0) * 0.25;
     final minY = minW - pad;
     final maxY = maxW + pad;
     final range = maxY - minY;
 
-    // 轴刻度按"比例位置"判定（0 / 0.5 / 1 三档），不因浮点漂移重叠。
     bool atFraction(double v, double f) =>
         ((v - minY) / range - f).abs() < 0.03;
 
@@ -558,201 +693,198 @@ class _TrendChart extends StatelessWidget {
     ];
 
     return Padding(
-      padding: const EdgeInsets.fromLTRB(2, 14, 2, 0),
+      padding: const EdgeInsets.fromLTRB(2, 16, 4, 0),
       child: SizedBox(
-        height: 200,
+        height: 196,
         child: LineChart(
           LineChartData(
             minX: 0,
             maxX: maxX,
-                minY: minY,
-                maxY: maxY,
-                gridData: const FlGridData(show: false),
-                borderData: FlBorderData(
-                  show: true,
-                  border: Border(
-                    bottom: BorderSide(
-                      color:
-                          dark ? AppTheme.darkDivider : AppTheme.lightDivider,
-                      width: 1,
-                    ),
-                  ),
+            minY: minY,
+            maxY: maxY,
+            gridData: FlGridData(
+              show: true,
+              drawVerticalLine: false,
+              horizontalInterval: range / 2,
+              getDrawingHorizontalLine: (_) => FlLine(
+                color: p.divider.withValues(alpha: 0.7),
+                strokeWidth: 0.8,
+                dashArray: [4, 4],
+              ),
+            ),
+            borderData: FlBorderData(
+              show: true,
+              border: Border(
+                bottom: BorderSide(color: p.divider, width: 1),
+              ),
+            ),
+            titlesData: FlTitlesData(
+              topTitles: const AxisTitles(),
+              rightTitles: const AxisTitles(),
+              bottomTitles: AxisTitles(
+                sideTitles: SideTitles(
+                  showTitles: true,
+                  reservedSize: 22,
+                  interval: (maxX / 2).clamp(1.0, double.infinity),
+                  getTitlesWidget: (v, _) {
+                    final d = first.add(Duration(days: v.toInt()));
+                    return SideTitleWidget(
+                      axisSide: AxisSide.bottom,
+                      child: Text(
+                        '${d.month}/${d.day}',
+                        style: AppTheme.captionSm(p.textSecondary),
+                      ),
+                    );
+                  },
                 ),
-                titlesData: FlTitlesData(
-                  topTitles: const AxisTitles(),
-                  rightTitles: const AxisTitles(),
-                  bottomTitles: AxisTitles(
-                    sideTitles: SideTitles(
-                      showTitles: true,
-                      reservedSize: 22,
-                      interval: (maxX / 2).clamp(1.0, double.infinity),
-                      getTitlesWidget: (v, _) {
-                        final d = first.add(Duration(days: v.toInt()));
-                        return SideTitleWidget(
-                          axisSide: AxisSide.bottom,
-                          child: Text('${d.month}/${d.day}',
-                              style: AppTheme.captionSm(inkSec)),
-                        );
-                      },
-                    ),
-                  ),
-                  leftTitles: AxisTitles(
-                    sideTitles: SideTitles(
-                      showTitles: true,
-                      reservedSize: 36,
-                      interval: range / 2,
-                      getTitlesWidget: (v, _) {
-                        if (!atFraction(v, 0.5) &&
-                            !atFraction(v, 1) &&
-                            !atFraction(v, 0)) {
-                          return const SizedBox.shrink();
-                        }
-                        return SideTitleWidget(
-                          axisSide: AxisSide.left,
-                          child: FittedBox(
-                            fit: BoxFit.scaleDown,
-                            child: Text(
-                              v.toStringAsFixed(1),
-                              maxLines: 1,
-                              style: AppTheme.captionSm(inkSec),
-                            ),
-                          ),
-                        );
-                      },
-                    ),
-                  ),
-                ),
-                lineTouchData: LineTouchData(
-                  enabled: true,
-                  touchSpotThreshold: 32,
-                  // 触控指示：竖向发丝线 + 放大端点。
-                  getTouchedSpotIndicator: (bar, spotIndexes) => [
-                    for (final _ in spotIndexes)
-                      TouchedSpotIndicatorData(
-                        FlLine(
-                          color: weightColor.withValues(alpha: 0.35),
-                          strokeWidth: 1.2,
-                        ),
-                        FlDotData(
-                          show: true,
-                          getDotPainter: (spot, x, b, i) =>
-                              FlDotCirclePainter(
-                            radius: 4.5,
-                            color: weightColor,
-                            strokeWidth: 2.5,
-                            strokeColor: surface,
-                          ),
+              ),
+              leftTitles: AxisTitles(
+                sideTitles: SideTitles(
+                  showTitles: true,
+                  reservedSize: 38,
+                  interval: range / 2,
+                  getTitlesWidget: (v, _) {
+                    if (!atFraction(v, 0.5) &&
+                        !atFraction(v, 1) &&
+                        !atFraction(v, 0)) {
+                      return const SizedBox.shrink();
+                    }
+                    return SideTitleWidget(
+                      axisSide: AxisSide.left,
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(
+                          v.toStringAsFixed(1),
+                          maxLines: 1,
+                          style: AppTheme.captionSm(p.textSecondary),
                         ),
                       ),
-                  ],
-                  touchTooltipData: LineTouchTooltipData(
-                    getTooltipColor: (_) => surface,
-                    tooltipRoundedRadius: 12,
-                    tooltipPadding:
-                        const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-                    tooltipBorder: BorderSide(
-                        color: context.palette.divider),
-                    getTooltipItems: (spots) => [
-                      for (final s in spots)
-                        () {
-                          final d = first.add(Duration(days: s.x.toInt()));
-                          return LineTooltipItem(
-                            '${d.month}/${d.day}  ${s.y.toStringAsFixed(1)} kg',
-                            TextStyle(
-                              fontSize: 11,
-                              fontWeight: FontWeight.w600,
-                              color: context.palette.textPrimary,
-                              fontFeatures: const [
-                                FontFeature.tabularFigures()
-                              ],
-                            ),
-                          );
-                        }(),
-                    ],
-                  ),
+                    );
+                  },
                 ),
-                extraLinesData: (targetWeight == null)
-                    ? null
-                    : ExtraLinesData(
-                        horizontalLines: [
-                          HorizontalLine(
-                            y: targetWeight!,
-                            color: AppTheme.gold.withValues(alpha: 0.8),
-                            strokeWidth: 1.2,
-                            dashArray: [5, 4],
-                            label: HorizontalLineLabel(
-                              show: true,
-                              alignment: Alignment.topRight,
-                              style: TextStyle(
-                                fontSize: 10.5,
-                                fontWeight: FontWeight.w600,
-                                color: AppTheme.goldText,
-                                fontFeatures: const [
-                                  FontFeature.tabularFigures()
-                                ],
-                              ),
-                              labelResolver: (line) =>
-                                  '目标 ${targetWeight!.toStringAsFixed(1)}kg',
-                            ),
-                          ),
-                        ],
-                      ),
-                lineBarsData: [
-                  LineChartBarData(
-                    spots: spots,
-                    isCurved: false,
-                    color: weightColor,
-                    barWidth: 2.4,
-                    dotData: FlDotData(
-                      show: true,
-                      // 中间点多于 12 个时隐藏（糊成一串）；最新值
-                      // 永远单点强调（Apple Health 式大点+粗白描边）。
-                      getDotPainter: (spot, percent, bar, index) {
-                        if (index == spots.length - 1) {
-                          return FlDotCirclePainter(
-                            radius: 4.5,
-                            color: weightColor,
-                            strokeWidth: 3,
-                            strokeColor: surface,
-                          );
-                        }
-                        if (weights.length > 12) {
-                          return FlDotCirclePainter(
-                            radius: 0.1,
-                            color: Colors.transparent,
-                            strokeWidth: 0,
-                            strokeColor: Colors.transparent,
-                          );
-                        }
-                        return FlDotCirclePainter(
-                          radius: 3.5,
-                          color: weightColor,
-                          strokeWidth: 2,
-                          strokeColor: surface,
-                        );
-                      },
+              ),
+            ),
+            lineTouchData: LineTouchData(
+              enabled: true,
+              touchSpotThreshold: 32,
+              getTouchedSpotIndicator: (bar, spotIndexes) => [
+                for (final _ in spotIndexes)
+                  TouchedSpotIndicatorData(
+                    FlLine(
+                      color: weightColor.withValues(alpha: 0.40),
+                      strokeWidth: 1.2,
                     ),
-                    belowBarData: BarAreaData(
+                    FlDotData(
                       show: true,
-                      gradient: LinearGradient(
-                        colors: [
-                          weightColor.withValues(alpha: 0.14),
-                          weightColor.withValues(alpha: 0.0),
-                        ],
-                        begin: Alignment.topCenter,
-                        end: Alignment.bottomCenter,
+                      getDotPainter: (spot, x, b, i) => FlDotCirclePainter(
+                        radius: 4.5,
+                        color: weightColor,
+                        strokeWidth: 2.5,
+                        strokeColor: p.surface,
                       ),
                     ),
                   ),
+              ],
+              touchTooltipData: LineTouchTooltipData(
+                getTooltipColor: (_) => p.surface,
+                tooltipRoundedRadius: 12,
+                tooltipPadding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                tooltipBorder: BorderSide(color: p.divider),
+                getTooltipItems: (spots) => [
+                  for (final s in spots)
+                    () {
+                      final d = first.add(Duration(days: s.x.toInt()));
+                      return LineTooltipItem(
+                        '${d.month}/${d.day}  ${s.y.toStringAsFixed(1)} kg',
+                        TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                          color: p.textPrimary,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      );
+                    }(),
                 ],
               ),
             ),
+            extraLinesData: targetWeight == null
+                ? null
+                : ExtraLinesData(
+                    horizontalLines: [
+                      HorizontalLine(
+                        y: targetWeight!,
+                        color: p.gold.withValues(alpha: 0.85),
+                        strokeWidth: 1.3,
+                        dashArray: [5, 4],
+                        label: HorizontalLineLabel(
+                          show: true,
+                          alignment: Alignment.topRight,
+                          style: TextStyle(
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w700,
+                            color: p.goldText,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                          labelResolver: (_) =>
+                              '目标 ${targetWeight!.toStringAsFixed(1)}kg',
+                        ),
+                      ),
+                    ],
+                  ),
+            lineBarsData: [
+              LineChartBarData(
+                spots: spots,
+                isCurved: false,
+                color: weightColor,
+                barWidth: 2.5,
+                dotData: FlDotData(
+                  show: true,
+                  getDotPainter: (spot, percent, bar, index) {
+                    if (index == spots.length - 1) {
+                      return FlDotCirclePainter(
+                        radius: 5,
+                        color: weightColor,
+                        strokeWidth: 3.5,
+                        strokeColor: p.surface,
+                      );
+                    }
+                    if (weights.length > 12) {
+                      return FlDotCirclePainter(
+                        radius: 0.1,
+                        color: Colors.transparent,
+                        strokeWidth: 0,
+                        strokeColor: Colors.transparent,
+                      );
+                    }
+                    return FlDotCirclePainter(
+                      radius: 3.5,
+                      color: weightColor,
+                      strokeWidth: 2,
+                      strokeColor: p.surface,
+                    );
+                  },
+                ),
+                belowBarData: BarAreaData(
+                  show: true,
+                  gradient: LinearGradient(
+                    colors: [
+                      weightColor.withValues(alpha: 0.16),
+                      weightColor.withValues(alpha: 0.0),
+                    ],
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                  ),
+                ),
+              ),
+            ],
+          ),
         ),
+      ),
     );
   }
 }
 
-/// 趋势图引导：体重记录不足 2 条时的常驻入口（无卡片盒，融入画布）。
 class _ChartTeaser extends StatelessWidget {
   const _ChartTeaser({required this.weightCount});
 
@@ -760,95 +892,182 @@ class _ChartTeaser extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final p = context.palette;
     final text = weightCount == 0
-        ? '记录体重后，这里会出现体重趋势图 📈'
-        : '已有 1 次体重，再记 1 次即可看到趋势对比 🐾';
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(4, 16, 4, 0),
-      child: Row(
-        children: [
-          Icon(PhosphorIconsDuotone.chartLineUp,
-              size: 16,
-              color: context.palette.textTertiary),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(text,
-                style: AppTheme.subhead(
-                    context.palette.textSecondary)),
-          ),
-          InkWell(
-            onTap: () => context.push('/health/record/new',
-                extra: HealthRecordType.weight.name),
-            borderRadius: BorderRadius.circular(AppTheme.cardRadius - 6),
-            child: Container(
-              padding:
-                  const EdgeInsets.symmetric(horizontal: 13, vertical: 7),
-              decoration: BoxDecoration(
-                color: context.palette.accentSoft,
-                borderRadius: BorderRadius.circular(AppTheme.cardRadius - 6),
-              ),
-              child: Text('记体重',
-                  style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                      color: context.palette.accentText)),
+        ? '记录体重后，这里会出现体重趋势图'
+        : '已有 1 次体重，再记 1 次即可看到趋势对比';
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        child: Row(
+          children: [
+            Icon(
+              PhosphorIconsDuotone.chartLineUp,
+              size: 18,
+              color: p.accentText,
             ),
-          ),
-        ],
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(text, style: AppTheme.subhead(p.textSecondary)),
+            ),
+            const SizedBox(width: 8),
+            InkWell(
+              onTap: () => context.push(
+                '/health/record/new',
+                extra: HealthRecordType.weight.name,
+              ),
+              borderRadius: BorderRadius.circular(12),
+              child: Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                decoration: BoxDecoration(
+                  color: p.accentSoft,
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Text(
+                  '记体重',
+                  style: AppTheme.footnote(p.accentText).copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
 }
 
-// ============================================================
-// 疫苗与驱虫到期
-// ============================================================
+class _DueGroup extends ConsumerWidget {
+  const _DueGroup({required this.pet, required this.records});
 
-class _DueGroup extends StatelessWidget {
-  const _DueGroup({required this.records});
-
+  final Pet pet;
   final List<HealthRecord> records;
 
   @override
-  Widget build(BuildContext context) {
-    final types = [
+  Widget build(BuildContext context, WidgetRef ref) {
+    const types = [
       HealthRecordType.vaccine,
       HealthRecordType.dewormIn,
       HealthRecordType.dewormOut,
     ];
-    return _QuietCard(
-      child: Column(
-        children: [
-          for (var i = 0; i < types.length; i++) ...[
-            if (i > 0)
-              Divider(
-                height: 1,
-                indent: 54,
-                color: context.palette.divider,
-              ),
-            _DueRow(records: records, type: types[i]),
-          ],
-        ],
-      ),
+    return GroupedCard(
+      dividerIndent: 60,
+      children: [
+        for (final t in types) _DueRow(pet: pet, records: records, type: t),
+      ],
     );
   }
 }
 
-/// 疫苗/驱虫到期行。
-class _DueRow extends StatelessWidget {
-  const _DueRow({required this.records, required this.type});
+class _DueRow extends ConsumerWidget {
+  const _DueRow({
+    required this.pet,
+    required this.records,
+    required this.type,
+  });
 
+  final Pet pet;
   final List<HealthRecord> records;
   final HealthRecordType type;
 
+  Future<void> _confirmComplete(
+    BuildContext context,
+    WidgetRef ref,
+    HealthRecord? latest,
+  ) async {
+    final cycle = latest?.cycleDays;
+    final next = DateTime.now().add(Duration(days: cycle ?? 0));
+    final nextText = cycle == null ? '' : '\n下次提醒：${next.month}月${next.day}日';
+    final ok = await showModalBottomSheet<bool>(
+      context: context,
+      builder: (sheetCtx) {
+        final p = sheetCtx.palette;
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(24, 10, 24, 24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '今天完成「${type.label}」？',
+                  style: AppTheme.title(p.textPrimary),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  '会记一条今天的记录${cycle == null ? '' : '，周期沿用每 $cycle 天'}$nextText',
+                  style: AppTheme.subhead(p.textSecondary),
+                ),
+                const SizedBox(height: 18),
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton(
+                    onPressed: () => Navigator.pop(sheetCtx, true),
+                    child: const Text('记为今天已完成'),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                SizedBox(
+                  width: double.infinity,
+                  child: TextButton(
+                    onPressed: () => Navigator.pop(sheetCtx, false),
+                    child: const Text('取消'),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+    if (ok != true || !context.mounted) return;
+    if (!await ensureWritable(ref, context, pet.id)) return;
+    final now = DateTime.now();
+    await ref.read(healthRepoProvider).upsert(
+          HealthRecord(
+            id: '',
+            petId: pet.id,
+            type: type,
+            date: DateTime(now.year, now.month, now.day),
+            cycleDays: cycle,
+            createdAt: now,
+            updatedAt: now,
+          ),
+        );
+    try {
+      final petFresh = await ref.read(petRepoProvider).getById(pet.id);
+      if (petFresh != null) {
+        await NotificationService.syncPetReminders(
+          petFresh,
+          await ref.read(healthRepoProvider).getByPet(pet.id),
+          enabled: ref.read(appSettingsProvider).reminderEnabled,
+          daysBefore: ref.read(appSettingsProvider).reminderDaysBefore,
+        );
+      }
+      await rescheduleDailyDigest(ref.read);
+    } catch (_) {}
+    autoPushIfNeeded(ref, pet.id);
+    if (context.mounted) {
+      HapticFeedback.mediumImpact();
+      showAutoToast(
+        context,
+        cycle == null ? '已记录 🐾' : '已记录，下次 ${next.month}月${next.day}日 🐾',
+      );
+    }
+  }
+
   @override
-  Widget build(BuildContext context) {
-    final inkSec = context.palette.textSecondary;
+  Widget build(BuildContext context, WidgetRef ref) {
+    final p = context.palette;
     final due = HealthCalculator.nextDue(records, type);
     final latest = records
         .where((r) => r.type == type)
-        .fold<HealthRecord?>(null, (last, r) =>
-            last == null || r.date.isAfter(last.date) ? r : last);
+        .fold<HealthRecord?>(
+          null,
+          (last, r) => last == null || r.date.isAfter(last.date) ? r : last,
+        );
 
     final today = DateTime.now();
     int? days;
@@ -858,26 +1077,33 @@ class _DueRow extends StatelessWidget {
           .inDays;
     }
     final Color color = days == null
-        ? inkSec
-        : days < 0
-            ? AppTheme.warnRed
-            : days == 0
-                ? AppTheme.warnRed
-                : days <= 7
-                    ? AppTheme.warnAmber
-                    : AppTheme.okGreen;
+        ? p.textSecondary
+        : days <= 0
+            ? p.danger
+            : days <= 7
+                ? p.warning
+                : p.success;
+    final typeColor = recordTypeColor(type);
 
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
       child: Row(
         children: [
+          Container(
+            width: 36,
+            height: 36,
+            decoration: BoxDecoration(
+              color: typeColor.withValues(alpha: 0.13),
+              borderRadius: BorderRadius.circular(11),
+            ),
+            child: Icon(recordTypeIcon(type), size: 18, color: typeColor),
+          ),
+          const SizedBox(width: 12),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(type.label,
-                    style: AppTheme.cardTitle(
-                        context.palette.textPrimary)),
+                Text(type.label, style: AppTheme.cardTitle(p.textPrimary)),
                 const SizedBox(height: 2),
                 Text(
                   latest == null
@@ -887,9 +1113,10 @@ class _DueRow extends StatelessWidget {
                           : '上次 ${latest.date.year}/${latest.date.month}/${latest.date.day}'
                               '${latest.textValue == null ? "" : " · ${latest.textValue}"}',
                   style: TextStyle(
-                    fontSize: 11,
-                    color: days == null ? inkSec : color,
-                    fontWeight: days == null ? FontWeight.w400 : FontWeight.w600,
+                    fontSize: 11.5,
+                    color: days == null ? p.textSecondary : color,
+                    fontWeight:
+                        days == null ? FontWeight.w400 : FontWeight.w600,
                   ),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
@@ -897,49 +1124,72 @@ class _DueRow extends StatelessWidget {
               ],
             ),
           ),
-          const SizedBox(width: 10),
-          GestureDetector(
-            onTap: () => context.push('/health/record/new', extra: type.name),
-            child: days == null
-                ? Container(
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 12, vertical: 6),
-                    decoration: BoxDecoration(
-                      color: AppTheme.green.withValues(alpha: 0.10),
-                      borderRadius: BorderRadius.circular(AppTheme.cardRadius - 6),
+          const SizedBox(width: 8),
+          if (days == null)
+            InkWell(
+              onTap: () =>
+                  context.push('/health/record/new', extra: type.name),
+              borderRadius: BorderRadius.circular(12),
+              child: Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+                decoration: BoxDecoration(
+                  color: p.accentSoft,
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Text(
+                  '去记录',
+                  style: AppTheme.captionSm(p.accentText)
+                      .copyWith(fontWeight: FontWeight.w700),
+                ),
+              ),
+            )
+          else ...[
+            GestureDetector(
+              onTap: () =>
+                  context.push('/health/record/new', extra: type.name),
+              child: DueBadge(daysLeft: days),
+            ),
+            const SizedBox(width: 6),
+            PressScale(
+              child: InkWell(
+                onTap: () => _confirmComplete(context, ref, latest),
+                borderRadius: BorderRadius.circular(14),
+                child: Container(
+                  width: 28,
+                  height: 28,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: p.accentSoft.withValues(alpha: 0.4),
+                    border: Border.all(
+                      color: p.accentText.withValues(alpha: 0.5),
+                      width: 1.3,
                     ),
-                    child: Text('去记录',
-                        style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
-                            color: context.palette.accentText)),
-                  )
-                : DueBadge(daysLeft: days),
-          ),
+                  ),
+                  child: Icon(
+                    PhosphorIconsDuotone.check,
+                    size: 15,
+                    color: p.accentText,
+                  ),
+                ),
+              ),
+            ),
+          ],
         ],
       ),
     );
   }
 }
 
-// ============================================================
-// 记录行 / 筛选 / 通用小组件
-// ============================================================
-
-/// 单条记录行（体重/体型带「较上次」彩色对比）。
 class _RecordRow extends StatelessWidget {
   const _RecordRow({required this.record, this.previous});
 
   final HealthRecord record;
-
-  /// 同类型的上一次记录（按日期）。
   final HealthRecord? previous;
 
   @override
   Widget build(BuildContext context) {
-    final dark = Theme.of(context).brightness == Brightness.dark;
-    final ink = dark ? Colors.white : AppTheme.ink;
-    final inkSec = context.palette.textSecondary;
+    final p = context.palette;
     final color = recordTypeColor(record.type);
     Widget? subtitle;
     if (record.type == HealthRecordType.weight) {
@@ -970,23 +1220,24 @@ class _RecordRow extends StatelessWidget {
           record.diagnosis!,
         if (record.notes != null && record.notes!.isNotEmpty) record.notes!,
       ].join(' · ');
-      subtitle = text.isEmpty ? null : Text(text, style: AppTheme.footnote(inkSec));
+      subtitle =
+          text.isEmpty ? null : Text(text, style: AppTheme.footnote(p.textSecondary));
     }
+
     return ListTile(
       dense: true,
       visualDensity: VisualDensity.compact,
-      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 3),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
       onTap: () => context.push('/health/record/${record.id}/edit'),
       leading: Container(
-        width: 34,
-        height: 34,
+        width: 36,
+        height: 36,
         decoration: BoxDecoration(
-          color: color.withValues(alpha: 0.10),
-          borderRadius: BorderRadius.circular(10),
+          color: color.withValues(alpha: 0.12),
+          borderRadius: BorderRadius.circular(11),
         ),
-        child: Icon(recordTypeIcon(record.type), size: 16, color: color),
+        child: Icon(recordTypeIcon(record.type), size: 17, color: color),
       ),
-      // 日期与标题同行，副标题独占下方整行宽度。
       title: Row(
         children: [
           Expanded(
@@ -994,8 +1245,7 @@ class _RecordRow extends StatelessWidget {
               record.type == HealthRecordType.weight
                   ? '${record.value} kg'
                   : record.type.label,
-              style: TextStyle(
-                  fontSize: 13.5, fontWeight: FontWeight.w600, color: ink),
+              style: AppTheme.cardTitle(p.textPrimary).copyWith(fontSize: 14),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
             ),
@@ -1003,9 +1253,7 @@ class _RecordRow extends StatelessWidget {
           const SizedBox(width: 8),
           Text(
             '${record.date.month}/${record.date.day}',
-            style: TextStyle(
-              fontSize: 10.5,
-              color: inkSec,
+            style: AppTheme.captionSm(p.textTertiary).copyWith(
               fontFeatures: const [FontFeature.tabularFigures()],
             ),
           ),
@@ -1016,7 +1264,7 @@ class _RecordRow extends StatelessWidget {
           : Padding(
               padding: const EdgeInsets.only(top: 1.5),
               child: DefaultTextStyle(
-                style: AppTheme.footnote(inkSec),
+                style: AppTheme.footnote(p.textSecondary),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 child: subtitle,
@@ -1026,7 +1274,6 @@ class _RecordRow extends StatelessWidget {
   }
 }
 
-/// 「较上次」变化文本：红涨绿跌，首次记录显示占位。
 class _DeltaText extends StatelessWidget {
   const _DeltaText({
     required this.current,
@@ -1050,7 +1297,7 @@ class _DeltaText extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final inkSec = context.palette.textSecondary;
+    final p = context.palette;
     final cur = current;
     final prev = previous;
     if (cur == null) return const SizedBox.shrink();
@@ -1060,10 +1307,10 @@ class _DeltaText extends StatelessWidget {
         children: [
           if (prefix.isNotEmpty)
             Flexible(
-              child: Text(prefix, style: AppTheme.footnote(inkSec)),
+              child: Text(prefix, style: AppTheme.footnote(p.textSecondary)),
             ),
           if (prefix.isNotEmpty) const SizedBox(width: 6),
-          Text('首次记录', style: AppTheme.footnote(inkSec)),
+          Text('首次记录', style: AppTheme.footnote(p.textSecondary)),
         ],
       );
     }
@@ -1071,118 +1318,32 @@ class _DeltaText extends StatelessWidget {
     final Color color;
     final String label;
     if (d > 0) {
-      color = AppTheme.warnRed;
+      color = p.danger;
       label = '+${d.toStringAsFixed(fixed)}$unit $upLabel';
     } else if (d < 0) {
-      color = AppTheme.okGreen;
+      color = p.success;
       label = '${d.toStringAsFixed(fixed)}$unit $downLabel';
     } else {
-      color = inkSec;
+      color = p.textSecondary;
       label = flatLabel;
     }
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
         if (prefix.isNotEmpty)
-          Flexible(child: Text(prefix, style: AppTheme.footnote(inkSec))),
+          Flexible(
+            child: Text(prefix, style: AppTheme.footnote(p.textSecondary)),
+          ),
         if (prefix.isNotEmpty) const SizedBox(width: 6),
         Flexible(
           child: Text(
             '较上次 $label',
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: AppTheme.footnote(color)
-                .copyWith(fontWeight: FontWeight.w600),
+            style: AppTheme.footnote(color).copyWith(fontWeight: FontWeight.w600),
           ),
         ),
       ],
-    );
-  }
-}
-
-/// 类型筛选 chip：未选中白瓷片，选中淡染（无描边）。
-class _TypeChip extends StatelessWidget {
-  const _TypeChip(
-    this.label, {
-    required this.selected,
-    this.color,
-    this.onTap,
-  });
-
-  final String label;
-  final bool selected;
-  final Color? color;
-  final VoidCallback? onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final dark = Theme.of(context).brightness == Brightness.dark;
-    final base = color ?? (dark ? Colors.white : AppTheme.ink);
-    return Padding(
-      padding: const EdgeInsets.only(right: 6),
-      child: GestureDetector(
-        onTap: onTap,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 150),
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-          decoration: BoxDecoration(
-            color: selected
-                ? base.withValues(alpha: 0.11)
-                : context.palette.surfaceAlt,
-            borderRadius: BorderRadius.circular(AppTheme.cardRadius - 6),
-          ),
-          child: Text(
-            label,
-            style: TextStyle(
-              fontSize: 11,
-              fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
-              color: selected
-                  ? base
-                  : context.palette.textSecondary,
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// 区块小标题：小字 + 字距。
-class _SectionLabel extends StatelessWidget {
-  const _SectionLabel(this.text);
-
-  final String text;
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.only(left: 4, bottom: 8),
-      child: Text(
-        text,
-        style: TextStyle(
-          fontSize: 11.5,
-          fontWeight: FontWeight.w600,
-          letterSpacing: 1.2,
-          color: context.palette.textTertiary),
-      ),
-    );
-  }
-}
-
-/// 安静的卡：白瓷片（画布底色差分层，无描边无投影）；深色微亮底。
-class _QuietCard extends StatelessWidget {
-  const _QuietCard({required this.child});
-
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      decoration: BoxDecoration(
-        color: context.palette.surface,
-        borderRadius: BorderRadius.circular(AppTheme.cardRadius),
-      ),
-      child: child,
     );
   }
 }

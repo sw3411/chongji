@@ -1,263 +1,428 @@
 import 'package:flutter/material.dart';
-import 'package:phosphor_flutter/phosphor_flutter.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:phosphor_flutter/phosphor_flutter.dart';
 
+import '../../app/image_store.dart';
 import '../../app/providers.dart';
 import '../../app/theme.dart';
 import '../../core/cloud/cb_client.dart';
 import '../../core/notifications/notification_service.dart';
 import '../../core/utils/system_settings.dart';
+import '../../domain/models/enums.dart';
 import '../../domain/models/pet.dart';
 import '../../shared/widgets/common.dart';
 
-/// 设置主页：宠物管理 / 提醒 / AI / 备份 / 外观 / 关于。
+/// 设置主页：宠物管理 / AI / 提醒 / 外观 / 云服务 / 数据 / 关于。
 class SettingsPage extends ConsumerWidget {
   const SettingsPage({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final cs = Theme.of(context).colorScheme;
+    final p = context.palette;
     final settings = ref.watch(appSettingsProvider);
     final pets = ref.watch(petsProvider).valueOrNull ?? const <Pet>[];
     final aiReady = ref.watch(aiConfigProvider).isReady;
 
-    return Scaffold(
-      appBar: AppBar(title: const Text('设置')),
+    return PageScaffold(
+      title: '设置',
+      showBack: true,
       body: ListView(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 32),
         children: [
-          const SectionTitle('宠物'),
-          Card(
-            child: Column(
-              children: [
-                for (final p in pets)
-                  ListTile(
-                    leading: const Icon(PhosphorIconsDuotone.pawPrint),
-                    title:
-                        Text(p.name, style: AppTheme.cardTitle(cs.onSurface)),
-                    subtitle: Text('${p.species.label} · ${p.breedLabel}',
-                        style: AppTheme.footnote(cs.onSurfaceVariant)),
-                    trailing: const Icon(PhosphorIconsDuotone.caretRight),
-                    onTap: () => context.push('/pet/${p.id}'),
+          const AppSectionHeader(
+            title: '宠物',
+            icon: PhosphorIconsDuotone.pawPrint,
+            padding: EdgeInsets.fromLTRB(4, 12, 4, 10),
+          ),
+          GroupedCard(
+            dividerIndent: 62,
+            children: [
+              for (final pet in pets)
+                ListTile(
+                  leading: PetAvatar(
+                    path: pet.avatarPath,
+                    speciesIcon: pet.species == PetSpecies.cat
+                        ? PhosphorIconsDuotone.cat
+                        : PhosphorIconsDuotone.dog,
+                    size: 36,
                   ),
-                ListTile(
-                  leading: const Icon(PhosphorIconsDuotone.plus),
-                  title: Text('添加宠物',
-                      style: AppTheme.cardTitle(cs.primary)),
-                  onTap: () => context.push('/pet/new'),
+                  title: Text(pet.name, style: AppTheme.cardTitle(p.textPrimary)),
+                  subtitle: Text(
+                    '${pet.species.label} · ${pet.breedLabel}',
+                    style: AppTheme.footnote(p.textSecondary),
+                  ),
+                  trailing: Icon(
+                    PhosphorIconsDuotone.caretRight,
+                    size: 16,
+                    color: p.textTertiary,
+                  ),
+                  onTap: () => context.push('/pet/${pet.id}'),
                 ),
-              ],
-            ),
+              ListTile(
+                leading: _SettingIconBadge(
+                  icon: PhosphorIconsDuotone.plus,
+                  color: p.accentText,
+                  bgColor: p.accentSoft,
+                ),
+                title: Text('添加宠物', style: AppTheme.cardTitle(p.accentText)),
+                onTap: () => context.push('/pet/new'),
+              ),
+            ],
           ),
-          const SectionTitle('AI'),
-          Card(
-            child: Column(
-              children: [
-                ListTile(
-                  leading: const Icon(PhosphorIconsDuotone.sparkle),
-                  title: Text('AI 助手设置',
-                      style: AppTheme.cardTitle(cs.onSurface)),
-                  subtitle: Text(aiReady ? '已配置' : '未配置',
-                      style: AppTheme.footnote(
-                          aiReady ? AppTheme.okGreen : cs.onSurfaceVariant)),
-                  trailing: const Icon(PhosphorIconsDuotone.caretRight),
-                  onTap: () => context.push('/settings/ai'),
-                ),
-                ListTile(
-                  leading: const Icon(PhosphorIconsDuotone.chatCircle),
-                  title: Text('AI 对话',
-                      style: AppTheme.cardTitle(cs.onSurface)),
-                  trailing: const Icon(PhosphorIconsDuotone.caretRight),
-                  onTap: () => context.push('/ai/chat'),
-                ),
-                ListTile(
-                  leading: const Icon(PhosphorIconsDuotone.fileText),
-                  title: Text('健康周报',
-                      style: AppTheme.cardTitle(cs.onSurface)),
-                  trailing: const Icon(PhosphorIconsDuotone.caretRight),
-                  onTap: () => context.push('/ai/weekly'),
-                ),
-              ],
-            ),
+          AppSectionHeader(
+            title: 'AI',
+            icon: PhosphorIconsDuotone.sparkle,
+            iconColor: p.goldText,
           ),
-          const SectionTitle('提醒'),
-          Card(
-            child: Column(
-              children: [
+          GroupedCard(
+            dividerIndent: 62,
+            children: [
+              ListTile(
+                leading: _SettingIconBadge(
+                  icon: PhosphorIconsDuotone.sparkle,
+                  color: p.goldText,
+                  bgColor: p.goldSoft,
+                ),
+                title: Text('AI 助手设置', style: AppTheme.cardTitle(p.textPrimary)),
+                subtitle: Text(
+                  aiReady ? '已配置' : '未配置',
+                  style: AppTheme.footnote(
+                    aiReady ? p.success : p.textSecondary,
+                  ),
+                ),
+                trailing: Icon(
+                  PhosphorIconsDuotone.caretRight,
+                  size: 16,
+                  color: p.textTertiary,
+                ),
+                onTap: () => context.push('/settings/ai'),
+              ),
+              ListTile(
+                leading: _SettingIconBadge(
+                  icon: PhosphorIconsDuotone.chatCircle,
+                  color: p.accentText,
+                  bgColor: p.accentSoft,
+                ),
+                title: Text('AI 对话', style: AppTheme.cardTitle(p.textPrimary)),
+                trailing: Icon(
+                  PhosphorIconsDuotone.caretRight,
+                  size: 16,
+                  color: p.textTertiary,
+                ),
+                onTap: () => context.push('/ai/chat'),
+              ),
+              ListTile(
+                leading: _SettingIconBadge(
+                  icon: PhosphorIconsDuotone.fileText,
+                  color: p.info,
+                  bgColor: p.infoSoft,
+                ),
+                title: Text('健康周报', style: AppTheme.cardTitle(p.textPrimary)),
+                trailing: Icon(
+                  PhosphorIconsDuotone.caretRight,
+                  size: 16,
+                  color: p.textTertiary,
+                ),
+                onTap: () => context.push('/ai/weekly'),
+              ),
+            ],
+          ),
+          AppSectionHeader(
+            title: '提醒',
+            icon: PhosphorIconsDuotone.bell,
+            iconColor: p.warning,
+          ),
+          GroupedCard(
+            dividerIndent: 62,
+            children: [
+              SwitchListTile(
+                secondary: _SettingIconBadge(
+                  icon: PhosphorIconsDuotone.bell,
+                  color: p.warning,
+                  bgColor: p.warningSoft,
+                ),
+                title: Text('到期提醒', style: AppTheme.cardTitle(p.textPrimary)),
+                subtitle: Text(
+                  '疫苗 / 驱虫 / 称重 / 体型 / 生日',
+                  style: AppTheme.footnote(p.textSecondary),
+                ),
+                value: settings.reminderEnabled,
+                onChanged: (v) async {
+                  if (v) {
+                    final granted = await NotificationService.requestPermission();
+                    if (!granted) {
+                      if (context.mounted) {
+                        showNotificationPermissionDialog(context);
+                      }
+                      return;
+                    }
+                  } else {
+                    await NotificationService.cancelAll();
+                  }
+                  await ref
+                      .read(appSettingsProvider.notifier)
+                      .update(settings.copy()..reminderEnabled = v);
+                  if (v && context.mounted) _rescheduleAll(ref);
+                },
+              ),
+              if (settings.reminderEnabled) ...[
                 SwitchListTile(
-                  secondary: const Icon(PhosphorIconsDuotone.bell),
-                  title: Text('到期提醒',
-                      style: AppTheme.cardTitle(cs.onSurface)),
-                  subtitle: Text('疫苗 / 驱虫 / 称重 / 体型 / 生日',
-                      style: AppTheme.footnote(cs.onSurfaceVariant)),
-                  value: settings.reminderEnabled,
+                  secondary: _SettingIconBadge(
+                    icon: PhosphorIconsDuotone.sun,
+                    color: p.goldText,
+                    bgColor: p.goldSoft,
+                  ),
+                  title: Text('每日提醒摘要', style: AppTheme.cardTitle(p.textPrimary)),
+                  subtitle: Text(
+                    '每天 ${settings.dailyDigestHour}:00 推送当日到期事项',
+                    style: AppTheme.footnote(p.textSecondary),
+                  ),
+                  value: settings.dailyDigestEnabled,
                   onChanged: (v) async {
-                    if (v) {
-                      final granted = await NotificationService.requestPermission();
+                    if (v &&
+                        !await NotificationService.isPermissionGranted()) {
+                      final granted =
+                          await NotificationService.requestPermission();
                       if (!granted) {
                         if (context.mounted) {
                           showNotificationPermissionDialog(context);
                         }
                         return;
                       }
-                    } else {
-                      await NotificationService.cancelAll();
                     }
-                    await ref
-                        .read(appSettingsProvider.notifier)
-                        .update(settings.copy()..reminderEnabled = v);
-                    if (v && context.mounted) _rescheduleAll(ref);
+                    await ref.read(appSettingsProvider.notifier).update(
+                          settings.copy()..dailyDigestEnabled = v,
+                        );
+                    await rescheduleDailyDigest(ref.read);
                   },
                 ),
-                if (settings.reminderEnabled) ...[
-                  SwitchListTile(
-                    secondary: const Icon(PhosphorIconsDuotone.sun),
-                    title: Text('每日提醒摘要',
-                        style: AppTheme.cardTitle(cs.onSurface)),
-                    subtitle: Text(
-                        '每天 ${settings.dailyDigestHour}:00 推送当日到期事项',
-                        style: AppTheme.footnote(cs.onSurfaceVariant)),
-                    value: settings.dailyDigestEnabled,
-                    onChanged: (v) async {
-                      if (v &&
-                          !await NotificationService.isPermissionGranted()) {
-                        final granted =
-                            await NotificationService.requestPermission();
-                        if (!granted) {
-                          if (context.mounted) {
-                            showNotificationPermissionDialog(context);
-                          }
-                          return;
-                        }
-                      }
+                if (settings.dailyDigestEnabled)
+                  ListTile(
+                    leading: _SettingIconBadge(
+                      icon: PhosphorIconsDuotone.clock,
+                      color: p.accentText,
+                      bgColor: p.accentSoft,
+                    ),
+                    title: Text('推送时间', style: AppTheme.subhead(p.textPrimary)),
+                    trailing: Text(
+                      '${settings.dailyDigestHour.toString().padLeft(2, '0')}:00',
+                      style: AppTheme.cardTitle(p.accentText),
+                    ),
+                    onTap: () async {
+                      final picked = await showTimePicker(
+                        context: context,
+                        initialTime: TimeOfDay(
+                          hour: settings.dailyDigestHour,
+                          minute: 0,
+                        ),
+                      );
+                      if (picked == null) return;
                       await ref.read(appSettingsProvider.notifier).update(
-                          settings.copy()..dailyDigestEnabled = v);
+                            settings.copy()..dailyDigestHour = picked.hour,
+                          );
                       await rescheduleDailyDigest(ref.read);
                     },
                   ),
-                  if (settings.dailyDigestEnabled)
-                    ListTile(
-                      contentPadding: const EdgeInsets.symmetric(
-                          horizontal: 16, vertical: 4),
-                      title: Text('推送时间',
-                          style: AppTheme.subhead(cs.onSurface)),
-                      trailing: Text('${settings.dailyDigestHour.toString().padLeft(2, '0')}:00',
-                          style: AppTheme.cardTitle(cs.primary)),
-                      onTap: () async {
-                        final picked = await showTimePicker(
-                          context: context,
-                          initialTime:
-                              TimeOfDay(hour: settings.dailyDigestHour, minute: 0),
-                        );
-                        if (picked == null) return;
-                        await ref.read(appSettingsProvider.notifier).update(
-                            settings.copy()..dailyDigestHour = picked.hour);
-                        await rescheduleDailyDigest(ref.read);
-                      },
-                    ),
-                ],
-                if (settings.reminderEnabled)
-                  ListTile(
-                    contentPadding:
-                        const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-                    title: Text('提前提醒', style: AppTheme.subhead(cs.onSurface)),
-                    trailing: DropdownButton<int>(
-                      value: settings.reminderDaysBefore,
-                      items: const [
-                        DropdownMenuItem(value: 1, child: Text('提前1天')),
-                        DropdownMenuItem(value: 3, child: Text('提前3天')),
-                        DropdownMenuItem(value: 7, child: Text('提前7天')),
-                      ],
-                      onChanged: (v) async {
-                        if (v == null) return;
-                        await ref.read(appSettingsProvider.notifier).update(
-                            settings.copy()..reminderDaysBefore = v);
-                        if (context.mounted) _rescheduleAll(ref);
-                      },
-                    ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          _SettingIconBadge(
+                            icon: PhosphorIconsDuotone.calendarCheck,
+                            color: p.success,
+                            bgColor: p.successSoft,
+                          ),
+                          const SizedBox(width: 14),
+                          Text(
+                            '提前提醒窗口',
+                            style: AppTheme.cardTitle(p.textPrimary),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+                      AppSegmentedControl<int>(
+                        expand: true,
+                        compact: true,
+                        value: settings.reminderDaysBefore,
+                        items: const [
+                          (value: 1, label: '提前1天', icon: null),
+                          (value: 3, label: '提前3天', icon: null),
+                          (value: 7, label: '提前7天', icon: null),
+                        ],
+                        onChanged: (v) async {
+                          await ref.read(appSettingsProvider.notifier).update(
+                                settings.copy()..reminderDaysBefore = v,
+                              );
+                          if (context.mounted) _rescheduleAll(ref);
+                        },
+                      ),
+                    ],
                   ),
+                ),
               ],
-            ),
+            ],
           ),
-          const SectionTitle('外观'),
-          Card(
-            child: ListTile(
-              leading: const Icon(PhosphorIconsDuotone.moon),
-              title: Text('深色模式', style: AppTheme.cardTitle(cs.onSurface)),
-              trailing: SegmentedButton<ThemeModeEntry>(
-                showSelectedIcon: false,
-                segments: const [
-                  ButtonSegment(value: ThemeModeEntry.system, label: Text('跟随')),
-                  ButtonSegment(value: ThemeModeEntry.light, label: Text('浅色')),
-                  ButtonSegment(value: ThemeModeEntry.dark, label: Text('深色')),
-                ],
-                selected: {settings.themeMode.entry},
-                onSelectionChanged: (s) => ref
-                    .read(appSettingsProvider.notifier)
-                    .update(settings.copy()
-                      ..themeMode = s.first.mode),
+          AppSectionHeader(
+            title: '外观',
+            icon: PhosphorIconsDuotone.moon,
+            iconColor: p.info,
+          ),
+          GroupedCard(
+            dividerIndent: 62,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        _SettingIconBadge(
+                          icon: PhosphorIconsDuotone.moon,
+                          color: p.info,
+                          bgColor: p.infoSoft,
+                        ),
+                        const SizedBox(width: 14),
+                        Text(
+                          '外观主题',
+                          style: AppTheme.cardTitle(p.textPrimary),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    AppSegmentedControl<ThemeMode>(
+                      expand: true,
+                      compact: true,
+                      value: settings.themeMode,
+                      items: const [
+                        (value: ThemeMode.system, label: '跟随系统', icon: null),
+                        (value: ThemeMode.light, label: '浅色', icon: null),
+                        (value: ThemeMode.dark, label: '深色', icon: null),
+                      ],
+                      onChanged: (m) => ref
+                          .read(appSettingsProvider.notifier)
+                          .update(settings.copy()..themeMode = m),
+                    ),
+                  ],
+                ),
               ),
-            ),
+            ],
           ),
-          const SectionTitle('云服务'),
-          Card(
-            child: Column(
-              children: [
-                ListTile(
-                  leading: const Icon(PhosphorIconsDuotone.identificationCard),
-                  title: Text('云服务账号',
-                      style: AppTheme.cardTitle(cs.onSurface)),
-                  subtitle: Text(CloudBaseConfig.configured ? '腾讯云 · 数据同步用' : '未配置',
-                      style: AppTheme.footnote(cs.onSurfaceVariant)),
-                  trailing: const Icon(PhosphorIconsDuotone.caretRight),
-                  onTap: () => context.push('/settings/account'),
-                ),
-              ],
-            ),
+          const AppSectionHeader(
+            title: '云服务',
+            icon: PhosphorIconsDuotone.identificationCard,
           ),
-          const SectionTitle('数据'),
-          Card(
-            child: Column(
-              children: [
-                ListTile(
-                  leading: const Icon(PhosphorIconsDuotone.wallet),
-                  title: Text('消费账本',
-                      style: AppTheme.cardTitle(cs.onSurface)),
-                  subtitle: Text('主粮零食医疗…笔笔清楚',
-                      style: AppTheme.footnote(cs.onSurfaceVariant)),
-                  trailing: const Icon(PhosphorIconsDuotone.caretRight),
-                  onTap: () => context.push('/expenses'),
+          GroupedCard(
+            dividerIndent: 62,
+            children: [
+              ListTile(
+                leading: _SettingIconBadge(
+                  icon: PhosphorIconsDuotone.identificationCard,
+                  color: p.accentText,
+                  bgColor: p.accentSoft,
                 ),
-                ListTile(
-                  leading: const Icon(PhosphorIconsDuotone.cloud),
-                  title: Text('家庭与同步',
-                      style: AppTheme.cardTitle(cs.onSurface)),
-                  subtitle: Text('按宠物共享给家人，查看/编辑/管理',
-                      style: AppTheme.footnote(cs.onSurfaceVariant)),
-                  trailing: const Icon(PhosphorIconsDuotone.caretRight),
-                  onTap: () => context.push('/settings/cloud'),
+                title: Text('云服务账号', style: AppTheme.cardTitle(p.textPrimary)),
+                subtitle: Text(
+                  CloudBaseConfig.configured ? '腾讯云 · 数据同步与社交用' : '未配置',
+                  style: AppTheme.footnote(p.textSecondary),
                 ),
-                ListTile(
-                  leading: const Icon(PhosphorIconsDuotone.cloudArrowUp),
-                  title: Text('备份与恢复',
-                      style: AppTheme.cardTitle(cs.onSurface)),
-                  trailing: const Icon(PhosphorIconsDuotone.caretRight),
-                  onTap: () => context.push('/settings/backup'),
+                trailing: Icon(
+                  PhosphorIconsDuotone.caretRight,
+                  size: 16,
+                  color: p.textTertiary,
                 ),
-              ],
-            ),
+                onTap: () => context.push('/settings/account'),
+              ),
+            ],
           ),
-          const SectionTitle('关于'),
-          Card(
-            child: ListTile(
-              leading: const Icon(PhosphorIconsDuotone.info),
-              title: Text('关于宠迹', style: AppTheme.cardTitle(cs.onSurface)),
-              trailing: const Icon(PhosphorIconsDuotone.caretRight),
-              onTap: () => context.push('/settings/about'),
-            ),
+          AppSectionHeader(
+            title: '数据',
+            icon: PhosphorIconsDuotone.database,
+            iconColor: p.success,
           ),
-          const SizedBox(height: 32),
+          GroupedCard(
+            dividerIndent: 62,
+            children: [
+              ListTile(
+                leading: _SettingIconBadge(
+                  icon: PhosphorIconsDuotone.wallet,
+                  color: p.goldText,
+                  bgColor: p.goldSoft,
+                ),
+                title: Text('消费账本', style: AppTheme.cardTitle(p.textPrimary)),
+                subtitle: Text(
+                  '主粮零食医疗…笔笔清楚',
+                  style: AppTheme.footnote(p.textSecondary),
+                ),
+                trailing: Icon(
+                  PhosphorIconsDuotone.caretRight,
+                  size: 16,
+                  color: p.textTertiary,
+                ),
+                onTap: () => context.push('/expenses'),
+              ),
+              ListTile(
+                leading: _SettingIconBadge(
+                  icon: PhosphorIconsDuotone.cloud,
+                  color: p.info,
+                  bgColor: p.infoSoft,
+                ),
+                title: Text('家庭与同步', style: AppTheme.cardTitle(p.textPrimary)),
+                subtitle: Text(
+                  '按宠物共享给家人，查看/编辑/管理',
+                  style: AppTheme.footnote(p.textSecondary),
+                ),
+                trailing: Icon(
+                  PhosphorIconsDuotone.caretRight,
+                  size: 16,
+                  color: p.textTertiary,
+                ),
+                onTap: () => context.push('/settings/cloud'),
+              ),
+              ListTile(
+                leading: _SettingIconBadge(
+                  icon: PhosphorIconsDuotone.cloudArrowUp,
+                  color: p.success,
+                  bgColor: p.successSoft,
+                ),
+                title: Text('备份与恢复', style: AppTheme.cardTitle(p.textPrimary)),
+                trailing: Icon(
+                  PhosphorIconsDuotone.caretRight,
+                  size: 16,
+                  color: p.textTertiary,
+                ),
+                onTap: () => context.push('/settings/backup'),
+              ),
+            ],
+          ),
+          AppSectionHeader(
+            title: '关于',
+            icon: PhosphorIconsDuotone.info,
+            iconColor: p.textSecondary,
+          ),
+          GroupedCard(
+            dividerIndent: 62,
+            children: [
+              ListTile(
+                leading: _SettingIconBadge(
+                  icon: PhosphorIconsDuotone.info,
+                  color: p.textSecondary,
+                  bgColor: p.surfaceAlt,
+                ),
+                title: Text('关于宠迹', style: AppTheme.cardTitle(p.textPrimary)),
+                trailing: Icon(
+                  PhosphorIconsDuotone.caretRight,
+                  size: 16,
+                  color: p.textTertiary,
+                ),
+                onTap: () => context.push('/settings/about'),
+              ),
+            ],
+          ),
         ],
       ),
     );
@@ -280,20 +445,27 @@ class SettingsPage extends ConsumerWidget {
   }
 }
 
-/// SegmentedButton 泛型不能直接用 ThemeMode（值类型限制），做个桥接枚举。
-enum ThemeModeEntry {
-  system(ThemeMode.system),
-  light(ThemeMode.light),
-  dark(ThemeMode.dark);
+class _SettingIconBadge extends StatelessWidget {
+  const _SettingIconBadge({
+    required this.icon,
+    required this.color,
+    required this.bgColor,
+  });
 
-  const ThemeModeEntry(this.mode);
-  final ThemeMode mode;
-}
+  final IconData icon;
+  final Color color;
+  final Color bgColor;
 
-extension ThemeModeEntryX on ThemeMode {
-  ThemeModeEntry get entry => switch (this) {
-        ThemeMode.system => ThemeModeEntry.system,
-        ThemeMode.light => ThemeModeEntry.light,
-        ThemeMode.dark => ThemeModeEntry.dark,
-      };
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: 34,
+      height: 34,
+      decoration: BoxDecoration(
+        color: bgColor,
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Icon(icon, size: 18, color: color),
+    );
+  }
 }

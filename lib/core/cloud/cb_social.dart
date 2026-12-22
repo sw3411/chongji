@@ -253,6 +253,7 @@ class CbSocial {
   Future<List<Map<String, dynamic>>> momentsOf(
     String ownerSub, {
     int limit = 50,
+    int offset = 0,
   }) async {
     await _cb.ensureSession();
     return _cb.pgQuery(
@@ -261,6 +262,7 @@ class CbSocial {
       select: _feedFields,
       order: 'created_at.desc',
       limit: limit,
+      offset: offset,
     );
   }
 
@@ -273,6 +275,7 @@ class CbSocial {
   Future<List<Map<String, dynamic>>> feed(
     String scope, {
     int limit = 30,
+    int offset = 0,
   }) async {
     await _cb.ensureSession();
     if (scope == 'public') {
@@ -282,6 +285,7 @@ class CbSocial {
         select: _feedFields,
         order: 'created_at.desc',
         limit: limit,
+        offset: offset,
       );
     }
     final subs = await friendSubs();
@@ -295,6 +299,7 @@ class CbSocial {
       select: _feedFields,
       order: 'created_at.desc',
       limit: limit,
+      offset: offset,
     );
   }
 

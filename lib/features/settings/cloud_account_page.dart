@@ -28,6 +28,10 @@ class _CloudAccountPageState extends ConsumerState<CloudAccountPage> {
   final _codeCtl = TextEditingController();
   int _countdown = 0;
 
+  /// 云环境整体不可用（402 ENV_ISOLATED：套餐到期/欠费）。
+  /// 这与「登录态过期」是两回事，UI 必须分开说。
+  bool _serviceDown = false;
+
   CbClient get _cb => ref.read(cbClientProvider);
 
   @override
@@ -41,8 +45,18 @@ class _CloudAccountPageState extends ConsumerState<CloudAccountPage> {
     setState(() => _busy = true);
     try {
       final p = await _cb.profile();
-      if (mounted) setState(() => _profile = p);
+      if (mounted) {
+        setState(() {
+          _profile = p;
+          _serviceDown = false;
+        });
+      }
     } on CbException catch (e) {
+      // 环境到期/欠费隔离：不是登录态问题，别清会话，只提示服务不可用。
+      if (e.envIsolated) {
+        if (mounted) setState(() => _serviceDown = true);
+        return;
+      }
       // 会话已被服务端吊销（401）：清本地态，回到未登录（下次操作会自动重匿名）。
       if (e.code == 'unauthorized') {
         await _cb.clearSession();
@@ -59,6 +73,7 @@ class _CloudAccountPageState extends ConsumerState<CloudAccountPage> {
     try {
       await fn();
     } on CbException catch (e) {
+      if (e.envIsolated && mounted) setState(() => _serviceDown = true);
       if (mounted) showAutoToast(context, e.message);
     } catch (e) {
       if (mounted) showAutoToast(context, '操作失败：$e');
@@ -129,23 +144,80 @@ class _CloudAccountPageState extends ConsumerState<CloudAccountPage> {
         if (mounted) showAutoToast(context, '登录成功 🎉');
       });
 
-  Future<void> _signOut() => _run(() async {
-        await _cb.signOut();
-        if (mounted) {
-          setState(() {
-            _profile = null;
-            _verificationId = null;
-            _phoneOfCode = null;
-          });
-          showAutoToast(context, '已登出');
-        }
-      });
+  Future<void> _signOut() async {
+    final ok = await showConfirmDialog(
+      context,
+      title: '确定退出云服务账号？',
+      content: '本机宠物数据保留，之后可重新登录同步或查看社交动态。',
+      confirmLabel: '退出登录',
+      destructive: true,
+    );
+    if (ok != true || !mounted) return;
+    await _run(() async {
+      await _cb.signOut();
+      if (mounted) {
+        setState(() {
+          _profile = null;
+          _verificationId = null;
+          _phoneOfCode = null;
+        });
+        showAutoToast(context, '已登出');
+      }
+    });
+  }
 
   @override
   void dispose() {
     _phoneCtl.dispose();
     _codeCtl.dispose();
     super.dispose();
+  }
+
+  Widget _buildPhoneVerificationForm({required String submitLabel}) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        TextField(
+          controller: _phoneCtl,
+          keyboardType: TextInputType.phone,
+          maxLength: 11,
+          inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+          decoration: const InputDecoration(
+            labelText: '手机号',
+            hintText: '11 位手机号',
+            counterText: '',
+          ),
+        ),
+        const SizedBox(height: 10),
+        Row(
+          children: [
+            Expanded(
+              child: TextField(
+                controller: _codeCtl,
+                keyboardType: TextInputType.number,
+                maxLength: 8,
+                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                decoration: const InputDecoration(
+                  labelText: '验证码',
+                  counterText: '',
+                ),
+              ),
+            ),
+            const SizedBox(width: 10),
+            OutlinedButton(
+              onPressed: _busy || _countdown > 0 ? null : _sendCode,
+              child: Text(_countdown > 0 ? '$_countdown s' : '获取验证码'),
+            ),
+          ],
+        ),
+        const SizedBox(height: 14),
+        FilledButton.icon(
+          onPressed: _busy ? null : _signInPhone,
+          icon: const Icon(PhosphorIconsDuotone.phone, size: 20),
+          label: Text(submitLabel),
+        ),
+      ],
+    );
   }
 
   @override
@@ -157,65 +229,82 @@ class _CloudAccountPageState extends ConsumerState<CloudAccountPage> {
 
     return PageScaffold(
       title: '云服务账号',
+      showBack: true,
       body: ListView(
         padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
         children: [
           // 状态卡。
-          Container(
-            padding: const EdgeInsets.all(18),
-            decoration: BoxDecoration(
-              color: p.surface,
-              borderRadius: BorderRadius.circular(AppTheme.cardRadius),
-            ),
-            child: Row(
-              children: [
-                Container(
-                  width: 48,
-                  height: 48,
-                  decoration: BoxDecoration(
-                    color: logged ? p.accentSoft : p.surfaceAlt,
-                    shape: BoxShape.circle,
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(18),
+              child: Row(
+                children: [
+                  Container(
+                    width: 48,
+                    height: 48,
+                    decoration: BoxDecoration(
+                      color: logged ? p.accentSoft : p.surfaceAlt,
+                      shape: BoxShape.circle,
+                    ),
+                    child: Icon(
+                      logged
+                          ? PhosphorIconsDuotone.checkCircle
+                          : PhosphorIconsDuotone.userCircle,
+                      size: 26,
+                      color: logged ? p.accentText : p.textTertiary,
+                    ),
                   ),
-                  child: Icon(
-                    logged
-                        ? PhosphorIconsDuotone.checkCircle
-                        : PhosphorIconsDuotone.userCircle,
-                    size: 26,
-                    color: logged ? p.accentText : p.textTertiary,
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          _busy
+                              ? '检查登录状态…'
+                              : logged
+                                  ? (hasPhone
+                                      ? '已登录 · ${_maskPhone(phone)}'
+                                      : '已登录（本机匿名身份）')
+                                  : '未登录',
+                          style: AppTheme.cardTitle(p.textPrimary),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          logged
+                              ? (hasPhone ? '手机号身份，可跨设备找回' : '绑定手机号后可跨设备使用')
+                              : '家庭同步需要登录，匿名即可',
+                          style: AppTheme.footnote(p.textSecondary),
+                        ),
+                      ],
+                    ),
                   ),
-                ),
-                const SizedBox(width: 14),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        _busy
-                            ? ' checking…'
-                            : logged
-                                ? (hasPhone
-                                    ? '已登录 · ${_maskPhone(phone)}'
-                                    : '已登录（本机匿名身份）')
-                                : '未登录',
-                        style: AppTheme.cardTitle(p.textPrimary),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        logged
-                            ? (hasPhone ? '手机号身份，可跨设备找回' : '绑定手机号后可跨设备使用')
-                            : '家庭同步需要登录，匿名即可',
-                        style: AppTheme.footnote(p.textSecondary),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
           const SizedBox(height: 16),
 
+          // 服务端整体不可用（环境隔离）：置顶说明 + 重试。
+          if (_serviceDown) ...[
+            StatusBanner(
+              tone: StatusBannerTone.danger,
+              message: '云服务暂时不可用：环境已到期或被隔离（服务端 402）。'
+                  '登录与家庭同步都会失败，本机数据不受影响。'
+                  '请到腾讯云开发控制台为环境续费后重试。',
+            ),
+            const SizedBox(height: 10),
+            OutlinedButton.icon(
+              onPressed: _busy
+                  ? null
+                  : () => _cb.isLoggedIn ? _loadProfile() : _signInAnon(),
+              icon: const Icon(PhosphorIconsDuotone.arrowsClockwise, size: 18),
+              label: const Text('重试连接'),
+            ),
+            const SizedBox(height: 16),
+          ],
+
           if (!logged) ...[
-            // 方式一：匿名（最快）。
             Text('快速开始', style: AppTheme.label(p.textTertiary)),
             const SizedBox(height: 8),
             FilledButton.icon(
@@ -224,102 +313,40 @@ class _CloudAccountPageState extends ConsumerState<CloudAccountPage> {
               label: const Text('本机匿名登录（无需手机号）'),
             ),
             const SizedBox(height: 20),
-
-            // 方式二：手机验证码。
             Text('手机号登录 / 绑定', style: AppTheme.label(p.textTertiary)),
             const SizedBox(height: 8),
-            TextField(
-              controller: _phoneCtl,
-              keyboardType: TextInputType.phone,
-              inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-              decoration: const InputDecoration(
-                  labelText: '手机号', hintText: '11 位手机号'),
-            ),
-            const SizedBox(height: 10),
-            Row(
-              children: [
-                Expanded(
-                  child: TextField(
-                    controller: _codeCtl,
-                    keyboardType: TextInputType.number,
-                    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                    decoration: const InputDecoration(labelText: '验证码'),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                OutlinedButton(
-                  onPressed: _busy || _countdown > 0 ? null : _sendCode,
-                  child: Text(_countdown > 0 ? '$_countdown s' : '获取验证码'),
-                ),
-              ],
-            ),
-            const SizedBox(height: 14),
-            FilledButton.icon(
-              onPressed: _busy ? null : _signInPhone,
-              icon: const Icon(PhosphorIconsDuotone.phone, size: 20),
-              label: const Text('登录 / 注册'),
-            ),
+            _buildPhoneVerificationForm(submitLabel: '登录 / 注册'),
           ],
 
           if (logged) ...[
-            // 已登录操作。
             if (!hasPhone) ...[
-              Text('绑定手机号（可跨设备找回身份）',
-                  style: AppTheme.label(p.textTertiary)),
+              Text(
+                '绑定手机号（可跨设备找回身份）',
+                style: AppTheme.label(p.textTertiary),
+              ),
               const SizedBox(height: 8),
-              TextField(
-                controller: _phoneCtl,
-                keyboardType: TextInputType.phone,
-                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                decoration: const InputDecoration(
-                    labelText: '手机号', hintText: '11 位手机号'),
-              ),
-              const SizedBox(height: 10),
-              Row(
-                children: [
-                  Expanded(
-                    child: TextField(
-                      controller: _codeCtl,
-                      keyboardType: TextInputType.number,
-                      inputFormatters: [
-                        FilteringTextInputFormatter.digitsOnly
-                      ],
-                      decoration: const InputDecoration(labelText: '验证码'),
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  OutlinedButton(
-                    onPressed: _busy || _countdown > 0 ? null : _sendCode,
-                    child: Text(_countdown > 0 ? '$_countdown s' : '获取验证码'),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 14),
-              FilledButton.icon(
-                onPressed: _busy ? null : _signInPhone,
-                icon: const Icon(PhosphorIconsDuotone.phone, size: 20),
-                label: const Text('绑定'),
-              ),
+              _buildPhoneVerificationForm(submitLabel: '绑定'),
               const SizedBox(height: 20),
             ],
             OutlinedButton.icon(
               onPressed: _busy ? null : _signOut,
-              icon: Icon(PhosphorIconsDuotone.signOut,
-                  size: 20, color: AppTheme.warnRed),
-              label: Text('登出',
-                  style: TextStyle(color: AppTheme.warnRed)),
+              icon: Icon(
+                PhosphorIconsDuotone.signOut,
+                size: 20,
+                color: p.danger,
+              ),
+              label: Text('登出', style: TextStyle(color: p.danger)),
               style: OutlinedButton.styleFrom(
-                side: BorderSide(
-                    color: AppTheme.warnRed.withValues(alpha: 0.4)),
+                side: BorderSide(color: p.danger.withValues(alpha: 0.4)),
               ),
             ),
           ],
 
           const SizedBox(height: 24),
-          Text(
-            '登录仅用于家庭成员身份标识与数据写入鉴权；'
-            '健康与照片数据始终端到端加密，云端不可见明文。',
-            style: AppTheme.footnote(p.textTertiary),
+          StatusBanner(
+            message: '登录仅用于家庭成员身份标识与数据写入鉴权；'
+                '健康与照片数据始终端到端加密，云端不可见明文。',
+            tone: StatusBannerTone.info,
           ),
         ],
       ),

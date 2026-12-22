@@ -70,13 +70,21 @@ class _ExpenseYearbookPageState extends ConsumerState<ExpenseYearbookPage> {
       return '';
     }
 
+    final nowYear = DateTime.now().year;
+
     return PageScaffold(
       title: '$year 年账单',
+      showBack: true,
       actions: [
         IconButton(
           tooltip: '上一年',
           icon: const Icon(PhosphorIconsDuotone.caretLeft),
           onPressed: () => setState(() => year--),
+        ),
+        IconButton(
+          tooltip: '下一年',
+          icon: const Icon(PhosphorIconsDuotone.caretRight),
+          onPressed: year >= nowYear ? null : () => setState(() => year++),
         ),
         IconButton(
           tooltip: '分享长图',
@@ -111,15 +119,17 @@ class _ExpenseYearbookPageState extends ConsumerState<ExpenseYearbookPage> {
                       // 标题区（金色仪式）
                       Row(
                         children: [
-                          const Icon(
+                          Icon(
                             PhosphorIconsDuotone.coins,
                             size: 20,
-                            color: AppTheme.gold,
+                            color: p.gold,
                           ),
                           const SizedBox(width: 8),
-                          Text(
-                            '$year · 这一年为它花的钱',
-                            style: AppTheme.largeTitle(p.textPrimary, size: 24),
+                          Expanded(
+                            child: Text(
+                              '$year · 这一年为它花的钱',
+                              style: AppTheme.largeTitle(p.textPrimary, size: 24),
+                            ),
                           ),
                         ],
                       ),
@@ -130,30 +140,27 @@ class _ExpenseYearbookPageState extends ConsumerState<ExpenseYearbookPage> {
                       ),
                       const SizedBox(height: 18),
 
-                      // 大数字带
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 16,
-                          vertical: 14,
-                        ),
-                        decoration: BoxDecoration(
-                          color: AppTheme.gold.withValues(alpha: 0.10),
-                          borderRadius: BorderRadius.circular(14),
-                        ),
-                        child: Row(
-                          children: [
-                            _stat(p, Money.format(total), '总支出'),
-                            _stat(p, expenses.length.toString(), '笔'),
-                            _stat(p, Money.format(monthlyAvg), '月均'),
-                            _stat(
-                              p,
-                              maxMonthLabel == null
-                                  ? '—'
-                                  : '$maxMonthLabel ${Money.format(maxMonthTotal)}',
-                              '最阔气的一个月',
-                            ),
-                          ],
-                        ),
+                      // 2×2 Bento 大数字带
+                      Row(
+                        children: [
+                          _stat(p, Money.format(total), '总支出'),
+                          const SizedBox(width: 10),
+                          _stat(p, expenses.length.toString(), '笔'),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+                      Row(
+                        children: [
+                          _stat(p, Money.format(monthlyAvg), '月均'),
+                          const SizedBox(width: 10),
+                          _stat(
+                            p,
+                            maxMonthLabel == null
+                                ? '—'
+                                : '$maxMonthLabel ${Money.format(maxMonthTotal)}',
+                            '最阔气的一个月',
+                          ),
+                        ],
                       ),
                       const SizedBox(height: 20),
 
@@ -200,7 +207,7 @@ class _ExpenseYearbookPageState extends ConsumerState<ExpenseYearbookPage> {
                                             ),
                                       minHeight: 8,
                                       backgroundColor: p.divider,
-                                      color: AppTheme.gold.withValues(
+                                      color: p.gold.withValues(
                                         alpha: 1 - i * 0.12,
                                       ),
                                     ),
@@ -254,7 +261,7 @@ class _ExpenseYearbookPageState extends ConsumerState<ExpenseYearbookPage> {
                                                     0) /
                                                 maxMonthTotal,
                                         decoration: BoxDecoration(
-                                          color: AppTheme.gold.withValues(
+                                          color: p.gold.withValues(
                                             alpha: 0.75,
                                           ),
                                           borderRadius: BorderRadius.circular(
@@ -298,13 +305,13 @@ class _ExpenseYearbookPageState extends ConsumerState<ExpenseYearbookPage> {
                                 width: 38,
                                 height: 38,
                                 decoration: BoxDecoration(
-                                  color: AppTheme.gold.withValues(alpha: 0.16),
+                                  color: p.goldSoft,
                                   shape: BoxShape.circle,
                                 ),
-                                child: const Icon(
+                                child: Icon(
                                   PhosphorIconsDuotone.crownSimple,
                                   size: 20,
-                                  color: AppTheme.goldText,
+                                  color: p.goldText,
                                 ),
                               ),
                               const SizedBox(width: 12),
@@ -333,7 +340,7 @@ class _ExpenseYearbookPageState extends ConsumerState<ExpenseYearbookPage> {
                               Text(
                                 Money.format(biggest.amount),
                                 style: AppTheme.bigNumber(
-                                  AppTheme.goldText,
+                                  p.goldText,
                                   size: 18,
                                 ),
                               ),
@@ -351,22 +358,36 @@ class _ExpenseYearbookPageState extends ConsumerState<ExpenseYearbookPage> {
 
   Widget _stat(ChongjiPalette p, String value, String label) {
     return Expanded(
-      child: Column(
-        children: [
-          Text(
-            value,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: AppTheme.bigNumber(AppTheme.goldText, size: 17),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        decoration: BoxDecoration(
+          color: p.goldSoft,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(
+            color: p.gold.withValues(alpha: 0.22),
+            width: 0.8,
           ),
-          const SizedBox(height: 3),
-          Text(
-            label,
-            maxLines: 2,
-            textAlign: TextAlign.center,
-            style: AppTheme.captionSm(p.textSecondary),
-          ),
-        ],
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(
+                value,
+                maxLines: 1,
+                style: AppTheme.bigNumber(p.goldText, size: 18),
+              ),
+            ),
+            const SizedBox(height: 3),
+            Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: AppTheme.captionSm(p.textSecondary),
+            ),
+          ],
+        ),
       ),
     );
   }

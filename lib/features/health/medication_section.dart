@@ -7,85 +7,52 @@ import '../../app/providers.dart';
 import '../../app/theme.dart';
 import '../../domain/models/medication.dart';
 import '../../domain/models/pet.dart';
+import '../../shared/widgets/common.dart';
 
-/// 健康页「用药计划」区块：进行中计划列表 + 添加。
-class MedicationSection extends ConsumerWidget {
+/// 健康页「用药计划」区块：进行中计划（带疗程进度）+ 可折叠已结束计划 + 添加。
+class MedicationSection extends ConsumerStatefulWidget {
   const MedicationSection({super.key, required this.pet});
 
   final Pet pet;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final p = context.palette;
-    final plans =
-        ref.watch(medicationPlansProvider(pet.id)).valueOrNull ??
-        const <MedicationPlan>[];
-    final logs =
-        ref.watch(medLogsProvider(pet.id)).valueOrNull ??
-        const <String, Set<int>>{};
-
-    // 排序：进行中的在前，其余（已结束）折叠为计数。
-    final ongoing = plans.where((x) => x.isOngoing).toList();
-    final finished = plans.where((x) => !x.isOngoing).length;
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        _SectionLabelRow(
-          label: '用药计划 💊',
-          onAdd: () => _showPlanForm(context, ref, pet, null),
-        ),
-        if (ongoing.isEmpty)
-          _HintCard(
-            text: finished > 0
-                ? '当前没有进行中的用药计划（已有 $finished 个已结束）'
-                : '生病或慢病期，在这里建用药计划按时提醒',
-          )
-        else
-          Container(
-            decoration: BoxDecoration(
-              color: p.surface,
-              borderRadius: BorderRadius.circular(AppTheme.cardRadius),
-            ),
-            child: Column(
-              children: [
-                for (var i = 0; i < ongoing.length; i++) ...[
-                  if (i > 0) Divider(height: 1, indent: 52, color: p.divider),
-                  _PlanRow(
-                    pet: pet,
-                    plan: ongoing[i],
-                    taken: logs[ongoing[i].id] ?? const <int>{},
-                    onEdit: () => _showPlanForm(context, ref, pet, ongoing[i]),
-                  ),
-                ],
-              ],
-            ),
-          ),
-      ],
-    );
-  }
+  ConsumerState<MedicationSection> createState() => _MedicationSectionState();
 }
 
-class _SectionLabelRow extends StatelessWidget {
-  const _SectionLabelRow({required this.label, this.onAdd});
-
-  final String label;
-  final VoidCallback? onAdd;
+class _MedicationSectionState extends ConsumerState<MedicationSection> {
+  bool _showFinished = false;
 
   @override
   Widget build(BuildContext context) {
     final p = context.palette;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(4, 0, 4, 8),
-      child: Row(
-        children: [
-          Expanded(child: Text(label, style: AppTheme.label(p.textTertiary))),
-          InkWell(
-            onTap: onAdd,
+    final pet = widget.pet;
+    final plans =
+        ref.watch(medicationPlansProvider(pet.id)).valueOrNull ??
+            const <MedicationPlan>[];
+    final logs =
+        ref.watch(medLogsProvider(pet.id)).valueOrNull ??
+            const <String, Set<int>>{};
+
+    final ongoing = plans.where((x) => x.isOngoing).toList();
+    final finished = plans.where((x) => !x.isOngoing).toList()
+      ..sort((a, b) => b.endAt.compareTo(a.endAt));
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        AppSectionHeader(
+          title: '用药计划',
+          icon: PhosphorIconsDuotone.pill,
+          iconColor: p.goldText,
+          badge: ongoing.isEmpty ? null : '${ongoing.length}',
+          padding: const EdgeInsets.fromLTRB(4, 4, 4, 10),
+          trailing: InkWell(
+            onTap: () => _openForm(context, pet, null),
             borderRadius: BorderRadius.circular(14),
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
               child: Row(
+                mainAxisSize: MainAxisSize.min,
                 children: [
                   Icon(
                     PhosphorIconsDuotone.plusCircle,
@@ -93,33 +60,132 @@ class _SectionLabelRow extends StatelessWidget {
                     color: p.accentText,
                   ),
                   const SizedBox(width: 4),
-                  Text('新增', style: AppTheme.footnote(p.accentText)),
+                  Text(
+                    '新增',
+                    style: AppTheme.footnote(p.accentText)
+                        .copyWith(fontWeight: FontWeight.w600),
+                  ),
                 ],
               ),
             ),
           ),
+        ),
+        if (ongoing.isEmpty)
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+              child: Row(
+                children: [
+                  Icon(
+                    PhosphorIconsDuotone.pill,
+                    size: 18,
+                    color: p.textTertiary,
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      finished.isNotEmpty
+                          ? '当前没有进行中的用药计划'
+                          : '生病或慢病期，可建用药计划按时段打卡与提醒',
+                      style: AppTheme.footnote(p.textSecondary),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          )
+        else
+          GroupedCard(
+            dividerIndent: 62,
+            children: [
+              for (final plan in ongoing)
+                _PlanRow(
+                  pet: pet,
+                  plan: plan,
+                  taken: logs[plan.id] ?? const <int>{},
+                  onEdit: () => _openForm(context, pet, plan),
+                ),
+            ],
+          ),
+        if (finished.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          InkWell(
+            onTap: () => setState(() => _showFinished = !_showFinished),
+            borderRadius: BorderRadius.circular(12),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+              child: Row(
+                children: [
+                  Icon(
+                    _showFinished
+                        ? PhosphorIconsDuotone.caretUp
+                        : PhosphorIconsDuotone.caretDown,
+                    size: 14,
+                    color: p.textTertiary,
+                  ),
+                  const SizedBox(width: 6),
+                  Text(
+                    '已结束的计划（${finished.length}）',
+                    style: AppTheme.caption(p.textTertiary)
+                        .copyWith(fontWeight: FontWeight.w600),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          if (_showFinished) ...[
+            const SizedBox(height: 4),
+            GroupedCard(
+              dividerIndent: 52,
+              children: [
+                for (final plan in finished)
+                  ListTile(
+                    dense: true,
+                    onTap: () => _openForm(context, pet, plan),
+                    leading: Container(
+                      width: 32,
+                      height: 32,
+                      decoration: BoxDecoration(
+                        color: p.surfaceAlt,
+                        shape: BoxShape.circle,
+                      ),
+                      child: Icon(
+                        PhosphorIconsDuotone.pill,
+                        size: 16,
+                        color: p.textTertiary,
+                      ),
+                    ),
+                    title: Text(
+                      '${plan.name}${plan.dose.isEmpty ? '' : ' · ${plan.dose}'}',
+                      style: AppTheme.subhead(p.textSecondary),
+                    ),
+                    subtitle: Text(
+                      '${plan.startAt.month}/${plan.startAt.day} – ${plan.endAt.month}/${plan.endAt.day} · 每日 ${plan.timesPerDay} 次',
+                      style: AppTheme.captionSm(p.textTertiary),
+                    ),
+                    trailing: Icon(
+                      PhosphorIconsDuotone.caretRight,
+                      size: 15,
+                      color: p.textTertiary,
+                    ),
+                  ),
+              ],
+            ),
+          ],
         ],
-      ),
+      ],
     );
   }
-}
 
-class _HintCard extends StatelessWidget {
-  const _HintCard({required this.text});
-
-  final String text;
-
-  @override
-  Widget build(BuildContext context) {
-    final p = context.palette;
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-      decoration: BoxDecoration(
-        color: p.surfaceAlt.withValues(alpha: 0.6),
-        borderRadius: BorderRadius.circular(AppTheme.cardRadius),
-      ),
-      child: Text(text, style: AppTheme.footnote(p.textSecondary)),
+  Future<void> _openForm(
+    BuildContext context,
+    Pet pet,
+    MedicationPlan? existing,
+  ) async {
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (_) => _MedicationFormSheet(pet: pet, existing: existing),
     );
   }
 }
@@ -144,95 +210,137 @@ class _PlanRow extends ConsumerWidget {
     final all = plan.timesPerDay;
     final complete = done >= all;
 
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final start =
+        DateTime(plan.startAt.year, plan.startAt.month, plan.startAt.day);
+    final end = DateTime(plan.endAt.year, plan.endAt.month, plan.endAt.day);
+    final totalDays = (end.difference(start).inDays + 1).clamp(1, 3650);
+    final dayIdx = (today.difference(start).inDays + 1).clamp(1, totalDays);
+
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-      child: Row(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Container(
-            width: 36,
-            height: 36,
-            decoration: BoxDecoration(
-              color: AppTheme.gold.withValues(alpha: 0.16),
-              shape: BoxShape.circle,
-            ),
-            child: Icon(
-              PhosphorIconsDuotone.pill,
-              size: 20,
-              color: AppTheme.goldText,
-            ),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  '${plan.name}${plan.dose.isEmpty ? '' : ' · ${plan.dose}'}',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: AppTheme.cardTitle(p.textPrimary),
+          Row(
+            children: [
+              Container(
+                width: 36,
+                height: 36,
+                decoration: BoxDecoration(
+                  color: p.goldSoft,
+                  shape: BoxShape.circle,
                 ),
-                const SizedBox(height: 2),
-                Text(
-                  '每日 $all 次（${plan.slotTimesLabel}）· 至 ${plan.endAt.month}/${plan.endAt.day}',
-                  style: AppTheme.captionSm(p.textSecondary),
+                child: Icon(
+                  PhosphorIconsDuotone.pill,
+                  size: 19,
+                  color: p.goldText,
                 ),
-              ],
-            ),
-          ),
-          // 时段打卡圆点
-          for (var slot = 0; slot < all; slot++)
-            Padding(
-              padding: EdgeInsets.only(left: slot == 0 ? 8 : 6),
-              child: InkWell(
-                onTap: () async {
-                  HapticFeedback.selectionClick();
-                  // 只读家庭成员也拦截：否则本地打卡成功、同步时被静默丢弃。
-                  if (!await ensureWritable(ref, context, pet.id)) return;
-                  if (taken.contains(slot)) {
-                    await ref
-                        .read(medicationRepoProvider)
-                        .untake(plan.id, slot);
-                  } else {
-                    await ref.read(medicationRepoProvider).take(plan.id, slot);
-                  }
-                  ref.invalidate(medLogsProvider(pet.id));
-                },
-                borderRadius: BorderRadius.circular(12),
-                child: Container(
-                  width: 24,
-                  height: 24,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: taken.contains(slot)
-                        ? AppTheme.gold
-                        : p.textTertiary.withValues(alpha: 0.14),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '${plan.name}${plan.dose.isEmpty ? '' : ' · ${plan.dose}'}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppTheme.cardTitle(p.textPrimary),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      '每日 $all 次（${plan.slotTimesLabel}）· 第 $dayIdx/$totalDays 天',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppTheme.captionSm(p.textSecondary).copyWith(
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              for (var slot = 0; slot < all; slot++)
+                Padding(
+                  padding: EdgeInsets.only(left: slot == 0 ? 8 : 6),
+                  child: InkWell(
+                    onTap: () async {
+                      HapticFeedback.selectionClick();
+                      if (!await ensureWritable(ref, context, pet.id)) return;
+                      if (taken.contains(slot)) {
+                        await ref
+                            .read(medicationRepoProvider)
+                            .untake(plan.id, slot);
+                      } else {
+                        await ref
+                            .read(medicationRepoProvider)
+                            .take(plan.id, slot);
+                      }
+                      ref.invalidate(medLogsProvider(pet.id));
+                      autoPushIfNeeded(ref, pet.id);
+                    },
+                    borderRadius: BorderRadius.circular(13),
+                    child: AnimatedScale(
+                      scale: taken.contains(slot) ? 1.08 : 1.0,
+                      duration: Motion.fast,
+                      curve: Curves.easeOutBack,
+                      child: Container(
+                        width: 26,
+                        height: 26,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: taken.contains(slot) ? p.gold : p.surfaceAlt,
+                          border: Border.all(
+                            color: taken.contains(slot) ? p.gold : p.divider,
+                            width: 0.9,
+                          ),
+                        ),
+                        child: Icon(
+                          PhosphorIconsBold.check,
+                          size: 13,
+                          color: taken.contains(slot)
+                              ? Colors.white
+                              : p.textTertiary,
+                        ),
+                      ),
+                    ),
                   ),
+                ),
+              if (complete)
+                Padding(
+                  padding: const EdgeInsets.only(left: 6),
                   child: Icon(
-                    PhosphorIconsFill.check,
-                    size: 13,
-                    color: taken.contains(slot) ? Colors.white : p.textTertiary,
+                    PhosphorIconsFill.sealCheck,
+                    size: 16,
+                    color: p.success,
                   ),
                 ),
+              IconButton(
+                icon: Icon(
+                  PhosphorIconsDuotone.dotsThreeVertical,
+                  size: 19,
+                  color: p.textTertiary,
+                ),
+                constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                padding: EdgeInsets.zero,
+                tooltip: '编辑',
+                onPressed: onEdit,
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Padding(
+            padding: const EdgeInsets.only(left: 48),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(3),
+              child: LinearProgressIndicator(
+                value: (dayIdx / totalDays).clamp(0.0, 1.0),
+                minHeight: 4,
+                backgroundColor: p.surfaceAlt,
+                color: p.gold,
               ),
             ),
-          if (complete)
-            Padding(
-              padding: const EdgeInsets.only(left: 8),
-              child: Icon(
-                PhosphorIconsFill.sealCheck,
-                size: 16,
-                color: AppTheme.okGreen,
-              ),
-            ),
-          IconButton(
-            icon: Icon(
-              PhosphorIconsDuotone.dotsThreeVertical,
-              size: 20,
-              color: p.textTertiary,
-            ),
-            tooltip: '编辑',
-            onPressed: onEdit,
           ),
         ],
       ),
@@ -240,179 +348,210 @@ class _PlanRow extends ConsumerWidget {
   }
 }
 
-/// 计划表单（底部弹层）：药名/剂量/每日次数/起止日期。
-Future<void> _showPlanForm(
-  BuildContext context,
-  WidgetRef ref,
-  Pet pet,
-  MedicationPlan? existing,
-) async {
-  final nameCtl = TextEditingController(text: existing?.name ?? '');
-  final doseCtl = TextEditingController(text: existing?.dose ?? '');
-  var times = existing?.timesPerDay ?? 2;
-  var start = existing?.startAt ?? DateTime.now();
-  var end = existing?.endAt ?? DateTime.now().add(const Duration(days: 7));
+/// 计划表单弹层：使用 State 管理控制器生命周期，统一使用 SelectChip / FormDateField / showConfirmDialog。
+class _MedicationFormSheet extends ConsumerStatefulWidget {
+  const _MedicationFormSheet({required this.pet, this.existing});
 
-  await showModalBottomSheet<void>(
-    context: context,
-    isScrollControlled: true,
-    builder: (sheetCtx) => StatefulBuilder(
-      builder: (sheetCtx, setSheet) => Padding(
+  final Pet pet;
+  final MedicationPlan? existing;
+
+  @override
+  ConsumerState<_MedicationFormSheet> createState() =>
+      _MedicationFormSheetState();
+}
+
+class _MedicationFormSheetState extends ConsumerState<_MedicationFormSheet> {
+  late final TextEditingController _nameCtl;
+  late final TextEditingController _doseCtl;
+  late int _times;
+  late DateTime _start;
+  late DateTime _end;
+  bool _saving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final e = widget.existing;
+    _nameCtl = TextEditingController(text: e?.name ?? '');
+    _doseCtl = TextEditingController(text: e?.dose ?? '');
+    _times = e?.timesPerDay ?? 2;
+    _start = e?.startAt ?? DateTime.now();
+    _end = e?.endAt ?? DateTime.now().add(const Duration(days: 7));
+  }
+
+  @override
+  void dispose() {
+    _nameCtl.dispose();
+    _doseCtl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    if (_saving) return;
+    if (_nameCtl.text.trim().isEmpty) {
+      showAutoToast(context, '请填写药名');
+      return;
+    }
+    if (!await ensureWritable(ref, context, widget.pet.id)) return;
+    if (!mounted) return;
+    setState(() => _saving = true);
+    try {
+      final now = DateTime.now();
+      final e = widget.existing;
+      await ref.read(medicationRepoProvider).upsert(
+            MedicationPlan(
+              id: e?.id ?? '',
+              petId: widget.pet.id,
+              name: _nameCtl.text.trim(),
+              dose: _doseCtl.text.trim(),
+              timesPerDay: _times,
+              startAt: DateTime(_start.year, _start.month, _start.day),
+              endAt: DateTime(_end.year, _end.month, _end.day),
+              createdAt: e?.createdAt ?? now,
+              updatedAt: now,
+            ),
+          );
+      await rescheduleMedicationReminders(ref.read);
+      autoPushIfNeeded(ref, widget.pet.id);
+      if (mounted) {
+        HapticFeedback.mediumImpact();
+        Navigator.pop(context);
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  Future<void> _delete() async {
+    final e = widget.existing;
+    if (e == null || _saving) return;
+    final sure = await showConfirmDialog(
+      context,
+      title: '删除该用药计划？',
+      content: '删除后关联提醒也会取消。',
+      confirmLabel: '删除',
+      destructive: true,
+    );
+    if (sure != true || !mounted) return;
+    if (!await ensureWritable(ref, context, widget.pet.id)) return;
+    if (!mounted) return;
+    setState(() => _saving = true);
+    try {
+      await ref.read(medicationRepoProvider).delete(e.id);
+      await rescheduleMedicationReminders(ref.read);
+      autoPushIfNeeded(ref, widget.pet.id);
+      if (mounted) Navigator.pop(context);
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    final isEdit = widget.existing != null;
+    return SafeArea(
+      child: SingleChildScrollView(
         padding: EdgeInsets.fromLTRB(
           20,
-          12,
+          4,
           20,
-          MediaQuery.of(sheetCtx).viewInsets.bottom + 20,
+          MediaQuery.of(context).viewInsets.bottom + 20,
         ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              existing == null ? '新增用药计划' : '编辑用药计划',
-              style: AppTheme.title(context.palette.textPrimary),
+              isEdit ? '编辑用药计划' : '新增用药计划',
+              style: AppTheme.title(p.textPrimary),
             ),
             const SizedBox(height: 14),
             TextField(
-              controller: nameCtl,
-              decoration: const InputDecoration(labelText: '药名（如 消炎药）'),
-            ),
-            const SizedBox(height: 10),
-            TextField(
-              controller: doseCtl,
-              decoration: const InputDecoration(labelText: '单次剂量（如 半片 / 1mL）'),
+              controller: _nameCtl,
+              maxLength: 60,
+              decoration: const InputDecoration(
+                labelText: '药名',
+                hintText: '如 速诺 / 消炎药',
+                counterText: '',
+              ),
             ),
             const SizedBox(height: 12),
-            Row(
+            TextField(
+              controller: _doseCtl,
+              maxLength: 40,
+              decoration: const InputDecoration(
+                labelText: '单次剂量（可选）',
+                hintText: '如 半片 / 1mL',
+                counterText: '',
+              ),
+            ),
+            const SizedBox(height: 14),
+            Text('每日次数', style: AppTheme.fieldLabel(p.textSecondary)),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
               children: [
-                Text(
-                  '每日次数',
-                  style: AppTheme.subhead(context.palette.textPrimary),
-                ),
-                const SizedBox(width: 12),
                 for (final t in const [1, 2, 3])
-                  Padding(
-                    padding: const EdgeInsets.only(right: 8),
-                    child: ChoiceChip(
-                      label: Text('$t 次'),
-                      selected: times == t,
-                      onSelected: (v) => setSheet(() => times = t),
-                    ),
+                  SelectChip(
+                    '$t 次',
+                    selected: _times == t,
+                    color: p.goldText,
+                    onSelected: (_) => setState(() => _times = t),
                   ),
               ],
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: 14),
             Row(
               children: [
                 Expanded(
-                  child: OutlinedButton(
-                    onPressed: () async {
-                      final d = await showDatePicker(
-                        context: sheetCtx,
-                        initialDate: start,
-                        firstDate: DateTime(2020),
-                        lastDate: DateTime(2100),
-                      );
-                      if (d != null) setSheet(() => start = d);
-                    },
-                    child: Text('开始 ${start.month}/${start.day}'),
+                  child: FormDateField(
+                    label: '开始日期',
+                    value: _start,
+                    firstDate: DateTime(2020),
+                    lastDate: DateTime(2100),
+                    onChanged: (d) => setState(() {
+                      _start = d;
+                      if (_end.isBefore(d)) _end = d;
+                    }),
                   ),
                 ),
                 const SizedBox(width: 10),
                 Expanded(
-                  child: OutlinedButton(
-                    onPressed: () async {
-                      final d = await showDatePicker(
-                        context: sheetCtx,
-                        initialDate: end,
-                        firstDate: start,
-                        lastDate: DateTime(2100),
-                      );
-                      if (d != null) setSheet(() => end = d);
-                    },
-                    child: Text('结束 ${end.month}/${end.day}'),
+                  child: FormDateField(
+                    label: '结束日期',
+                    value: _end,
+                    firstDate: _start,
+                    lastDate: DateTime(2100),
+                    onChanged: (d) => setState(() => _end = d),
                   ),
                 ),
               ],
             ),
-            const SizedBox(height: 16),
+            const SizedBox(height: 18),
             Row(
               children: [
-                if (existing != null)
-                  TextButton(
-                    onPressed: () async {
-                      final sure = await showDialog<bool>(
-                        context: sheetCtx,
-                        builder: (dCtx) => AlertDialog(
-                          title: const Text('删除该用药计划？'),
-                          actions: [
-                            TextButton(
-                              onPressed: () => Navigator.pop(dCtx, false),
-                              child: const Text('取消'),
-                            ),
-                            FilledButton(
-                              onPressed: () => Navigator.pop(dCtx, true),
-                              child: const Text('删除'),
-                            ),
-                          ],
-                        ),
-                      );
-                      if (sure == true) {
-                        if (!sheetCtx.mounted) return;
-                        // 删除前守卫：只读家庭成员直接提示，不写本地。
-                        if (!await ensureWritable(ref, sheetCtx, pet.id)) {
-                          return;
-                        }
-                        if (!sheetCtx.mounted) return;
-                        await ref
-                            .read(medicationRepoProvider)
-                            .delete(existing.id);
-                        await rescheduleMedicationReminders(ref.read);
-                        if (sheetCtx.mounted) Navigator.pop(sheetCtx);
-                      }
-                    },
-                    child: const Text(
-                      '删除',
-                      style: TextStyle(color: AppTheme.warnRed),
+                if (isEdit)
+                  TextButton.icon(
+                    onPressed: _saving ? null : _delete,
+                    icon: Icon(
+                      PhosphorIconsDuotone.trashSimple,
+                      size: 18,
+                      color: p.danger,
                     ),
+                    label: Text('删除', style: TextStyle(color: p.danger)),
                   ),
                 const Spacer(),
                 FilledButton(
-                  onPressed: () async {
-                    if (nameCtl.text.trim().isEmpty) return;
-                    // 新增/编辑前守卫：只读家庭成员直接提示，不写本地。
-                    if (!await ensureWritable(ref, sheetCtx, pet.id)) return;
-                    if (!sheetCtx.mounted) return;
-                    final now = DateTime.now();
-                    await ref
-                        .read(medicationRepoProvider)
-                        .upsert(
-                          MedicationPlan(
-                            id: existing?.id ?? '',
-                            petId: pet.id,
-                            name: nameCtl.text.trim(),
-                            dose: doseCtl.text.trim(),
-                            timesPerDay: times,
-                            startAt: DateTime(
-                              start.year,
-                              start.month,
-                              start.day,
-                            ),
-                            endAt: DateTime(end.year, end.month, end.day),
-                            createdAt: existing?.createdAt ?? now,
-                            updatedAt: now,
-                          ),
-                        );
-                    await rescheduleMedicationReminders(ref.read);
-                    if (sheetCtx.mounted) Navigator.pop(sheetCtx);
-                  },
-                  child: Text(existing == null ? '创建' : '保存'),
+                  onPressed: _saving ? null : _save,
+                  child: Text(isEdit ? '保存' : '创建计划'),
                 ),
               ],
             ),
           ],
         ),
       ),
-    ),
-  );
+    );
+  }
 }

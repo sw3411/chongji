@@ -154,7 +154,7 @@ class _ChongjiAppState extends ConsumerState<ChongjiApp>
 }
 
 
-/// 渲染异常占位：中性灰底（深色模式给深色底），不打断整个 App。
+/// 渲染异常占位：随主题画布与墨色，不打断整个 App。
 class _QuietError extends StatelessWidget {
   const _QuietError({this.dark = false});
 
@@ -163,12 +163,12 @@ class _QuietError extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return ColoredBox(
-      color: dark ? AppTheme.darkBg : const Color(0xFFF3F1EC),
+      color: dark ? AppTheme.darkBg : AppTheme.lightBg,
       child: Center(
         child: Text(
           '这块内容加载出了点问题',
           style: TextStyle(
-            color: dark ? AppTheme.dInkSecondary : const Color(0xFF9A938A),
+            color: dark ? AppTheme.dInkSecondary : AppTheme.inkSecondary,
             fontSize: 13,
           ),
         ),

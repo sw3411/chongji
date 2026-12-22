@@ -179,32 +179,9 @@ class _AiSettingsPageState extends ConsumerState<AiSettingsPage> {
     );
     if (picked == null || !mounted) return;
     if (picked == _ModelSheet.manualSentinel) {
-      final ctl = TextEditingController(text: _model.text.trim());
       final manual = await showDialog<String>(
         context: context,
-        builder: (ctx) => AlertDialog(
-          title: const Text('手动填写模型名'),
-          content: TextField(
-            controller: ctl,
-            autofocus: true,
-            autocorrect: false,
-            enableSuggestions: false,
-            decoration: const InputDecoration(
-              labelText: '模型名',
-              hintText: '如 deepseek-chat / ep-2024xxxx',
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: const Text('取消'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(ctx, ctl.text.trim()),
-              child: const Text('确定'),
-            ),
-          ],
-        ),
+        builder: (_) => _ManualModelDialog(initial: _model.text.trim()),
       );
       if (manual != null && manual.isNotEmpty) {
         setState(() => _model.text = manual);
@@ -302,14 +279,14 @@ class _AiSettingsPageState extends ConsumerState<AiSettingsPage> {
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
     final p = context.palette;
-    return Scaffold(
-      appBar: AppBar(title: const Text('AI 助手设置')),
+    return PageScaffold(
+      title: 'AI 助手设置',
+      showBack: true,
       body: ListView(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
         children: [
-          _intro(cs),
+          _intro(p),
           const SizedBox(height: 12),
           FormSection(
             label: '选择服务商',
@@ -322,13 +299,11 @@ class _AiSettingsPageState extends ConsumerState<AiSettingsPage> {
                   SelectChip(
                     v.name,
                     selected: _provider == v.id,
-                    color: cs.primary,
                     onSelected: (_) => _selectVendor(v.id),
                   ),
                 SelectChip(
                   '自定义',
                   selected: _provider.isEmpty,
-                  color: cs.primary,
                   icon: PhosphorIconsDuotone.slidersHorizontal,
                   onSelected: (_) => _selectVendor(''),
                 ),
@@ -440,7 +415,7 @@ class _AiSettingsPageState extends ConsumerState<AiSettingsPage> {
           FormSection(
             label: '模型',
             subtitle: _vendor == null ? null : '点按选择，或点右上刷新重新获取',
-            child: _modelField(cs),
+            child: _modelField(p),
           ),
           if (_vendor != null) ...[
             const SizedBox(height: 8),
@@ -448,7 +423,10 @@ class _AiSettingsPageState extends ConsumerState<AiSettingsPage> {
           ],
           const SizedBox(height: 16),
           if (_testMsg != null) ...[
-            _testBanner(p),
+            StatusBanner(
+              message: _testMsg ?? '',
+              tone: _testOk ? StatusBannerTone.success : StatusBannerTone.danger,
+            ),
             const SizedBox(height: 12),
           ],
           Row(
@@ -501,23 +479,23 @@ class _AiSettingsPageState extends ConsumerState<AiSettingsPage> {
             ],
           ),
           const SizedBox(height: 16),
-          Text(
-            '隐私说明：AI 功能会把相关宠物数据发送到你配置的 API 服务商；'
-            '不配置则完全不发送，一句话记录会自动使用本地规则解析。',
-            style: AppTheme.caption(cs.onSurfaceVariant),
+          StatusBanner(
+            message: '隐私说明：AI 功能会把相关宠物数据发送到你配置的 API 服务商；'
+                '不配置则完全不发送，一句话记录会自动使用本地规则解析。',
+            tone: StatusBannerTone.info,
           ),
         ],
       ),
     );
   }
 
-  Widget _intro(ColorScheme cs) {
+  Widget _intro(ChongjiPalette p) {
     return Row(
       children: [
         Expanded(
           child: Text(
             '三步完成：选服务商 → 粘贴 API Key → 测试连接（通过后自动保存）',
-            style: AppTheme.footnote(cs.onSurfaceVariant),
+            style: AppTheme.footnote(p.textSecondary),
           ),
         ),
         Switch(
@@ -531,8 +509,7 @@ class _AiSettingsPageState extends ConsumerState<AiSettingsPage> {
     );
   }
 
-  Widget _modelField(ColorScheme cs) {
-    final p = context.palette;
+  Widget _modelField(ChongjiPalette p) {
     final current = _model.text.trim();
     return InkWell(
       onTap: _loadingModels ? null : _pickModel,
@@ -598,36 +575,56 @@ class _AiSettingsPageState extends ConsumerState<AiSettingsPage> {
       ],
     );
   }
+}
 
-  Widget _testBanner(ChongjiPalette p) {
-    final ok = _testOk;
-    final color = ok ? AppTheme.okGreen : AppTheme.warnRed;
-    return Container(
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.10),
-        borderRadius: BorderRadius.circular(AppTheme.cardRadius),
-        border: Border.all(color: color.withValues(alpha: 0.35)),
+class _ManualModelDialog extends StatefulWidget {
+  const _ManualModelDialog({required this.initial});
+
+  final String initial;
+
+  @override
+  State<_ManualModelDialog> createState() => _ManualModelDialogState();
+}
+
+class _ManualModelDialogState extends State<_ManualModelDialog> {
+  late final TextEditingController _ctl;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctl = TextEditingController(text: widget.initial);
+  }
+
+  @override
+  void dispose() {
+    _ctl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('手动填写模型名'),
+      content: TextField(
+        controller: _ctl,
+        autofocus: true,
+        autocorrect: false,
+        enableSuggestions: false,
+        decoration: const InputDecoration(
+          labelText: '模型名',
+          hintText: '如 deepseek-chat / ep-2024xxxx',
+        ),
       ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Icon(
-            ok
-                ? PhosphorIconsDuotone.checkCircle
-                : PhosphorIconsDuotone.warningCircle,
-            size: 18,
-            color: color,
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              _testMsg ?? '',
-              style: AppTheme.footnote(p.textPrimary),
-            ),
-          ),
-        ],
-      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('取消'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(context, _ctl.text.trim()),
+          child: const Text('确定'),
+        ),
+      ],
     );
   }
 }
@@ -655,7 +652,6 @@ class _ModelSheetState extends State<_ModelSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
     final p = context.palette;
     final list = _q.isEmpty
         ? widget.models
@@ -676,7 +672,7 @@ class _ModelSheetState extends State<_ModelSheet> {
                   Expanded(
                     child: Text(
                       '${widget.title} · 模型',
-                      style: AppTheme.cardTitle(cs.onSurface),
+                      style: AppTheme.cardTitle(p.textPrimary),
                     ),
                   ),
                   IconButton(
@@ -696,8 +692,10 @@ class _ModelSheetState extends State<_ModelSheet> {
                 decoration: const InputDecoration(
                   isDense: true,
                   hintText: '搜索模型…',
-                  prefixIcon: Icon(PhosphorIconsDuotone.magnifyingGlass,
-                      size: 18),
+                  prefixIcon: Icon(
+                    PhosphorIconsDuotone.magnifyingGlass,
+                    size: 18,
+                  ),
                 ),
                 onChanged: (v) => setState(() => _q = v.trim()),
               ),
@@ -724,23 +722,29 @@ class _ModelSheetState extends State<_ModelSheet> {
                           title: Text(
                             m,
                             style: AppTheme.subhead(
-                              selected ? cs.primary : cs.onSurface,
+                              selected ? p.accentText : p.textPrimary,
                             ),
                           ),
                           trailing: selected
-                              ? Icon(PhosphorIconsDuotone.check,
-                                  size: 18, color: cs.primary)
+                              ? Icon(
+                                  PhosphorIconsDuotone.check,
+                                  size: 18,
+                                  color: p.accentText,
+                                )
                               : null,
                           onTap: () => Navigator.pop(context, m),
                         );
                       },
                     ),
             ),
-            const Divider(height: 1),
+            Divider(height: 1, color: p.divider),
             ListTile(
-              leading: Icon(PhosphorIconsDuotone.pencilSimple,
-                  size: 18, color: p.textSecondary),
-              title: Text('手动填写模型名', style: AppTheme.subhead(cs.onSurface)),
+              leading: Icon(
+                PhosphorIconsDuotone.pencilSimple,
+                size: 18,
+                color: p.textSecondary,
+              ),
+              title: Text('手动填写模型名', style: AppTheme.subhead(p.textPrimary)),
               onTap: () =>
                   Navigator.pop(context, _ModelSheet.manualSentinel),
             ),

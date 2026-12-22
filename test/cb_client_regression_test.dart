@@ -507,4 +507,89 @@ void main() {
       expect(await query(), isNot(contains('offset=')));
     });
   });
+
+  group('环境隔离 402 ENV_ISOLATED（回归：被判成「登录已过期」）', () {
+    http.Response isolatedResp() => http.Response(
+          jsonEncode({
+            'code': 'ENV_ISOLATED',
+            'message': 'Environment chongji-xxx is isolated.',
+          }),
+          402,
+        );
+
+    test('匿名登录撞隔离 → env_isolated 中文可执行文案', () async {
+      final client = CbClient(
+        inner: MockClient((req) async => isolatedResp()),
+      );
+      try {
+        await client.signInAnonymously();
+        fail('应抛出');
+      } on CbException catch (e) {
+        expect(e.code, CbClient.envIsolatedCode);
+        expect(e.envIsolated, isTrue);
+        expect(e.message, contains('续费'));
+        expect(e.message, isNot(contains('登录已过期')));
+      }
+      expect(client.isLoggedIn, isFalse);
+    });
+
+    test('已登录后查询撞隔离 → 不触发会话过期回调，也不清会话', () async {
+      var expired = false;
+      final client = CbClient(
+        inner: MockClient((req) async {
+          if (req.url.path.contains('signin')) {
+            return http.Response(
+              jsonEncode({
+                'access_token': 't',
+                'refresh_token': 'r',
+                'expires_in': 7200,
+                'sub': 'u',
+              }),
+              200,
+            );
+          }
+          return isolatedResp();
+        }),
+      );
+      client.onSessionExpired = () => expired = true;
+      await client.signInAnonymously();
+      try {
+        await client.pgQuery('pets', '');
+        fail('应抛出');
+      } on CbException catch (e) {
+        expect(e.envIsolated, isTrue);
+      }
+      expect(expired, isFalse, reason: '402 不是 401，不该把登录态判死');
+      expect(client.isLoggedIn, isTrue);
+    });
+
+    test('token 过期且续期撞隔离 → 报环境问题而非「登录已过期」', () async {
+      final client = CbClient(
+        inner: MockClient((req) async {
+          if (req.url.path.contains('signin')) {
+            // expires_in=0 → 提前 5 分钟扣减后立刻视为过期
+            return http.Response(
+              jsonEncode({
+                'access_token': 't',
+                'refresh_token': 'r',
+                'expires_in': 0,
+                'sub': 'u',
+              }),
+              200,
+            );
+          }
+          if (req.url.path.contains('/auth/v1/token')) return isolatedResp();
+          return http.Response('[]', 200);
+        }),
+      );
+      await client.signInAnonymously();
+      try {
+        await client.pgQuery('pets', '');
+        fail('应抛出');
+      } on CbException catch (e) {
+        expect(e.envIsolated, isTrue);
+        expect(e.message, contains('续费'));
+      }
+    });
+  });
 }

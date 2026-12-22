@@ -1,23 +1,25 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:phosphor_flutter/phosphor_flutter.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:phosphor_flutter/phosphor_flutter.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../app/providers.dart';
 import '../../app/theme.dart';
 import '../../core/ai/ai_client.dart';
 import '../../core/ai/ai_service.dart';
-import '../../domain/models/diet_profile.dart';
 import '../../domain/models/chat_session.dart';
+import '../../domain/models/diet_profile.dart';
 import '../../domain/models/health_record.dart';
 import '../../domain/models/meal_plan.dart';
+import '../../domain/models/pet.dart';
 import '../../shared/widgets/common.dart';
 
-/// AI 对话助手：AI 主动调工具读本地数据；思考与回答分区，思考默认折叠。
+/// AI 对话助手：AI 主动调工具读本地数据；思考与回答分区，支持快捷提问与复制回复。
 class AiChatPage extends ConsumerStatefulWidget {
   const AiChatPage({super.key});
 
@@ -29,8 +31,7 @@ class _ChatMsg {
   _ChatMsg.user(this.answer)
       : isUser = true,
         loading = false;
-  _ChatMsg.assistant({this.loading = false})
-      : isUser = false;
+  _ChatMsg.assistant({this.loading = false}) : isUser = false;
 
   bool isUser;
   String answer = '';
@@ -46,8 +47,15 @@ class _ChatMsg {
 class _AiChatPageState extends ConsumerState<AiChatPage> {
   final _inputController = TextEditingController();
   final _scrollController = ScrollController();
+
   static const _greeting = '你好呀！我会主动查阅你记录的数据来回答问题，比如：\n'
       '· 最近体重趋势怎么样？\n· 驱虫该做了吗？\n· 这几个月花了多少钱？';
+  static const _quickPrompts = [
+    '评估最近体重趋势',
+    '下次疫苗/驱虫是什么时候',
+    '帮我安排今日饮食建议',
+    '最近记录有没有异常',
+  ];
 
   final _messages = <_ChatMsg>[
     _ChatMsg.assistant()..answer = _greeting,
@@ -59,6 +67,7 @@ class _AiChatPageState extends ConsumerState<AiChatPage> {
   static const _uuid = Uuid();
   String? _sessionId;
   DateTime? _sessionCreatedAt;
+
   @override
   void initState() {
     super.initState();
@@ -75,9 +84,15 @@ class _AiChatPageState extends ConsumerState<AiChatPage> {
   void _loadMessages(ChatSession session) {
     _messages
       ..clear()
-      ..addAll(session.messages.map((m) => m.isUser
-          ? _ChatMsg.user(m.answer)
-          : _ChatMsg.assistant()..answer = m.answer..thinking = m.thinking));
+      ..addAll(
+        session.messages.map(
+          (m) => m.isUser
+              ? _ChatMsg.user(m.answer)
+              : (_ChatMsg.assistant()
+                ..answer = m.answer
+                ..thinking = m.thinking),
+        ),
+      );
     if (_messages.isEmpty) {
       _messages.add(_ChatMsg.assistant()..answer = _greeting);
     }
@@ -101,7 +116,8 @@ class _AiChatPageState extends ConsumerState<AiChatPage> {
   Future<void> _persist() async {
     final msgs = [
       for (final m in _messages)
-        if (!m.loading && (m.isUser || m.answer.isNotEmpty || m.thinking.isNotEmpty))
+        if (!m.loading &&
+            (m.isUser || m.answer.isNotEmpty || m.thinking.isNotEmpty))
           ChatMessage(isUser: m.isUser, answer: m.answer, thinking: m.thinking),
     ];
     if (!msgs.any((m) => m.isUser)) return;
@@ -116,15 +132,17 @@ class _AiChatPageState extends ConsumerState<AiChatPage> {
     final pet = ref.read(currentPetProvider);
     _sessionId ??= _uuid.v4();
     _sessionCreatedAt ??= DateTime.now();
-    await ref.read(chatSessionRepoProvider).upsert(ChatSession(
-          id: _sessionId!,
-          title: title.isEmpty ? '对话' : title,
-          petId: pet?.id ?? '',
-          petName: pet?.name ?? '',
-          messages: msgs,
-          createdAt: _sessionCreatedAt!,
-          updatedAt: DateTime.now(),
-        ));
+    await ref.read(chatSessionRepoProvider).upsert(
+          ChatSession(
+            id: _sessionId!,
+            title: title.isEmpty ? '对话' : title,
+            petId: pet?.id ?? '',
+            petName: pet?.name ?? '',
+            messages: msgs,
+            createdAt: _sessionCreatedAt!,
+            updatedAt: DateTime.now(),
+          ),
+        );
   }
 
   static const _toolLabels = {
@@ -183,8 +201,8 @@ class _AiChatPageState extends ConsumerState<AiChatPage> {
     });
   }
 
-  Future<void> _send() async {
-    final text = _inputController.text.trim();
+  Future<void> _send([String? preset]) async {
+    final text = (preset ?? _inputController.text).trim();
     if (text.isEmpty || _busy) return;
     final pet = ref.read(currentPetProvider);
     if (pet == null) {
@@ -197,14 +215,13 @@ class _AiChatPageState extends ConsumerState<AiChatPage> {
       _messages.add(_ChatMsg.assistant(loading: true));
       _busy = true;
     });
-    _persist(); // 用户消息先落盘，防止中断丢失
+    _persist();
     _scrollToBottom();
     final replyIndex = _messages.length - 1;
 
     try {
       await _ensurePort();
       final port = _port!;
-      // 历史只携带回答（思考内容不重复送回，节省 token）。
       final convoEnd = _messages.length - 2;
       final convoStart = convoEnd >= 8 ? convoEnd - 8 : 0;
       final history = <AiMessage>[
@@ -216,38 +233,40 @@ class _AiChatPageState extends ConsumerState<AiChatPage> {
       ];
 
       final reply = await ref.read(aiServiceProvider).chat(
-            port,
-            pet,
-            [...history, AiMessage('user', text)],
-            onToolCall: (name) => _update(replyIndex,
-                (m) => m.toolStatus = _toolLabels[name] ?? '本地数据'),
-            onThinkingDelta: (d) =>
-                _update(replyIndex, (m) => m.thinking += d),
-            onAnswerDelta: (d) => _update(replyIndex, (m) {
-                  m.answer += d;
-                  m.toolStatus = null;
-                }),
-          );
-      // 兜底：确保最终内容落在消息上（回调遗漏时）。
+        port,
+        pet,
+        [...history, AiMessage('user', text)],
+        onToolCall: (name) => _update(
+          replyIndex,
+          (m) => m.toolStatus = _toolLabels[name] ?? name,
+        ),
+        onThinkingDelta: (delta) =>
+            _update(replyIndex, (m) => m.thinking += delta),
+        onAnswerDelta: (delta) => _update(replyIndex, (m) {
+          m.toolStatus = null;
+          m.answer += delta;
+        }),
+      );
+      if (!mounted) return;
       _update(replyIndex, (m) {
-        if (reply.thinking.isNotEmpty && m.thinking.isEmpty) {
-          m.thinking = reply.thinking;
-        }
-        if (reply.answer.isNotEmpty && m.answer.isEmpty) {
-          m.answer = reply.answer;
-        }
         m.loading = false;
         m.toolStatus = null;
+        if (m.answer.isEmpty && reply.answer.isNotEmpty) {
+          m.answer = reply.answer;
+        }
+        if (m.thinking.isEmpty && reply.thinking.isNotEmpty) {
+          m.thinking = reply.thinking;
+        }
       });
-    } on AiExceptionWithStatus catch (e) {
-      _fail(replyIndex, e.message);
     } on AiException catch (e) {
       _fail(replyIndex, e.message);
+    } on TimeoutException {
+      _fail(replyIndex, '请求超时（网络有点慢），请稍后再试');
     } catch (e) {
       _fail(replyIndex, '出错了：$e');
     } finally {
       if (mounted) setState(() => _busy = false);
-      _persist(); // 回复完成/失败后保存整段会话
+      _persist();
       _scrollToBottom();
     }
   }
@@ -270,51 +289,64 @@ class _AiChatPageState extends ConsumerState<AiChatPage> {
         initialChildSize: 0.65,
         builder: (sheetCtx, controller) => Consumer(
           builder: (context, ref, _) {
-            final cs = Theme.of(context).colorScheme;
-            final sessions =
-                ref.watch(chatSessionsProvider).valueOrNull ?? const <ChatSession>[];
+            final p = context.palette;
+            final sessions = ref.watch(chatSessionsProvider).valueOrNull ??
+                const <ChatSession>[];
             return ListView(
               controller: controller,
               padding: const EdgeInsets.all(16),
               children: [
-                Text('历史会话', style: AppTheme.title(cs.onSurface)),
-                const SizedBox(height: 8),
+                Text('历史会话', style: AppTheme.title(p.textPrimary)),
+                const SizedBox(height: 10),
                 if (sessions.isEmpty)
                   Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 24),
+                    padding: const EdgeInsets.symmetric(vertical: 28),
                     child: Center(
-                      child: Text('还没有保存的会话',
-                          style: AppTheme.subhead(cs.onSurfaceVariant)),
+                      child: Text(
+                        '还没有保存的会话',
+                        style: AppTheme.subhead(p.textSecondary),
+                      ),
                     ),
-                  ),
-                for (final s in sessions)
-                  ListTile(
-                    dense: true,
-                    contentPadding: EdgeInsets.zero,
-                    title: Text(s.title,
-                        maxLines: 1, overflow: TextOverflow.ellipsis),
-                    subtitle: Text(
-                      '${s.petName.isEmpty ? "" : "${s.petName} · "}${s.messages.length} 条 · ${s.updatedAt.month}/${s.updatedAt.day}',
-                      style: AppTheme.captionSm(cs.onSurfaceVariant),
-                    ),
-                    trailing: IconButton(
-                      icon: Icon(PhosphorIconsDuotone.trashSimple,
-                          size: 20, color: AppTheme.warnRed),
-                      tooltip: '删除会话',
-                      onPressed: () async {
-                        await ref
-                            .read(chatSessionRepoProvider)
-                            .delete(s.id);
-                        if (_sessionId == s.id) {
-                          // 删除的是当前会话 → 重置为新会话。
-                          if (context.mounted) _newSession();
-                        }
-                      },
-                    ),
-                    onTap: () {
-                      setState(() => _loadMessages(s));
-                      Navigator.pop(sheetCtx);
-                    },
+                  )
+                else
+                  GroupedCard(
+                    dividerIndent: 16,
+                    children: [
+                      for (final s in sessions)
+                        ListTile(
+                          dense: true,
+                          title: Text(
+                            s.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: AppTheme.subhead(p.textPrimary),
+                          ),
+                          subtitle: Text(
+                            '${s.petName.isEmpty ? "" : "${s.petName} · "}${s.messages.length} 条 · ${s.updatedAt.month}/${s.updatedAt.day}',
+                            style: AppTheme.captionSm(p.textSecondary),
+                          ),
+                          trailing: IconButton(
+                            icon: Icon(
+                              PhosphorIconsDuotone.trashSimple,
+                              size: 19,
+                              color: p.danger,
+                            ),
+                            tooltip: '删除会话',
+                            onPressed: () async {
+                              await ref
+                                  .read(chatSessionRepoProvider)
+                                  .delete(s.id);
+                              if (_sessionId == s.id && context.mounted) {
+                                _newSession();
+                              }
+                            },
+                          ),
+                          onTap: () {
+                            setState(() => _loadMessages(s));
+                            Navigator.pop(sheetCtx);
+                          },
+                        ),
+                    ],
                   ),
               ],
             );
@@ -326,42 +358,42 @@ class _AiChatPageState extends ConsumerState<AiChatPage> {
 
   @override
   Widget build(BuildContext context) {
+    final p = context.palette;
     final pet = ref.watch(currentPetProvider);
-    final cs = Theme.of(context).colorScheme;
     final config = ref.watch(aiConfigProvider);
 
-    return Scaffold(
-      appBar: AppBar(
-        title: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text('AI 助手', style: AppTheme.cardTitle(cs.onSurface)),
-            Text(
-              pet == null
-                  ? '未选择宠物'
-                  : '${pet.name} · ${config.isReady ? config.model : "未配置 AI"}',
-              style: AppTheme.captionSm(cs.onSurfaceVariant),
-            ),
-          ],
+    // 切换宠物时失效数据上下文缓存，确保后续提问查到新宠物的数据。
+    ref.listen<Pet?>(currentPetProvider, (prev, next) {
+      if (prev?.id != next?.id) {
+        _port = null;
+      }
+    });
+
+    final showQuickPrompts = _messages.length <= 1 && !_busy;
+
+    return PageScaffold(
+      title: 'AI 助手',
+      subtitle: pet == null
+          ? '未选择宠物'
+          : '${pet.name} · ${config.isReady ? config.model : "未配置 AI"}',
+      showBack: true,
+      actions: [
+        IconButton(
+          icon: const Icon(PhosphorIconsDuotone.chartLineUp),
+          tooltip: '健康周报',
+          onPressed: () => context.push('/ai/weekly'),
         ),
-        actions: [
-          IconButton(
-            icon: const Icon(PhosphorIconsDuotone.chartLineUp),
-            tooltip: '健康周报',
-            onPressed: () => context.push('/ai/weekly'),
-          ),
-          IconButton(
-            icon: const Icon(PhosphorIconsDuotone.chatCircleText),
-            tooltip: '新建会话',
-            onPressed: _busy ? null : _newSession,
-          ),
-          IconButton(
-            icon: const Icon(PhosphorIconsDuotone.clockCounterClockwise),
-            tooltip: '历史会话',
-            onPressed: _busy ? null : _showHistory,
-          ),
-       ],
-      ),
+        IconButton(
+          icon: const Icon(PhosphorIconsDuotone.chatCircleText),
+          tooltip: '新建会话',
+          onPressed: _busy ? null : _newSession,
+        ),
+        IconButton(
+          icon: const Icon(PhosphorIconsDuotone.clockCounterClockwise),
+          tooltip: '历史会话',
+          onPressed: _busy ? null : _showHistory,
+        ),
+      ],
       body: !config.isReady
           ? EmptyView(
               icon: PhosphorIconsDuotone.key,
@@ -375,31 +407,45 @@ class _AiChatPageState extends ConsumerState<AiChatPage> {
           : Column(
               children: [
                 Expanded(
-                  child: ListView.builder(
+                  child: ListView(
                     controller: _scrollController,
-                    padding: const EdgeInsets.all(16),
-                    itemCount: _messages.length,
-                    itemBuilder: (context, index) =>
-                        _Bubble(message: _messages[index]),
+                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+                    children: [
+                      for (final msg in _messages) _Bubble(message: msg),
+                      if (showQuickPrompts) ...[
+                        const SizedBox(height: 12),
+                        Text(
+                          '快捷提问',
+                          style: AppTheme.label(p.textSecondary),
+                        ),
+                        const SizedBox(height: 8),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: [
+                            for (final q in _quickPrompts)
+                              SelectChip(
+                                q,
+                                icon: PhosphorIconsDuotone.sparkle,
+                                selected: false,
+                                onSelected: (_) => _send(q),
+                              ),
+                          ],
+                        ),
+                      ],
+                    ],
                   ),
                 ),
                 SafeArea(
+                  top: false,
                   child: Padding(
                     padding: const EdgeInsets.fromLTRB(12, 6, 12, 10),
                     child: Container(
-                      // v8 胶囊输入条：瓷片底+发丝描边+内嵌发送钮。
                       padding: const EdgeInsets.fromLTRB(16, 4, 4, 4),
                       decoration: BoxDecoration(
-                        color: Theme.of(context).brightness == Brightness.dark
-                            ? AppTheme.darkSurfaceAlt
-                            : Colors.white,
+                        color: p.surface,
                         borderRadius: BorderRadius.circular(26),
-                        border: Border.all(
-                          color: Theme.of(context).brightness ==
-                                  Brightness.dark
-                              ? Colors.white.withValues(alpha: 0.08)
-                              : AppTheme.lightDivider,
-                        ),
+                        border: Border.all(color: p.divider, width: 0.9),
                       ),
                       child: Row(
                         children: [
@@ -415,21 +461,20 @@ class _AiChatPageState extends ConsumerState<AiChatPage> {
                                 filled: false,
                                 border: InputBorder.none,
                               ),
-                              style: AppTheme.body(cs.onSurface),
+                              style: AppTheme.body(p.textPrimary),
                             ),
                           ),
                           const SizedBox(width: 8),
                           PressScale(
                             child: CircleAvatar(
                               radius: 20,
-                              backgroundColor: _busy
-                                  ? cs.outlineVariant
-                                  : AppTheme.greenLight,
+                              backgroundColor: _busy ? p.surfaceAlt : p.accent,
                               child: IconButton(
-                                icon: const Icon(
-                                    PhosphorIconsFill.paperPlaneRight,
-                                    color: Colors.white,
-                                    size: 18),
+                                icon: Icon(
+                                  PhosphorIconsFill.paperPlaneRight,
+                                  color: _busy ? p.textTertiary : Colors.white,
+                                  size: 18,
+                                ),
                                 onPressed: _busy ? null : _send,
                               ),
                             ),
@@ -445,8 +490,7 @@ class _AiChatPageState extends ConsumerState<AiChatPage> {
   }
 }
 
-/// WhatsApp 式气泡：思考区（可折叠）+ 回答区。
-/// 思考展开规则：用户点过 → 跟随用户；否则回答出现前展开、之后自动折叠。
+/// 对话气泡：思考区（可折叠）+ 回答区 + 一键复制按钮。
 class _Bubble extends StatefulWidget {
   const _Bubble({required this.message});
 
@@ -461,35 +505,31 @@ class _BubbleState extends State<_Bubble> {
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    final dark = Theme.of(context).brightness == Brightness.dark;
+    final p = context.palette;
     final m = widget.message;
     final isUser = m.isUser;
-    final bubbleColor =
-        isUser
-        ? (dark ? AppTheme.greenBubble : AppTheme.green.withValues(alpha: 0.14))
-        : cs.surface;
-    final textColor =
-        isUser ? (context.palette.textPrimary) : cs.onSurface;
+    final bubbleColor = isUser ? p.accentSoft : p.surface;
 
     final thinkingLive =
         m.thinking.isNotEmpty && m.answer.isEmpty && m.loading;
     final expanded = _manualExpanded ?? thinkingLive;
+    final canCopy = !isUser && !m.loading && m.answer.isNotEmpty;
 
     return Align(
       alignment: isUser ? Alignment.centerRight : Alignment.centerLeft,
       child: Container(
-        margin: const EdgeInsets.symmetric(vertical: 4),
+        margin: const EdgeInsets.symmetric(vertical: 5),
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
         constraints:
-            BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * 0.82),
+            BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * 0.84),
         decoration: BoxDecoration(
           color: bubbleColor,
+          border: isUser ? null : Border.all(color: p.divider, width: 0.7),
           borderRadius: BorderRadius.only(
             topLeft: const Radius.circular(20),
             topRight: const Radius.circular(20),
-            bottomLeft: Radius.circular(isUser ? 18 : 4),
-            bottomRight: Radius.circular(isUser ? 4 : 18),
+            bottomLeft: Radius.circular(isUser ? 18 : 6),
+            bottomRight: Radius.circular(isUser ? 6 : 18),
           ),
         ),
         child: Column(
@@ -498,8 +538,7 @@ class _BubbleState extends State<_Bubble> {
             // 思考区（可折叠）。
             if (m.thinking.isNotEmpty)
               GestureDetector(
-                onTap: () => setState(
-                    () => _manualExpanded = !(expanded)),
+                onTap: () => setState(() => _manualExpanded = !expanded),
                 child: Container(
                   color: Colors.transparent,
                   padding: const EdgeInsets.only(bottom: 4),
@@ -510,11 +549,9 @@ class _BubbleState extends State<_Bubble> {
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           Icon(
-                            thinkingLive
-                                ? PhosphorIconsDuotone.brain
-                                : PhosphorIconsDuotone.brain,
+                            PhosphorIconsDuotone.brain,
                             size: 16,
-                            color: cs.onSurfaceVariant,
+                            color: p.textSecondary,
                           ),
                           const SizedBox(width: 4),
                           Flexible(
@@ -522,7 +559,7 @@ class _BubbleState extends State<_Bubble> {
                               thinkingLive
                                   ? '思考中…（点击收起）'
                                   : '已深度思考（点击${expanded ? '收起' : '展开'}）',
-                              style: AppTheme.captionSm(cs.onSurfaceVariant)
+                              style: AppTheme.captionSm(p.textSecondary)
                                   .copyWith(fontWeight: FontWeight.w600),
                             ),
                           ),
@@ -531,7 +568,7 @@ class _BubbleState extends State<_Bubble> {
                                 ? PhosphorIconsDuotone.caretUp
                                 : PhosphorIconsDuotone.caretDown,
                             size: 16,
-                            color: cs.onSurfaceVariant,
+                            color: p.textSecondary,
                           ),
                         ],
                       ),
@@ -539,15 +576,14 @@ class _BubbleState extends State<_Bubble> {
                         Container(
                           width: double.infinity,
                           margin: const EdgeInsets.only(top: 6),
-                          padding: const EdgeInsets.all(8),
+                          padding: const EdgeInsets.all(10),
                           decoration: BoxDecoration(
-                            color: cs.surfaceContainerHighest
-                                .withValues(alpha: 0.4),
-                            borderRadius: BorderRadius.circular(8),
+                            color: p.surfaceAlt,
+                            borderRadius: BorderRadius.circular(10),
                           ),
                           child: Text(
                             m.thinking,
-                            style: AppTheme.caption(cs.onSurfaceVariant)
+                            style: AppTheme.caption(p.textSecondary)
                                 .copyWith(height: 1.5),
                           ),
                         ),
@@ -562,13 +598,19 @@ class _BubbleState extends State<_Bubble> {
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    const SizedBox(
-                        width: 12,
-                        height: 12,
-                        child: CircularProgressIndicator(strokeWidth: 1.8)),
+                    SizedBox(
+                      width: 12,
+                      height: 12,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 1.8,
+                        color: p.accent,
+                      ),
+                    ),
                     const SizedBox(width: 8),
-                    Text('正在查询：${m.toolStatus}…',
-                        style: AppTheme.captionSm(cs.onSurfaceVariant)),
+                    Text(
+                      '正在查询：${m.toolStatus}…',
+                      style: AppTheme.captionSm(p.textSecondary),
+                    ),
                   ],
                 ),
               ),
@@ -586,7 +628,40 @@ class _BubbleState extends State<_Bubble> {
                 m.toolStatus == null)
               const _TypingDots(),
             if (!isUser && !m.loading && m.answer.isEmpty)
-              Text('（空回复）', style: AppTheme.caption(textColor)),
+              Text('（空回复）', style: AppTheme.caption(p.textSecondary)),
+            if (canCopy) ...[
+              const SizedBox(height: 6),
+              Align(
+                alignment: Alignment.centerRight,
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(8),
+                  onTap: () async {
+                    await Clipboard.setData(ClipboardData(text: m.answer));
+                    HapticFeedback.lightImpact();
+                    if (context.mounted) showAutoToast(context, '已复制回复');
+                  },
+                  child: Padding(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          PhosphorIconsDuotone.copy,
+                          size: 13,
+                          color: p.textTertiary,
+                        ),
+                        const SizedBox(width: 4),
+                        Text(
+                          '复制',
+                          style: AppTheme.captionSm(p.textTertiary),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ],
           ],
         ),
       ),
@@ -623,7 +698,7 @@ class _TypingDotsState extends State<_TypingDots>
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
+    final p = context.palette;
     return AnimatedBuilder(
       animation: _controller,
       builder: (context, _) {
@@ -640,7 +715,7 @@ class _TypingDotsState extends State<_TypingDots>
                   width: 7,
                   height: 7,
                   decoration: BoxDecoration(
-                    color: cs.onSurfaceVariant,
+                    color: p.textSecondary,
                     shape: BoxShape.circle,
                   ),
                 ),

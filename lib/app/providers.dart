@@ -575,3 +575,137 @@ final lastBackupAtProvider = FutureProvider<DateTime?>((ref) async {
       .get(SettingsRepository.keyLastBackupAt);
   return v == null ? null : DateTime.tryParse(v);
 });
+
+// ---------- 每日照护打卡（喂食 / 饮水）与月度消费预算 ----------
+
+class DailyCareDay {
+  const DailyCareDay({
+    this.checkedMeals = const <int>{},
+    this.waterMl = 0,
+  });
+
+  final Set<int> checkedMeals;
+  final int waterMl;
+
+  DailyCareDay copyWith({Set<int>? checkedMeals, int? waterMl}) =>
+      DailyCareDay(
+        checkedMeals: checkedMeals ?? this.checkedMeals,
+        waterMl: waterMl ?? this.waterMl,
+      );
+
+  Map<String, dynamic> toJson() => {
+        'meals': checkedMeals.toList()..sort(),
+        'waterMl': waterMl,
+      };
+
+  factory DailyCareDay.fromJson(Map<String, dynamic> json) => DailyCareDay(
+        checkedMeals: {
+          for (final v in (json['meals'] as List<dynamic>? ?? const []))
+            if (v is num) v.toInt(),
+        },
+        waterMl: (json['waterMl'] as num?)?.toInt() ?? 0,
+      );
+}
+
+final dailyCareProvider =
+    StateNotifierProvider<DailyCareNotifier, Map<String, DailyCareDay>>(
+  (ref) => DailyCareNotifier(ref.read(settingsRepoProvider)),
+);
+
+class DailyCareNotifier extends StateNotifier<Map<String, DailyCareDay>> {
+  DailyCareNotifier(this._repo) : super(const {}) {
+    _load();
+  }
+
+  static const _key = 'dailyCareLogs';
+  final SettingsRepository _repo;
+
+  static String dateKey(DateTime d) =>
+      '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+
+  static String entryKey(String petId, [DateTime? date]) =>
+      '$petId|${dateKey(date ?? DateTime.now())}';
+
+  DailyCareDay ofPet(String petId, [DateTime? date]) =>
+      state[entryKey(petId, date)] ?? const DailyCareDay();
+
+  Future<void> _load() async {
+    final json = await _repo.getJson(_key);
+    if (json == null || !mounted) return;
+    final map = <String, DailyCareDay>{};
+    for (final e in json.entries) {
+      if (e.value is Map<String, dynamic>) {
+        map[e.key] = DailyCareDay.fromJson(e.value as Map<String, dynamic>);
+      }
+    }
+    state = map;
+  }
+
+  Future<void> toggleMeal(String petId, int mealIndex, [DateTime? date]) async {
+    final k = entryKey(petId, date);
+    final cur = state[k] ?? const DailyCareDay();
+    final nextMeals = {...cur.checkedMeals};
+    if (!nextMeals.add(mealIndex)) {
+      nextMeals.remove(mealIndex);
+    }
+    await _saveEntry(k, cur.copyWith(checkedMeals: nextMeals));
+  }
+
+  Future<void> addWater(String petId, int deltaMl, [DateTime? date]) async {
+    final k = entryKey(petId, date);
+    final cur = state[k] ?? const DailyCareDay();
+    final nextWater = (cur.waterMl + deltaMl).clamp(0, 10000);
+    await _saveEntry(k, cur.copyWith(waterMl: nextWater));
+  }
+
+  Future<void> resetWater(String petId, [DateTime? date]) async {
+    final k = entryKey(petId, date);
+    final cur = state[k] ?? const DailyCareDay();
+    await _saveEntry(k, cur.copyWith(waterMl: 0));
+  }
+
+  Future<void> _saveEntry(String key, DailyCareDay day) async {
+    final cutoff = dateKey(DateTime.now().subtract(const Duration(days: 30)));
+    final next = <String, DailyCareDay>{
+      for (final e in state.entries)
+        if (_extractDate(e.key).compareTo(cutoff) >= 0) e.key: e.value,
+      key: day,
+    };
+    state = next;
+    await _repo.setJson(_key, {
+      for (final e in next.entries) e.key: e.value.toJson(),
+    });
+  }
+
+  static String _extractDate(String entryKey) {
+    final idx = entryKey.lastIndexOf('|');
+    return idx < 0 ? '' : entryKey.substring(idx + 1);
+  }
+}
+
+/// 月度消费预算（单位：分，null=未设置）。
+final monthlyBudgetProvider =
+    StateNotifierProvider<MonthlyBudgetNotifier, int?>(
+  (ref) => MonthlyBudgetNotifier(ref.read(settingsRepoProvider)),
+);
+
+class MonthlyBudgetNotifier extends StateNotifier<int?> {
+  MonthlyBudgetNotifier(this._repo) : super(null) {
+    _load();
+  }
+
+  static const _key = 'monthlyBudgetCents';
+  final SettingsRepository _repo;
+
+  Future<void> _load() async {
+    final v = await _repo.getInt(_key);
+    if (!mounted) return;
+    state = (v == null || v <= 0) ? null : v;
+  }
+
+  Future<void> setBudget(int? cents) async {
+    final clean = (cents == null || cents <= 0) ? null : cents;
+    state = clean;
+    await _repo.set(_key, clean?.toString() ?? '');
+  }
+}

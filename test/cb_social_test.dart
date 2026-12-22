@@ -251,4 +251,34 @@ void main() {
       reason: '未传的字段不应出现在 PATCH body 里（避免把宠物名清空）',
     );
   });
+
+  test('feed 与 momentsOf 将 limit / offset 透传进 pgQuery', () async {
+    final queries = <Uri>[];
+    final client = CbClient(
+      inner: MockClient((req) async {
+        if (req.url.path.contains('signin')) {
+          return http.Response(
+            jsonEncode({'access_token': 't', 'expires_in': 7200, 'sub': 'u1'}),
+            200,
+          );
+        }
+        queries.add(req.url);
+        return http.Response('[]', 200);
+      }),
+    );
+    await client.signInAnonymously();
+    final social = CbSocial(client);
+
+    await social.feed('public', limit: 20, offset: 40);
+    await social.momentsOf('u2', limit: 15, offset: 15);
+
+    expect(queries.length, 2);
+    final qFeed = Uri.splitQueryString(queries[0].query);
+    expect(qFeed['limit'], '20');
+    expect(qFeed['offset'], '40');
+    final qMoments = Uri.splitQueryString(queries[1].query);
+    expect(qMoments['limit'], '15');
+    expect(qMoments['offset'], '15');
+    expect(qMoments['owner_sub'], 'eq.u2');
+  });
 }

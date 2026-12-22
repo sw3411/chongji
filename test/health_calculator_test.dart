@@ -227,4 +227,146 @@ group('weightAlert 体重骤变预警', () {
   });
 });
 
+group('weightStatus & companionDays', () {
+  final n = DateTime(2026, 8, 25);
+
+  test('有目标体重时优先与目标比较', () {
+    final targetPet = Pet(
+      id: 'p1',
+      name: '豆豆',
+      species: PetSpecies.dog,
+      breed: '金毛寻回犬',
+      birthday: DateTime(2022, 1, 1),
+      targetWeight: 10.0,
+      neutered: true,
+      createdAt: n,
+      updatedAt: n,
+    );
+    final ok = HealthCalculator.weightStatus(
+      targetPet,
+      [rec(HealthRecordType.weight, n, value: 10.2)],
+      now: n,
+    );
+    expect(ok?.tone, WeightStatusTone.ok);
+    expect(ok?.label, contains('已接近目标'));
+
+    final high = HealthCalculator.weightStatus(
+      targetPet,
+      [rec(HealthRecordType.weight, n, value: 11.5)],
+      now: n,
+    );
+    expect(high?.tone, WeightStatusTone.warn);
+    expect(high?.label, contains('偏高'));
+
+    final low = HealthCalculator.weightStatus(
+      targetPet,
+      [rec(HealthRecordType.weight, n, value: 8.4)],
+      now: n,
+    );
+    expect(low?.tone, WeightStatusTone.info);
+    expect(low?.label, contains('偏低'));
+  });
+
+  test('无目标体重时按品种参考区间及成长期判定', () {
+    final adult = Pet(
+      id: 'p1',
+      name: '豆豆',
+      species: PetSpecies.dog,
+      breed: '金毛寻回犬',
+      birthday: DateTime(2022, 1, 1),
+      neutered: true,
+      createdAt: n,
+      updatedAt: n,
+    );
+    expect(
+      HealthCalculator.weightStatus(
+        adult,
+        [rec(HealthRecordType.weight, n, value: 29.0)],
+        now: n,
+      )?.tone,
+      WeightStatusTone.ok,
+    );
+    expect(
+      HealthCalculator.weightStatus(
+        adult,
+        [rec(HealthRecordType.weight, n, value: 21.0)],
+        now: n,
+      )?.tone,
+      WeightStatusTone.info,
+    );
+    expect(
+      HealthCalculator.weightStatus(
+        adult,
+        [rec(HealthRecordType.weight, n, value: 38.0)],
+        now: n,
+      )?.tone,
+      WeightStatusTone.warn,
+    );
+
+    final puppy = Pet(
+      id: 'p2',
+      name: '奶糖',
+      species: PetSpecies.dog,
+      breed: '金毛寻回犬',
+      birthday: DateTime(2026, 2, 1),
+      neutered: false,
+      createdAt: n,
+      updatedAt: n,
+    );
+    final puppyStatus = HealthCalculator.weightStatus(
+      puppy,
+      [rec(HealthRecordType.weight, n, value: 8.5)],
+      now: n,
+    );
+    expect(puppyStatus?.tone, WeightStatusTone.info);
+    expect(puppyStatus?.label, contains('成长期'));
+  });
+
+  test('companionDays 优先使用到家日，其次生日，缺失或不满1天返回null', () {
+    final adopted = Pet(
+      id: 'p1',
+      name: '豆豆',
+      species: PetSpecies.dog,
+      birthday: DateTime(2024, 1, 1),
+      adoptionDate: DateTime(2026, 8, 15),
+      neutered: true,
+      createdAt: n,
+      updatedAt: n,
+    );
+    expect(HealthCalculator.companionDays(adopted, now: n), 10);
+
+    final bornOnly = Pet(
+      id: 'p2',
+      name: '咪咪',
+      species: PetSpecies.cat,
+      birthday: DateTime(2026, 8, 20),
+      neutered: true,
+      createdAt: n,
+      updatedAt: n,
+    );
+    expect(HealthCalculator.companionDays(bornOnly, now: n), 5);
+
+    final todayPet = Pet(
+      id: 'p3',
+      name: '今天刚来',
+      species: PetSpecies.cat,
+      adoptionDate: n,
+      neutered: false,
+      createdAt: n,
+      updatedAt: n,
+    );
+    expect(HealthCalculator.companionDays(todayPet, now: n), isNull);
+
+    final noDates = Pet(
+      id: 'p4',
+      name: '未填',
+      species: PetSpecies.other,
+      neutered: false,
+      createdAt: n,
+      updatedAt: n,
+    );
+    expect(HealthCalculator.companionDays(noDates, now: n), isNull);
+  });
+});
+
 }

@@ -1,20 +1,20 @@
 import 'dart:io';
+import 'dart:ui';
 
 import 'package:flutter/material.dart';
-import 'package:phosphor_flutter/phosphor_flutter.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:phosphor_flutter/phosphor_flutter.dart';
 
 import '../../app/image_store.dart';
 import '../../app/providers.dart';
 import '../../app/theme.dart';
-import '../../domain/models/enums.dart';
 import '../../domain/models/moment.dart';
 import '../../domain/models/pet.dart';
 import '../../shared/widgets/common.dart';
 import '../../shared/widgets/photo_viewer.dart';
 
-/// 时刻详情：全屏图文流，上下滑切换上一条/下一条，编辑收进按钮。
+/// 时刻详情：全屏图文流，上下滑切换上一条/下一条，多图带毛玻璃页码胶囊。
 class MomentDetailPage extends ConsumerStatefulWidget {
   const MomentDetailPage({super.key, required this.momentId});
 
@@ -41,11 +41,11 @@ class _MomentDetailPageState extends ConsumerState<MomentDetailPage> {
     final pets = ref.watch(petsProvider).valueOrNull ?? const <Pet>[];
     final sorted = [...moments]..sort((a, b) => b.date.compareTo(a.date));
 
-    var initialIndex = sorted.indexWhere((m) => m.id == widget.momentId);
+    final initialIndex = sorted.indexWhere((m) => m.id == widget.momentId);
     if (initialIndex < 0) {
       return Scaffold(
         appBar: AppBar(title: const Text('时刻详情')),
-        body: EmptyView(
+        body: const EmptyView(
           icon: PhosphorIconsDuotone.camera,
           title: '这条时刻不存在',
           subtitle: '可能已被删除',
@@ -66,13 +66,11 @@ class _MomentDetailPageState extends ConsumerState<MomentDetailPage> {
       appBar: AppBar(
         title: const Text('时刻详情'),
         actions: [
-          // 编辑入口收进按钮，浏览不再误触编辑。
           IconButton(
             icon: const Icon(PhosphorIconsDuotone.pencilSimple),
             tooltip: '编辑这条时刻',
             onPressed: _current >= 0 && _current < sorted.length
-                ? () =>
-                    context.push('/moment/${sorted[_current].id}/edit')
+                ? () => context.push('/moment/${sorted[_current].id}/edit')
                 : null,
           ),
         ],
@@ -82,69 +80,128 @@ class _MomentDetailPageState extends ConsumerState<MomentDetailPage> {
         scrollDirection: Axis.vertical,
         onPageChanged: (i) => setState(() => _current = i),
         itemCount: sorted.length,
-        itemBuilder: (context, index) =>
-            _DetailPage(moment: sorted[index], petName: petName(sorted[index].petId)),
+        itemBuilder: (context, index) => _DetailPage(
+          moment: sorted[index],
+          petName: petName(sorted[index].petId),
+        ),
       ),
     );
   }
 }
 
-/// 单条时刻的全屏页。
-class _DetailPage extends StatelessWidget {
+class _DetailPage extends StatefulWidget {
   const _DetailPage({required this.moment, required this.petName});
 
   final Moment moment;
   final String petName;
 
   @override
+  State<_DetailPage> createState() => _DetailPageState();
+}
+
+class _DetailPageState extends State<_DetailPage> {
+  int _photoPage = 0;
+
+  @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
+    final p = context.palette;
+    final moment = widget.moment;
     final color = momentTypeColor(moment.type);
     final photos = moment.imagePaths;
+    final (visLabel, visIcon) = switch (moment.visibility) {
+      'friends' => ('好友可见', PhosphorIconsDuotone.users),
+      'public' => ('全网公开', PhosphorIconsDuotone.globeHemisphereWest),
+      'private' => ('仅自己', PhosphorIconsDuotone.lockSimple),
+      _ => ('家庭', PhosphorIconsDuotone.house),
+    };
 
     return Column(
       children: [
-        // 大图区（多图横向滑动 + 页码指示）。
         Expanded(
           flex: 5,
           child: photos.isEmpty
               ? Container(
                   width: double.infinity,
                   color: color.withValues(alpha: 0.12),
-                  child: Icon(_iconOfPage(moment.type),
-                      size: 72, color: color.withValues(alpha: 0.6)),
+                  child: Icon(
+                    momentTypeIcon(moment.type),
+                    size: 72,
+                    color: color.withValues(alpha: 0.6),
+                  ),
                 )
               : photos.length == 1
                   ? GestureDetector(
-                      onTap: () => Navigator.of(context).push(MaterialPageRoute(
-                        builder: (_) => PhotoViewer(paths: photos),
-                      )),
+                      onTap: () => Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) => PhotoViewer(paths: photos),
+                        ),
+                      ),
                       child: Hero(
                         tag: 'moment-cover-${moment.id}',
                         child: _BigImage(path: photos.first),
                       ),
                     )
-                  : PageView.builder(
-                      itemCount: photos.length,
-                      itemBuilder: (context, i) => GestureDetector(
-                        onTap: () => Navigator.of(context)
-                            .push(MaterialPageRoute(
-                          builder: (_) => PhotoViewer(
-                              paths: photos, initialIndex: i),
-                        )),
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 4),
-                          child: i == 0
-                              ? Hero(
-                                  tag: 'moment-cover-${moment.id}',
-                                  child: _BigImage(path: photos[i]),
-                                )
-                              : _BigImage(path: photos[i]),
+                  : Stack(
+                      children: [
+                        PageView.builder(
+                          itemCount: photos.length,
+                          onPageChanged: (i) => setState(() => _photoPage = i),
+                          itemBuilder: (context, i) => GestureDetector(
+                            onTap: () => Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (_) => PhotoViewer(
+                                  paths: photos,
+                                  initialIndex: i,
+                                ),
+                              ),
+                            ),
+                            child: Padding(
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 2),
+                              child: i == 0
+                                  ? Hero(
+                                      tag: 'moment-cover-${moment.id}',
+                                      child: _BigImage(path: photos[i]),
+                                    )
+                                  : _BigImage(path: photos[i]),
+                            ),
+                          ),
                         ),
-                      ),
+                        Positioned(
+                          right: 14,
+                          bottom: 14,
+                          child: ClipRRect(
+                            borderRadius: BorderRadius.circular(14),
+                            child: BackdropFilter(
+                              filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 4,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: Colors.black.withValues(alpha: 0.45),
+                                  borderRadius: BorderRadius.circular(14),
+                                  border: Border.all(
+                                    color: Colors.white.withValues(alpha: 0.16),
+                                  ),
+                                ),
+                                child: Text(
+                                  '${_photoPage + 1} / ${photos.length}',
+                                  style: const TextStyle(
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w600,
+                                    color: Colors.white,
+                                    fontFeatures: [FontFeature.tabularFigures()],
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
         ),
-        // 文字区。
         Expanded(
           flex: 4,
           child: SingleChildScrollView(
@@ -152,41 +209,64 @@ class _DetailPage extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Row(
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
-                    TypeChip(moment.type.label,
-                        icon: _iconOfPage(moment.type), color: color),
-                    const SizedBox(width: 8),
+                    TypeChip(
+                      moment.type.label,
+                      icon: momentTypeIcon(moment.type),
+                      color: color,
+                    ),
                     DatePill(
                       '${moment.date.year}/${moment.date.month}/${moment.date.day}',
                       color: color,
                       compact: true,
                     ),
-                    const Spacer(),
-                    if (petName.isNotEmpty)
+                    TypeChip(
+                      visLabel,
+                      icon: visIcon,
+                      color: p.textSecondary,
+                      compact: true,
+                    ),
+                    if (widget.petName.isNotEmpty)
                       Row(
+                        mainAxisSize: MainAxisSize.min,
                         children: [
-                          Icon(PhosphorIconsDuotone.pawPrint,
-                              size: 13, color: cs.onSurfaceVariant),
+                          Icon(
+                            PhosphorIconsDuotone.pawPrint,
+                            size: 13,
+                            color: p.textSecondary,
+                          ),
                           const SizedBox(width: 3),
-                          Text(petName,
-                              style: AppTheme.footnote(cs.onSurfaceVariant)),
+                          Text(
+                            widget.petName,
+                            style: AppTheme.footnote(p.textSecondary),
+                          ),
                         ],
                       ),
                   ],
                 ),
                 const SizedBox(height: 12),
-                Text(moment.title, style: AppTheme.title(cs.onSurface)),
+                Text(moment.title, style: AppTheme.title(p.textPrimary)),
                 if (moment.location != null &&
                     moment.location!.isNotEmpty) ...[
                   const SizedBox(height: 8),
                   Row(
                     children: [
-                      Icon(PhosphorIconsDuotone.mapPin,
-                          size: 16, color: cs.onSurfaceVariant),
+                      Icon(
+                        PhosphorIconsDuotone.mapPin,
+                        size: 16,
+                        color: p.textSecondary,
+                      ),
                       const SizedBox(width: 4),
-                      Text(moment.location!,
-                          style: AppTheme.subhead(cs.onSurfaceVariant)),
+                      Expanded(
+                        child: Text(
+                          moment.location!,
+                          style: AppTheme.subhead(p.textSecondary),
+                        ),
+                      ),
                     ],
                   ),
                 ],
@@ -194,19 +274,29 @@ class _DetailPage extends StatelessWidget {
                   const SizedBox(height: 12),
                   Text(
                     moment.notes!,
-                    style: AppTheme.body(cs.onSurface).copyWith(height: 1.7),
+                    style: AppTheme.body(p.textPrimary).copyWith(height: 1.7),
                   ),
                 ],
-                const SizedBox(height: 16),
+                const SizedBox(height: 18),
                 Row(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    Icon(PhosphorIconsDuotone.caretUp,
-                        size: 16, color: cs.outline),
-                    Text('上滑看更早 · 下滑看更新',
-                        style: AppTheme.captionSm(cs.outline)),
-                    Icon(PhosphorIconsDuotone.caretDown,
-                        size: 16, color: cs.outline),
+                    Icon(
+                      PhosphorIconsDuotone.caretUp,
+                      size: 14,
+                      color: p.textTertiary,
+                    ),
+                    const SizedBox(width: 4),
+                    Text(
+                      '上滑看更早 · 下滑看更新',
+                      style: AppTheme.captionSm(p.textTertiary),
+                    ),
+                    const SizedBox(width: 4),
+                    Icon(
+                      PhosphorIconsDuotone.caretDown,
+                      size: 14,
+                      color: p.textTertiary,
+                    ),
                   ],
                 ),
               ],
@@ -216,18 +306,8 @@ class _DetailPage extends StatelessWidget {
       ],
     );
   }
-
-  static IconData _iconOfPage(MomentType type) => switch (type) {
-        MomentType.birthday => PhosphorIconsDuotone.cake,
-        MomentType.outing => PhosphorIconsDuotone.tree,
-        MomentType.grooming => PhosphorIconsDuotone.scissors,
-        MomentType.adoption => PhosphorIconsDuotone.house,
-        MomentType.anniversary => PhosphorIconsDuotone.heart,
-        MomentType.custom => PhosphorIconsDuotone.pawPrint,
-      };
 }
 
-/// 大图：填满区域，按屏宽解码。
 class _BigImage extends StatelessWidget {
   const _BigImage({required this.path});
 
@@ -235,10 +315,17 @@ class _BigImage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final p = context.palette;
     if (!ImageStore.exists(path)) {
       return Container(
-        color: Theme.of(context).colorScheme.surfaceContainerHighest,
-        child: const Center(child: Icon(PhosphorIconsDuotone.image, size: 40)),
+        color: p.surfaceAlt,
+        child: Center(
+          child: Icon(
+            PhosphorIconsDuotone.image,
+            size: 40,
+            color: p.textTertiary,
+          ),
+        ),
       );
     }
     return SizedBox.expand(
@@ -250,8 +337,14 @@ class _BigImage extends StatelessWidget {
             .round()
             .clamp(64, 1600),
         errorBuilder: (_, __, ___) => Container(
-          color: Theme.of(context).colorScheme.surfaceContainerHighest,
-          child: const Center(child: Icon(PhosphorIconsDuotone.image, size: 40)),
+          color: p.surfaceAlt,
+          child: Center(
+            child: Icon(
+              PhosphorIconsDuotone.image,
+              size: 40,
+              color: p.textTertiary,
+            ),
+          ),
         ),
       ),
     );

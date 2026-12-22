@@ -1,7 +1,8 @@
 import 'package:flutter/material.dart';
-import 'package:phosphor_flutter/phosphor_flutter.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:phosphor_flutter/phosphor_flutter.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../app/image_store.dart';
@@ -53,6 +54,9 @@ class _PetFormPageState extends ConsumerState<PetFormPage> {
     if (_isEdit) {
       _loadExisting();
     } else {
+      // 新建态必须立即拍初始快照，避免用户未填任何内容直接返回时误触发放弃提示。
+      _snap = _controllersSnapshot();
+      _snapState = _stateSnapshot();
       _loaded = true;
     }
   }
@@ -102,53 +106,56 @@ class _PetFormPageState extends ConsumerState<PetFormPage> {
   }
 
   Future<void> _pickAvatar() async {
+    final p = context.palette;
     final action = await showModalBottomSheet<String>(
       context: context,
-      builder: (context) => SafeArea(
+      builder: (sheetCtx) => SafeArea(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             ListTile(
               leading: const Icon(PhosphorIconsDuotone.camera),
               title: const Text('拍照'),
-              onTap: () => Navigator.pop(context, 'camera'),
+              onTap: () => Navigator.pop(sheetCtx, 'camera'),
             ),
             ListTile(
               leading: const Icon(PhosphorIconsDuotone.image),
               title: const Text('从相册选择'),
-              onTap: () => Navigator.pop(context, 'gallery'),
+              onTap: () => Navigator.pop(sheetCtx, 'gallery'),
             ),
             if (_avatarPath != null)
               ListTile(
-                leading: const Icon(PhosphorIconsDuotone.trashSimple),
-                title: const Text('移除头像'),
-                onTap: () => Navigator.pop(context, 'remove'),
+                leading: Icon(
+                  PhosphorIconsDuotone.trashSimple,
+                  color: p.danger,
+                ),
+                title: Text('移除头像', style: TextStyle(color: p.danger)),
+                onTap: () => Navigator.pop(sheetCtx, 'remove'),
               ),
+            const SizedBox(height: 8),
           ],
         ),
       ),
     );
     if (action == 'camera') {
       final path = await ImageStore.pickFromCamera();
-      if (path != null) setState(() => _avatarPath = path);
+      if (path != null && mounted) setState(() => _avatarPath = path);
     } else if (action == 'gallery') {
       final paths = await ImageStore.pickFromGallery(maxCount: 1);
-      if (paths.isNotEmpty) setState(() => _avatarPath = paths.first);
+      if (paths.isNotEmpty && mounted) setState(() => _avatarPath = paths.first);
     } else if (action == 'remove') {
       setState(() => _avatarPath = null);
     }
   }
 
   Future<void> _save() async {
-    if (_saving) return; // 防重入：异步期间重复点击不重复保存
+    if (_saving) return;
     if (!_formKey.currentState!.validate()) return;
-    if (_isEdit &&
-        !await ensureWritable(ref, context, widget.existingId)) {
+    if (_isEdit && !await ensureWritable(ref, context, widget.existingId)) {
       return;
     }
     if (!mounted) return;
     setState(() => _saving = true);
-    // 记录保存前是否还没有任何宠物（首只 → 保存后进首页）。
     final hadPets = (ref.read(petsProvider).valueOrNull ?? const <Pet>[])
         .where((p) => !p.isDeleted)
         .isNotEmpty;
@@ -170,33 +177,34 @@ class _PetFormPageState extends ConsumerState<PetFormPage> {
         neutered: _neutered,
         avatarPath: _avatarPath,
         targetWeight: double.tryParse(_targetWeightController.text.trim()),
-        notes:
-            _notesController.text.trim().isEmpty ? null : _notesController.text.trim(),
+        notes: _notesController.text.trim().isEmpty
+            ? null
+            : _notesController.text.trim(),
         createdAt: existing?.createdAt ?? now,
         updatedAt: now,
         deletedAt: existing?.deletedAt,
       );
       await repo.upsert(pet);
 
-      // 新建时填了初始体重 → 自动生成体重记录。
       if (!_isEdit) {
         final weight = double.tryParse(_weightController.text.trim());
         if (weight != null && weight > 0) {
-          await ref.read(healthRepoProvider).upsert(HealthRecord(
-                id: '',
-                petId: pet.id,
-                type: HealthRecordType.weight,
-                date: DateTime(now.year, now.month, now.day),
-                value: weight,
-                createdAt: now,
-                updatedAt: now,
-              ));
+          await ref.read(healthRepoProvider).upsert(
+                HealthRecord(
+                  id: '',
+                  petId: pet.id,
+                  type: HealthRecordType.weight,
+                  date: DateTime(now.year, now.month, now.day),
+                  value: weight,
+                  createdAt: now,
+                  updatedAt: now,
+                ),
+              );
         }
         ref.read(currentPetIdProvider.notifier).select(pet.id);
       }
 
       autoPushIfNeeded(ref, _isEdit ? widget.existingId : null);
-      // 重排生日/到家纪念日提醒——辅助链路，失败绝不阻塞保存收尾。
       try {
         final settings = ref.read(appSettingsProvider);
         await NotificationService.syncPetReminders(
@@ -211,6 +219,7 @@ class _PetFormPageState extends ConsumerState<PetFormPage> {
       } catch (_) {}
 
       if (mounted) {
+        HapticFeedback.mediumImpact();
         showAutoToast(context, _isEdit ? '已保存' : '${pet.name} 已加入家庭 🎉');
         if (!_isEdit && !hadPets) {
           context.go('/home');
@@ -225,88 +234,103 @@ class _PetFormPageState extends ConsumerState<PetFormPage> {
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
+    final p = context.palette;
     if (!_loaded) return Scaffold(body: loadingView);
 
     return FormExitGuard(
       dirty: () =>
           _controllersSnapshot() != _snap || _stateSnapshot() != _snapState,
       child: Scaffold(
-      appBar: AppBar(
-        title: Text(_isEdit ? '编辑档案' : '添加宠物'),
-        actions: [
-          TextButton(
-            onPressed: _saving ? null : _save,
-            child: const Text('保存'),
-          ),
-        ],
-      ),
-      body: Form(
-        key: _formKey,
-        child: ListView(
-          padding: const EdgeInsets.all(16),
-          children: [
-            Center(
-              child: GestureDetector(
-                onTap: _pickAvatar,
-                child: Stack(
-                  children: [
-                    PetAvatar(
-                      path: _avatarPath,
-                      speciesIcon: PhosphorIconsDuotone.pawPrint,
-                      size: 104,
-                    ),
-                    Positioned(
-                      right: 0,
-                      bottom: 0,
-                      child: Container(
-                        width: 32,
-                        height: 32,
-                        decoration: BoxDecoration(
-                          color: cs.primary,
-                          shape: BoxShape.circle,
-                          border: Border.all(color: cs.surface, width: 2),
-                        ),
-                        child: const Icon(PhosphorIconsDuotone.pencilSimple,
-                            size: 16, color: Colors.white),
+        appBar: AppBar(title: Text(_isEdit ? '编辑档案' : '添加宠物')),
+        bottomNavigationBar: FormSaveBar(
+          label: _isEdit ? '保存修改' : '完成添加',
+          loading: _saving,
+          onPressed: _saving ? null : _save,
+        ),
+        body: Form(
+          key: _formKey,
+          child: ListView(
+            padding: const EdgeInsets.all(16),
+            children: [
+              Center(
+                child: GestureDetector(
+                  onTap: _pickAvatar,
+                  child: Stack(
+                    children: [
+                      PetAvatar(
+                        path: _avatarPath,
+                        speciesIcon: PhosphorIconsDuotone.pawPrint,
+                        size: 104,
                       ),
-                    ),
-                  ],
+                      Positioned(
+                        right: 0,
+                        bottom: 0,
+                        child: Container(
+                          width: 34,
+                          height: 34,
+                          decoration: BoxDecoration(
+                            color: p.buttonBg,
+                            shape: BoxShape.circle,
+                            border: Border.all(color: p.canvas, width: 2.5),
+                          ),
+                          child: const Icon(
+                            PhosphorIconsDuotone.pencilSimple,
+                            size: 16,
+                            color: Colors.white,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
-            ),
-            const SizedBox(height: 20),
-
-            FormSection(
-              label: '基本信息',
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  TextFormField(
-                    controller: _nameController,
-                    textInputAction: TextInputAction.next,
-                    decoration: const InputDecoration(
-                      labelText: '名字',
-                      hintText: '它叫什么？',
+              const SizedBox(height: 20),
+              FormSection(
+                label: '基本信息',
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    TextFormField(
+                      controller: _nameController,
+                      maxLength: 100,
+                      textInputAction: TextInputAction.next,
+                      decoration: const InputDecoration(
+                        labelText: '名字',
+                        hintText: '它叫什么？',
+                        counterText: '',
+                      ),
+                      style: AppTheme.body(p.textPrimary),
+                      validator: (v) =>
+                          v == null || v.trim().isEmpty ? '请填写名字' : null,
                     ),
-                    style: AppTheme.body(cs.onSurface),
-                    validator: (v) =>
-                        v == null || v.trim().isEmpty ? '请填写名字' : null,
-                  ),
-                  const SizedBox(height: 16),
-                  Text('物种', style: AppTheme.fieldLabel(cs.onSurfaceVariant)),
-                  const SizedBox(height: 10),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      (PetSpecies.dog, '狗', AppTheme.okGreen, PhosphorIconsDuotone.pawPrint),
-                      (PetSpecies.cat, '猫', AppTheme.warnAmber,
-                          PhosphorIconsDuotone.pawPrint),
-                      (PetSpecies.other, '其他', AppTheme.infoBlue,
-                          PhosphorIconsDuotone.question),
-                    ]
-                        .map((e) => SelectChip(
+                    const SizedBox(height: 16),
+                    Text('物种', style: AppTheme.fieldLabel(p.textSecondary)),
+                    const SizedBox(height: 10),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        (
+                          PetSpecies.dog,
+                          '狗',
+                          p.success,
+                          PhosphorIconsDuotone.pawPrint,
+                        ),
+                        (
+                          PetSpecies.cat,
+                          '猫',
+                          p.goldText,
+                          PhosphorIconsDuotone.cat,
+                        ),
+                        (
+                          PetSpecies.other,
+                          '其他',
+                          p.info,
+                          PhosphorIconsDuotone.question,
+                        ),
+                      ]
+                          .map(
+                            (e) => SelectChip(
                               e.$2,
                               selected: _species == e.$1,
                               color: e.$3,
@@ -317,130 +341,127 @@ class _PetFormPageState extends ConsumerState<PetFormPage> {
                                   _breedController.clear();
                                 });
                               },
-                            ))
-                        .toList(),
-                  ),
-                  const SizedBox(height: 16),
-                  _BreedField(
-                    controller: _breedController,
-                    species: _species,
-                  ),
-                  const SizedBox(height: 16),
-                  Text('性别', style: AppTheme.fieldLabel(cs.onSurfaceVariant)),
-                  const SizedBox(height: 10),
-                  Wrap(
-                    spacing: 8,
-                    children: [
-                      (PetGender.male, '男孩', AppTheme.infoBlue),
-                      (PetGender.female, '女孩', AppTheme.rose),
-                      (PetGender.unknown, '不填', cs.onSurfaceVariant),
-                    ]
-                        .map((e) => SelectChip(
+                            ),
+                          )
+                          .toList(),
+                    ),
+                    const SizedBox(height: 16),
+                    _BreedField(
+                      controller: _breedController,
+                      species: _species,
+                    ),
+                    const SizedBox(height: 16),
+                    Text('性别', style: AppTheme.fieldLabel(p.textSecondary)),
+                    const SizedBox(height: 10),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        (PetGender.male, '男孩', p.info),
+                        (PetGender.female, '女孩', AppTheme.rose),
+                        (PetGender.unknown, '不填', p.textSecondary),
+                      ]
+                          .map(
+                            (e) => SelectChip(
                               e.$2,
                               selected: _gender == e.$1,
                               color: e.$3,
                               onSelected: (_) => setState(() => _gender = e.$1),
-                            ))
-                        .toList(),
-                  ),
-                  const SizedBox(height: 6),
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: Text('已绝育', style: AppTheme.body(cs.onSurface)),
-                    subtitle: Text('影响 AI 热量估算',
-                        style: AppTheme.caption(cs.onSurfaceVariant)),
-                    value: _neutered,
-                    onChanged: (v) => setState(() => _neutered = v),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 12),
-
-            FormSection(
-              label: '生日与到家',
-              subtitle: '都会作为纪念日提醒，可随时清除',
-              child: Column(
-                children: [
-                  FormDateField(
-                    label: '生日',
-                    value: _birthday,
-                    helperText: '用于年龄与生日提醒',
-                    firstDate: DateTime(DateTime.now().year - 30),
-                    lastDate: DateTime.now(),
-                    onChanged: (d) => setState(() => _birthday = d),
-                    onClear: () => setState(() => _birthday = null),
-                  ),
-                  const SizedBox(height: 12),
-                  FormDateField(
-                    label: '到家日期',
-                    value: _adoptionDate,
-                    helperText: '用于「到家纪念日」提醒',
-                    firstDate: DateTime(DateTime.now().year - 30),
-                    lastDate: DateTime.now(),
-                    onChanged: (d) => setState(() => _adoptionDate = d),
-                    onClear: () => setState(() => _adoptionDate = null),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 12),
-
-            if (!_isEdit) ...[
-              FormSection(
-                label: '当前体重',
-                subtitle: '可选，保存时自动生成一条体重记录',
-                child: UnitInput(
-                  controller: _weightController,
-                  label: '体重',
-                  hint: '如 5.2',
-                  unit: 'kg',
-                  textInputAction: TextInputAction.next,
+                            ),
+                          )
+                          .toList(),
+                    ),
+                    const SizedBox(height: 8),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: Text('已绝育', style: AppTheme.body(p.textPrimary)),
+                      subtitle: Text(
+                        '影响 AI 热量估算',
+                        style: AppTheme.caption(p.textSecondary),
+                      ),
+                      value: _neutered,
+                      onChanged: (v) => setState(() => _neutered = v),
+                    ),
+                  ],
                 ),
               ),
               const SizedBox(height: 12),
-            ],
-            FormSection(
-              label: '目标体重',
-              subtitle: '可选，体重曲线会显示这条参考线',
-              child: UnitInput(
-                controller: _targetWeightController,
-                label: '目标',
-                hint: '如 5.0',
-                unit: 'kg',
-              ),
-            ),
-            const SizedBox(height: 12),
-
-            FormSection(
-              label: '备注',
-              subtitle: '可选：性格、习惯、注意事项',
-              child: TextFormField(
-                controller: _notesController,
-                maxLines: 3,
-                textInputAction: TextInputAction.newline,
-                decoration: const InputDecoration(
-                  hintText: '如 怕打雷、爱拆家、不能吃鸡肉',
+              FormSection(
+                label: '生日与到家',
+                subtitle: '都会作为纪念日提醒，可随时清除',
+                child: Column(
+                  children: [
+                    FormDateField(
+                      label: '生日',
+                      value: _birthday,
+                      helperText: '用于年龄与生日提醒',
+                      firstDate: DateTime(DateTime.now().year - 30),
+                      lastDate: DateTime.now(),
+                      onChanged: (d) => setState(() => _birthday = d),
+                      onClear: () => setState(() => _birthday = null),
+                    ),
+                    const SizedBox(height: 12),
+                    FormDateField(
+                      label: '到家日期',
+                      value: _adoptionDate,
+                      helperText: '用于「到家纪念日」提醒',
+                      firstDate: DateTime(DateTime.now().year - 30),
+                      lastDate: DateTime.now(),
+                      onChanged: (d) => setState(() => _adoptionDate = d),
+                      onClear: () => setState(() => _adoptionDate = null),
+                    ),
+                  ],
                 ),
-                style: AppTheme.body(cs.onSurface),
               ),
-            ),
-            const SizedBox(height: 28),
-            LoadingButton(
-              onPressed: _save,
-              label: _isEdit ? '保存修改' : '完成添加',
-              loading: _saving,
-            ),
-            const SizedBox(height: 24),
-          ],
+              const SizedBox(height: 12),
+              if (!_isEdit) ...[
+                FormSection(
+                  label: '当前体重',
+                  subtitle: '可选，保存时自动生成一条体重记录',
+                  child: UnitInput(
+                    controller: _weightController,
+                    label: '体重',
+                    hint: '如 5.2',
+                    unit: 'kg',
+                    textInputAction: TextInputAction.next,
+                  ),
+                ),
+                const SizedBox(height: 12),
+              ],
+              FormSection(
+                label: '目标体重',
+                subtitle: '可选，体重曲线会显示这条参考线',
+                child: UnitInput(
+                  controller: _targetWeightController,
+                  label: '目标',
+                  hint: '如 5.0',
+                  unit: 'kg',
+                ),
+              ),
+              const SizedBox(height: 12),
+              FormSection(
+                label: '备注',
+                subtitle: '可选：性格、习惯、注意事项',
+                child: TextFormField(
+                  controller: _notesController,
+                  maxLength: 2000,
+                  maxLines: 3,
+                  textInputAction: TextInputAction.newline,
+                  decoration: const InputDecoration(
+                    hintText: '如 怕打雷、爱拆家、不能吃鸡肉',
+                  ),
+                  style: AppTheme.body(p.textPrimary),
+                ),
+              ),
+              const SizedBox(height: 24),
+            ],
+          ),
         ),
       ),
-    ),
     );
   }
 }
 
-/// 品种输入：点开可搜索的品种选择器；也支持直接自定义输入。
 class _BreedField extends StatelessWidget {
   const _BreedField({required this.controller, required this.species});
 
@@ -460,7 +481,7 @@ class _BreedField extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
+    final p = context.palette;
     final breeds = breedsFor(species);
     return TextFormField(
       controller: controller,
@@ -470,16 +491,15 @@ class _BreedField extends StatelessWidget {
         labelText: '品种',
         hintText: '${breeds.length}+ 常见品种，点此选择或搜索',
         suffixIcon: IconButton(
-          icon: const Icon(PhosphorIconsDuotone.magnifyingGlass),
+          icon: const Icon(PhosphorIconsDuotone.magnifyingGlass, size: 18),
           onPressed: () => _openPicker(context),
         ),
       ),
-      style: AppTheme.body(cs.onSurface),
+      style: AppTheme.body(p.textPrimary),
     );
   }
 }
 
-/// 品种选择器：搜索过滤 + 常见列表 + 使用自定义名称。
 class _BreedPickerSheet extends StatefulWidget {
   const _BreedPickerSheet({required this.species});
 
@@ -501,7 +521,7 @@ class _BreedPickerSheetState extends State<_BreedPickerSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
+    final p = context.palette;
     final all = breedsFor(widget.species);
     final query = _query.trim();
     final filtered = query.isEmpty
@@ -518,37 +538,45 @@ class _BreedPickerSheetState extends State<_BreedPickerSheet> {
         padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
         child: Column(
           children: [
-            Text('选择品种',
-                style: Theme.of(context).textTheme.titleMedium),
+            Text('选择品种', style: Theme.of(context).textTheme.titleMedium),
             const SizedBox(height: 12),
             TextField(
               controller: _searchController,
               onChanged: (v) => setState(() => _query = v),
               decoration: InputDecoration(
                 hintText: '搜索品种，如「可卡」「灵」',
-                prefixIcon: const Icon(PhosphorIconsDuotone.magnifyingGlass, size: 20),
+                prefixIcon: const Icon(
+                  PhosphorIconsDuotone.magnifyingGlass,
+                  size: 18,
+                ),
                 suffixIcon: _query.isEmpty
                     ? null
                     : IconButton(
-                        icon: const Icon(PhosphorIconsDuotone.x, size: 20),
+                        icon: const Icon(PhosphorIconsDuotone.x, size: 18),
                         onPressed: () {
                           _searchController.clear();
                           setState(() => _query = '');
                         },
                       ),
               ),
-              style: AppTheme.body(cs.onSurface),
+              style: AppTheme.body(p.textPrimary),
             ),
             const SizedBox(height: 10),
-            if (query.isNotEmpty && filtered.isEmpty) ...[
+            if (query.isNotEmpty && filtered.isEmpty)
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 20),
                 child: Column(
                   children: [
-                    Icon(PhosphorIconsDuotone.magnifyingGlass, size: 40, color: cs.outline),
+                    Icon(
+                      PhosphorIconsDuotone.magnifyingGlass,
+                      size: 40,
+                      color: p.textTertiary,
+                    ),
                     const SizedBox(height: 8),
-                    Text('库中没有找到「$query」',
-                        style: AppTheme.subhead(cs.onSurfaceVariant)),
+                    Text(
+                      '库中没有找到「$query」',
+                      style: AppTheme.subhead(p.textSecondary),
+                    ),
                     const SizedBox(height: 14),
                     FilledButton.tonal(
                       onPressed: () => Navigator.pop(context, query),
@@ -556,31 +584,37 @@ class _BreedPickerSheetState extends State<_BreedPickerSheet> {
                     ),
                   ],
                 ),
-              ),
-            ] else
+              )
+            else
               Expanded(
-                child: ListView.builder(
+                child: ListView.separated(
                   controller: scrollController,
                   itemCount: filtered.length,
+                  separatorBuilder: (_, __) => Divider(
+                    height: 1,
+                    color: p.divider,
+                  ),
                   itemBuilder: (context, index) {
                     final b = filtered[index];
                     return ListTile(
                       dense: true,
-                      title: Text(b.name, style: AppTheme.subhead(cs.onSurface)),
-                      trailing: Text(b.rangeLabel,
-                          style: AppTheme.caption(cs.onSurfaceVariant)),
+                      title: Text(b.name, style: AppTheme.subhead(p.textPrimary)),
+                      trailing: Text(
+                        b.rangeLabel,
+                        style: AppTheme.caption(p.textSecondary),
+                      ),
                       onTap: () => Navigator.pop(context, b.name),
                     );
                   },
                 ),
               ),
             if (query.isNotEmpty && filtered.isNotEmpty) ...[
-              const Divider(),
+              Divider(height: 1, color: p.divider),
               SizedBox(
                 width: double.infinity,
                 child: TextButton.icon(
                   onPressed: () => Navigator.pop(context, query),
-                  icon: const Icon(PhosphorIconsDuotone.pencilSimple, size: 20),
+                  icon: const Icon(PhosphorIconsDuotone.pencilSimple, size: 18),
                   label: Text('不在库中？使用「$query」'),
                 ),
               ),

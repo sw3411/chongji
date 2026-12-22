@@ -66,13 +66,21 @@ class _YearbookPageState extends ConsumerState<YearbookPage> {
         if (m.imagePaths.isNotEmpty) m.imagePaths.first,
     ].take(9).toList();
 
+    final nowYear = DateTime.now().year;
+
     return PageScaffold(
       title: '$year 年报',
+      showBack: true,
       actions: [
         IconButton(
           tooltip: '上一年',
           icon: const Icon(PhosphorIconsDuotone.caretLeft),
           onPressed: () => setState(() => year--),
+        ),
+        IconButton(
+          tooltip: '下一年',
+          icon: const Icon(PhosphorIconsDuotone.caretRight),
+          onPressed: year >= nowYear ? null : () => setState(() => year++),
         ),
         IconButton(
           tooltip: '分享长图',
@@ -99,43 +107,42 @@ class _YearbookPageState extends ConsumerState<YearbookPage> {
                 // 标题区（金色仪式）
                 Row(
                   children: [
-                    const Icon(
+                    Icon(
                       PhosphorIconsDuotone.cake,
                       size: 20,
-                      color: AppTheme.gold,
+                      color: p.gold,
                     ),
                     const SizedBox(width: 8),
-                    Text(
-                      '$year · ${pet.name}的一年',
-                      style: AppTheme.largeTitle(p.textPrimary, size: 24),
+                    Expanded(
+                      child: Text(
+                        '$year · ${pet.name}的一年',
+                        style: AppTheme.largeTitle(p.textPrimary, size: 24),
+                      ),
                     ),
                   ],
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  '陪它走过 ${DateTime.now().year == year ? '正在进行的' : ''}$year',
+                  '陪它走过 ${nowYear == year ? '正在进行的' : ''}$year',
                   style: AppTheme.subhead(p.textSecondary),
                 ),
                 const SizedBox(height: 18),
 
-                // 大数字带
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 16,
-                    vertical: 14,
-                  ),
-                  decoration: BoxDecoration(
-                    color: AppTheme.gold.withValues(alpha: 0.10),
-                    borderRadius: BorderRadius.circular(14),
-                  ),
-                  child: Row(
-                    children: [
-                      _stat(p, records.length.toString(), '条健康记录'),
-                      _stat(p, moments.length.toString(), '个时刻'),
-                      _stat(p, vaccines.toString(), '次疫苗'),
-                      _stat(p, Money.format(spend), '花费'),
-                    ],
-                  ),
+                // 2×2 Bento 数字带
+                Row(
+                  children: [
+                    _stat(p, records.length.toString(), '条健康记录'),
+                    const SizedBox(width: 10),
+                    _stat(p, moments.length.toString(), '个时刻'),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    _stat(p, vaccines.toString(), '次疫苗'),
+                    const SizedBox(width: 10),
+                    _stat(p, Money.format(spend), '花费'),
+                  ],
                 ),
 
                 // 体重变化
@@ -214,10 +221,10 @@ class _YearbookPageState extends ConsumerState<YearbookPage> {
                 const SizedBox(height: 18),
                 Row(
                   children: [
-                    const Icon(
+                    Icon(
                       PhosphorIconsDuotone.pawPrint,
                       size: 16,
-                      color: AppTheme.gold,
+                      color: p.gold,
                     ),
                     const SizedBox(width: 6),
                     Text(
@@ -242,13 +249,28 @@ class _YearbookPageState extends ConsumerState<YearbookPage> {
         : '，瘦了 ${(-d).toStringAsFixed(1)}kg';
   }
 
-  Widget _stat(p, String value, String label) => Expanded(
-    child: Column(
-      children: [
-        Text(value, style: AppTheme.bigNumber(p.textPrimary, size: 20)),
-        const SizedBox(height: 2),
-        Text(label, style: AppTheme.captionSm(p.textSecondary)),
-      ],
+  Widget _stat(ChongjiPalette p, String value, String label) => Expanded(
+    child: Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      decoration: BoxDecoration(
+        color: p.goldSoft,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: p.gold.withValues(alpha: 0.22), width: 0.8),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(
+              value,
+              style: AppTheme.bigNumber(p.goldText, size: 20),
+            ),
+          ),
+          const SizedBox(height: 3),
+          Text(label, style: AppTheme.captionSm(p.textSecondary)),
+        ],
+      ),
     ),
   );
 

@@ -76,6 +76,22 @@ class AppDatabase extends _$AppDatabase {
             await m.addColumn(moments, moments.socialPostId);
           }
         },
+        beforeOpen: (details) async {
+          const indexes = [
+            'CREATE INDEX IF NOT EXISTS idx_health_pet_del ON health_records (pet_id, deleted_at)',
+            'CREATE INDEX IF NOT EXISTS idx_health_updated ON health_records (updated_at)',
+            'CREATE INDEX IF NOT EXISTS idx_moments_pet_del ON moments (pet_id, deleted_at)',
+            'CREATE INDEX IF NOT EXISTS idx_moments_date ON moments (date)',
+            'CREATE INDEX IF NOT EXISTS idx_expenses_pet_del ON expenses (pet_id, deleted_at)',
+            'CREATE INDEX IF NOT EXISTS idx_expenses_date ON expenses (date)',
+            'CREATE INDEX IF NOT EXISTS idx_meal_plans_pet_date ON meal_plans (pet_id, date)',
+            'CREATE INDEX IF NOT EXISTS idx_med_plans_pet ON medication_plans (pet_id)',
+            'CREATE INDEX IF NOT EXISTS idx_med_logs_plan_date ON medication_logs (plan_id, date)',
+          ];
+          for (final sql in indexes) {
+            await customStatement(sql);
+          }
+        },
       );
 
   // ---------- 行 → 领域对象 ----------

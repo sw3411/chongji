@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
-import 'package:phosphor_flutter/phosphor_flutter.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:phosphor_flutter/phosphor_flutter.dart';
 
 import '../../app/providers.dart';
 import '../../app/theme.dart';
@@ -30,11 +30,13 @@ class WeeklyEntry {
   Map<String, dynamic> toJson() => {'at': at.toIso8601String(), 'text': text};
 
   static WeeklyEntry fromJson(Map<String, dynamic> j) => WeeklyEntry(
-      DateTime.parse(j['at'] as String), j['text'] as String);
+        DateTime.parse(j['at'] as String),
+        j['text'] as String,
+      );
 }
 
 /// AI 健康周报：最近 7 天数据 → Markdown 解读。
-/// 历史持久化（每宠最多 30 份），进入默认显示最近一次，顶部注明生成时间。
+/// 历史持久化（每宠最多 30 份），支持复制与历史期数回看。
 class WeeklyReportPage extends ConsumerStatefulWidget {
   const WeeklyReportPage({super.key});
 
@@ -54,7 +56,7 @@ class _WeeklyReportPageState extends ConsumerState<WeeklyReportPage> {
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
+    final p = context.palette;
     final pet = ref.watch(currentPetProvider);
     final config = ref.watch(aiConfigProvider);
 
@@ -64,33 +66,56 @@ class _WeeklyReportPageState extends ConsumerState<WeeklyReportPage> {
       _loadHistory(pet.id);
     }
 
-    final viewing =
-        _history.isEmpty ? null : _history[_viewIndex.clamp(0, _history.length - 1)];
+    final viewing = _history.isEmpty
+        ? null
+        : _history[_viewIndex.clamp(0, _history.length - 1)];
 
-    return Scaffold(
-      appBar: AppBar(
-        title: Text('${pet?.name ?? ""}的健康周报'),
-        actions: [
-          if (_history.length > 1)
-            IconButton(
-              icon: const Icon(PhosphorIconsDuotone.clockCounterClockwise),
-              tooltip: '历史周报',
-              onPressed: () => _showHistory(context),
-            ),
-        ],
-      ),
+    return PageScaffold(
+      title: '${pet?.name ?? ""}的健康周报',
+      showBack: true,
+      actions: [
+        if (viewing != null)
+          IconButton(
+            icon: const Icon(PhosphorIconsDuotone.copy),
+            tooltip: '复制周报',
+            onPressed: () async {
+              await Clipboard.setData(ClipboardData(text: viewing.text));
+              HapticFeedback.lightImpact();
+              if (context.mounted) showAutoToast(context, '已复制周报内容');
+            },
+          ),
+        if (_history.length > 1)
+          IconButton(
+            icon: const Icon(PhosphorIconsDuotone.clockCounterClockwise),
+            tooltip: '历史周报',
+            onPressed: () => _showHistory(context),
+          ),
+      ],
       body: !config.isReady
-          ? EmptyView(
-              icon: PhosphorIconsDuotone.key,
-              title: 'AI 还没有配置',
-              subtitle: '配置 API 后即可生成一周健康解读',
-              action: FilledButton(
-                onPressed: () => context.push('/settings/ai'),
-                child: const Text('去配置'),
-              ),
+          ? ListView(
+              padding: const EdgeInsets.all(16),
+              children: [
+                StatusBanner(
+                  message: '尚未配置 AI 接口，前往配置 API 后即可生成最近 7 天健康解读与养宠建议。',
+                  tone: StatusBannerTone.warning,
+                  icon: PhosphorIconsDuotone.key,
+                  actionLabel: '去配置 AI',
+                  onAction: () => context.push('/settings/ai'),
+                ),
+                const SizedBox(height: 24),
+                EmptyView(
+                  icon: PhosphorIconsDuotone.chartLineUp,
+                  title: 'AI 还没有配置',
+                  subtitle: '配置后可自动总结体重、体型、就诊、花费与喂食数据',
+                  action: FilledButton(
+                    onPressed: () => context.push('/settings/ai'),
+                    child: const Text('去配置'),
+                  ),
+                ),
+              ],
             )
           : ListView(
-              padding: const EdgeInsets.all(16),
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
               children: [
                 if (viewing == null)
                   FilledButton.icon(
@@ -99,55 +124,93 @@ class _WeeklyReportPageState extends ConsumerState<WeeklyReportPage> {
                         ? const SizedBox(
                             width: 18,
                             height: 18,
-                            child: CircularProgressIndicator(strokeWidth: 2),
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              valueColor: AlwaysStoppedAnimation(Colors.white),
+                            ),
                           )
                         : const Icon(PhosphorIconsDuotone.sparkle),
-                    label: Text(_loading ? '正在总结最近 7 天…' : '生成周报'),
+                    label: Text(_loading ? '正在总结最近 7 天…' : '生成本周健康周报'),
                   )
                 else
-                  OutlinedButton.icon(
-                    onPressed: _loading ? null : _generate,
-                    icon: _loading
-                        ? const SizedBox(
-                            width: 18,
-                            height: 18,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : const Icon(PhosphorIconsDuotone.arrowsClockwise),
-                    label: Text(_loading ? '正在总结最近 7 天…' : '重新生成'),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: _loading ? null : _generate,
+                          icon: _loading
+                              ? const SizedBox(
+                                  width: 16,
+                                  height: 16,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                )
+                              : const Icon(PhosphorIconsDuotone.arrowsClockwise),
+                          label: Text(_loading ? '正在总结最近 7 天…' : '重新生成'),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      OutlinedButton.icon(
+                        onPressed: () async {
+                          await Clipboard.setData(
+                            ClipboardData(text: viewing.text),
+                          );
+                          HapticFeedback.lightImpact();
+                          if (context.mounted) showAutoToast(context, '已复制周报');
+                        },
+                        icon: const Icon(PhosphorIconsDuotone.copy, size: 18),
+                        label: const Text('复制'),
+                      ),
+                    ],
                   ),
                 if (_error != null) ...[
-                  const SizedBox(height: 16),
-                  Text(_error!, style: AppTheme.footnote(AppTheme.warnRed)),
+                  const SizedBox(height: 14),
+                  StatusBanner(
+                    message: _error!,
+                    tone: StatusBannerTone.danger,
+                  ),
                 ],
                 if (viewing != null) ...[
-                  const SizedBox(height: 16),
+                  const SizedBox(height: 14),
                   Card(
                     child: Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
+                      padding: const EdgeInsets.fromLTRB(16, 14, 16, 18),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Row(
                             children: [
-                              Icon(PhosphorIconsDuotone.clock,
-                                  size: 13,
-                                  color: cs.onSurfaceVariant),
-                              const SizedBox(width: 5),
+                              Icon(
+                                PhosphorIconsDuotone.clock,
+                                size: 14,
+                                color: p.textSecondary,
+                              ),
+                              const SizedBox(width: 6),
                               Expanded(
-                                child: Text(viewing.timeLabel,
-                                    style: AppTheme.captionSm(
-                                        cs.onSurfaceVariant)),
+                                child: Text(
+                                  viewing.timeLabel,
+                                  style: AppTheme.captionSm(p.textSecondary),
+                                ),
                               ),
                               if (_viewIndex > 0)
-                                Text('历史第 ${_history.length - _viewIndex} 期',
-                                    style: AppTheme.captionSm(
-                                        cs.onSurfaceVariant)),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 8,
+                                    vertical: 2,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: p.accentSoft,
+                                    borderRadius: BorderRadius.circular(8),
+                                  ),
+                                  child: Text(
+                                    '历史第 ${_history.length - _viewIndex} 期',
+                                    style: AppTheme.captionSm(p.accentText),
+                                  ),
+                                ),
                             ],
                           ),
-                          Divider(
-                              height: 20,
-                              color: cs.outlineVariant.withValues(alpha: 0.6)),
+                          Divider(height: 22, color: p.divider),
                           MarkdownBody(
                             data: viewing.text,
                             styleSheet: digestMarkdownStyle(context),
@@ -158,16 +221,14 @@ class _WeeklyReportPageState extends ConsumerState<WeeklyReportPage> {
                     ),
                   ),
                 ],
-                if (viewing == null && _error == null && !_loading)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 24),
-                    child: Text(
-                      '会汇总最近 7 天的体重、体型、健康事件、消费与喂食计划，生成一份带建议的健康周报。',
-                      textAlign: TextAlign.center,
-                      style: AppTheme.subhead(cs.onSurfaceVariant),
-                    ),
+                if (viewing == null && _error == null && !_loading) ...[
+                  const SizedBox(height: 16),
+                  StatusBanner(
+                    message: '将自动汇总最近 7 天的体重趋势、体型 BCS、健康事件、消费与喂食计划，生成个性化健康建议。',
+                    tone: StatusBannerTone.info,
+                    icon: PhosphorIconsDuotone.sparkle,
                   ),
-                const SizedBox(height: 24),
+                ],
               ],
             ),
     );
@@ -200,7 +261,6 @@ class _WeeklyReportPageState extends ConsumerState<WeeklyReportPage> {
             .toList() ??
         <Map<String, dynamic>>[];
     all.insert(0, {'petId': petId, ...entry.toJson()});
-    // 同一宠物只保留最近 30 份。
     var kept = 0;
     final trimmed = <Map<String, dynamic>>[
       for (final e in all)
@@ -250,62 +310,63 @@ class _WeeklyReportPageState extends ConsumerState<WeeklyReportPage> {
   }
 
   void _showHistory(BuildContext context) {
+    final p = context.palette;
     showModalBottomSheet<void>(
       context: context,
       constraints: const BoxConstraints(maxHeight: 460),
-      builder: (context) {
-        final cs = Theme.of(context).colorScheme;
-        return SafeArea(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Padding(
-                padding: const EdgeInsets.only(top: 8, bottom: 4),
-                child: Text('历史周报',
-                    style: Theme.of(context).textTheme.titleMedium),
+      builder: (context) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Padding(
+              padding: const EdgeInsets.only(top: 8, bottom: 8),
+              child: Text('历史周报', style: AppTheme.title(p.textPrimary)),
+            ),
+            Flexible(
+              child: ListView.separated(
+                shrinkWrap: true,
+                itemCount: _history.length,
+                separatorBuilder: (_, __) =>
+                    Divider(height: 1, indent: 52, color: p.divider),
+                itemBuilder: (context, i) {
+                  final e = _history[i];
+                  final selected = i == _viewIndex;
+                  return ListTile(
+                    dense: true,
+                    leading: Icon(
+                      PhosphorIconsDuotone.fileText,
+                      size: 20,
+                      color: selected ? p.accentText : p.textSecondary,
+                    ),
+                    title: Text(
+                      e.timeLabel,
+                      style: AppTheme.subhead(p.textPrimary),
+                    ),
+                    subtitle: Text(
+                      e.preview,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppTheme.captionSm(p.textSecondary),
+                    ),
+                    trailing: selected
+                        ? Icon(
+                            PhosphorIconsDuotone.check,
+                            color: p.accentText,
+                            size: 20,
+                          )
+                        : null,
+                    onTap: () {
+                      Navigator.pop(context);
+                      setState(() => _viewIndex = i);
+                    },
+                  );
+                },
               ),
-              Flexible(
-                child: ListView.builder(
-                  shrinkWrap: true,
-                  itemCount: _history.length,
-                  itemBuilder: (context, i) {
-                    final e = _history[i];
-                    return ListTile(
-                      dense: true,
-                      leading: Icon(
-                        i == _viewIndex
-                            ? PhosphorIconsDuotone.fileText
-                            : PhosphorIconsDuotone.fileText,
-                        size: 20,
-                        color: i == _viewIndex
-                            ? cs.primary
-                            : cs.onSurfaceVariant,
-                      ),
-                      title: Text(e.timeLabel,
-                          style: AppTheme.subhead(cs.onSurface)),
-                      subtitle: Text(
-                        e.preview,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: AppTheme.captionSm(cs.onSurfaceVariant),
-                      ),
-                      trailing: i == _viewIndex
-                          ? Icon(PhosphorIconsDuotone.check,
-                              color: cs.primary, size: 20)
-                          : null,
-                      onTap: () {
-                        Navigator.pop(context);
-                        setState(() => _viewIndex = i);
-                      },
-                    );
-                  },
-                ),
-              ),
-              const SizedBox(height: 8),
-            ],
-          ),
-        );
-      },
+            ),
+            const SizedBox(height: 8),
+          ],
+        ),
+      ),
     );
   }
 }

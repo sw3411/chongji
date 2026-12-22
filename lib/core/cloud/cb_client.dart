@@ -33,6 +33,10 @@ class CbException implements Exception {
   /// 需要图形验证码（发短信触发风控时）。
   bool get captchaRequired => code == 'captcha_required';
 
+  /// 云环境到期/欠费被隔离（402 ENV_ISOLATED）：整站不可用，
+  /// **不是**登录态问题——UI 不能提示「请重新登录」。
+  bool get envIsolated => code == CbClient.envIsolatedCode;
+
   @override
   String toString() => message;
 }
@@ -123,6 +127,15 @@ class CbClient {
   String? _refreshToken;
   DateTime _expiry = DateTime.fromMillisecondsSinceEpoch(0);
   String? _sub; // 用户唯一 ID
+
+  /// 最近一次请求是否撞上「环境被隔离」（402 ENV_ISOLATED）。
+  /// 用于区分「token 真过期」和「整个云环境不可用」——后者提示重登毫无意义。
+  bool _envIsolated = false;
+
+  static const envIsolatedCode = 'env_isolated';
+  static const _envIsolatedMsg =
+      '云服务环境已到期/欠费被隔离，暂时无法登录与同步。'
+      '请到腾讯云开发控制台为该环境续费，恢复后重试；本机数据不受影响。';
 
   /// 冷启动「恢复上次会话」的 Future（幂等缓存）。
   /// 必须在任何会发请求的入口前完成，否则恢复还没跑完就先匿名登录、
@@ -327,6 +340,8 @@ class CbClient {
     if (DateTime.now().isBefore(_expiry)) return _accessToken!;
     final ok = await _refresh();
     if (!ok) {
+      // 环境隔离导致的续期失败：如实报环境问题，别误导用户重登。
+      if (_envIsolated) _throwEnvIsolated();
       onSessionExpired?.call();
       throw CbException('登录已过期，请重新登录');
     }
@@ -345,13 +360,27 @@ class CbClient {
         },
         body: jsonEncode({'grant_type': 'refresh_token', 'refresh_token': r}),
       );
+      if (_isIsolated(resp)) {
+        _envIsolated = true;
+        return false;
+      }
       if (resp.statusCode != 200) return false;
+      _envIsolated = false;
       _applyTokenResponse(jsonDecode(resp.body) as Map<String, dynamic>);
       await saveSession();
       return true;
     } catch (_) {
       return false;
     }
+  }
+
+  /// 402 / ENV_ISOLATED：环境到期或欠费（见 CloudBase 错误码文档）。
+  static bool _isIsolated(http.Response resp) =>
+      resp.statusCode == 402 || resp.body.contains('ENV_ISOLATED');
+
+  Never _throwEnvIsolated() {
+    _envIsolated = true;
+    throw CbException(_envIsolatedMsg, code: envIsolatedCode);
   }
 
   Future<Map<String, dynamic>> _post(
@@ -406,6 +435,12 @@ class CbClient {
   }
 
   Map<String, dynamic> _decode(http.Response resp, {String? path}) {
+    // 402 环境隔离优先判定：它可能发生在任何接口（含登录）。
+    if (_isIsolated(resp)) _throwEnvIsolated();
+    if (resp.statusCode == 401) {
+      onSessionExpired?.call();
+      throw CbException('登录已过期，请重新登录', code: 'unauthorized');
+    }    if (_isIsolated(resp)) _throwEnvIsolated();
     if (resp.statusCode == 401) {
       onSessionExpired?.call();
       throw CbException('登录已过期，请重新登录', code: 'unauthorized');
@@ -492,6 +527,7 @@ class CbClient {
     );
     final uri = Uri.parse('${CloudBaseConfig.gateway}/v1/rdb/rest/$table?$q');
     final resp = await _hGet(uri, headers: {'Authorization': 'Bearer $token'});
+    if (_isIsolated(resp)) _throwEnvIsolated();
     if (resp.statusCode == 401) {
       onSessionExpired?.call();
       throw CbException('登录已过期，请重新登录', code: 'unauthorized');
@@ -532,6 +568,7 @@ class CbClient {
       },
       body: jsonEncode([_pgToDb(row)]),
     );
+    if (_isIsolated(resp)) _throwEnvIsolated();
     if (resp.statusCode == 401) {
       onSessionExpired?.call();
       throw CbException('登录已过期，请重新登录', code: 'unauthorized');
@@ -564,6 +601,7 @@ class CbClient {
       },
       body: jsonEncode(_pgToDb(fields)),
     );
+    if (_isIsolated(resp)) _throwEnvIsolated();
     if (resp.statusCode == 401) {
       onSessionExpired?.call();
       throw CbException('登录已过期，请重新登录', code: 'unauthorized');
@@ -596,6 +634,7 @@ class CbClient {
         'Prefer': 'count=exact',
       },
     );
+    if (_isIsolated(resp)) _throwEnvIsolated();
     if (resp.statusCode == 401) {
       onSessionExpired?.call();
       throw CbException('登录已过期，请重新登录', code: 'unauthorized');
@@ -622,6 +661,7 @@ class CbClient {
         'Prefer': 'count=exact',
       },
     );
+    if (_isIsolated(resp)) _throwEnvIsolated();
     if (resp.statusCode == 401) {
       onSessionExpired?.call();
       throw CbException('登录已过期，请重新登录', code: 'unauthorized');

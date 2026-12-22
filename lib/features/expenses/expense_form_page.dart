@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
-import 'package:phosphor_flutter/phosphor_flutter.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:phosphor_flutter/phosphor_flutter.dart';
 
 import '../../app/image_store.dart';
 import '../../app/providers.dart';
@@ -30,14 +30,13 @@ class _ExpenseFormPageState extends ConsumerState<ExpenseFormPage> {
   final _notesController = TextEditingController();
 
   ExpenseCategory _category = ExpenseCategory.food;
-  String? _petId; // null = 全体
+  String? _petId;
   DateTime _date = DateTime.now();
   List<String> _imagePaths = [];
   bool _loading = true;
-  /// 就诊关联（编辑时保留，保存原样带回——账本侧编辑不破坏联动）。
   String? _relatedRecordId;
-  String _snap = '';
-  int _snapImages = 0;
+  String _snapText = '';
+  String _snapState = '';
   bool _saving = false;
 
   bool get _isEdit => widget.existingId != null;
@@ -48,41 +47,32 @@ class _ExpenseFormPageState extends ConsumerState<ExpenseFormPage> {
     _load();
   }
 
-  static const _categoryIcons = <ExpenseCategory, IconData>{
-    ExpenseCategory.food: PhosphorIconsDuotone.bowlFood,
-    ExpenseCategory.treats: PhosphorIconsDuotone.cookie,
-    ExpenseCategory.medical: PhosphorIconsDuotone.hospital,
-    ExpenseCategory.grooming: PhosphorIconsDuotone.scissors,
-    ExpenseCategory.toys: PhosphorIconsDuotone.puzzlePiece,
-    ExpenseCategory.supplies: PhosphorIconsDuotone.bag,
-    ExpenseCategory.insurance: PhosphorIconsDuotone.shieldCheck,
-    ExpenseCategory.other: PhosphorIconsDuotone.dotsThree,
-  };
-  static IconData _categoryIcon(ExpenseCategory c) =>
-      _categoryIcons[c] ?? PhosphorIconsDuotone.coins;
+  String _textSnap() => FormExitGuard.snapshot(
+        [_titleController, _amountController, _notesController],
+      );
+
+  String _stateSnap() =>
+      '${_category.name}|$_petId|${_date.year}-${_date.month}-${_date.day}|${_imagePaths.join('\u0000')}';
 
   Future<void> _load() async {
     if (widget.existingId != null) {
-      final e =
-          await ref.read(expenseRepoProvider).getById(widget.existingId!);
+      final e = await ref.read(expenseRepoProvider).getById(widget.existingId!);
       if (e != null && mounted) {
         _category = e.category;
         _petId = e.petId;
         _date = e.date;
-        _imagePaths = e.imagePaths;
+        _imagePaths = [...e.imagePaths];
         _titleController.text = e.title;
         _amountController.text = Money.toDecimalString(e.amount);
         _notesController.text = e.notes ?? '';
         _relatedRecordId = e.relatedRecordId;
       }
     } else {
-      // 新建默认当前宠物。
       _petId = ref.read(currentPetProvider)?.id;
     }
     if (mounted) {
-      _snap = FormExitGuard.snapshot(
-          [_titleController, _amountController, _notesController]);
-      _snapImages = _imagePaths.length;
+      _snapText = _textSnap();
+      _snapState = _stateSnap();
       setState(() => _loading = false);
     }
   }
@@ -96,12 +86,24 @@ class _ExpenseFormPageState extends ConsumerState<ExpenseFormPage> {
   }
 
   Future<void> _pickImages() async {
-    final paths = await ImageStore.pickFromGallery(maxCount: 3);
-    if (paths.isNotEmpty) setState(() => _imagePaths.addAll(paths));
+    final paths =
+        await ImageStore.pickFromGallery(maxCount: 3 - _imagePaths.length);
+    if (paths.isNotEmpty && mounted) {
+      setState(() => _imagePaths.addAll(paths));
+    }
+  }
+
+  Future<void> _pickCamera() async {
+    final path = await ImageStore.pickFromCamera();
+    if (path != null && mounted) {
+      setState(() => _imagePaths.add(path));
+    }
   }
 
   Future<void> _save() async {
-    if (!_formKey.currentState!.validate()) return;    if (!await ensureWritable(ref, context, _petId)) return;
+    if (_saving) return;
+    if (!_formKey.currentState!.validate()) return;
+    if (!await ensureWritable(ref, context, _petId)) return;
     if (!mounted) return;
 
     final amount = Money.parse(_amountController.text);
@@ -111,21 +113,23 @@ class _ExpenseFormPageState extends ConsumerState<ExpenseFormPage> {
     }
     setState(() => _saving = true);
     try {
-      await ref.read(expenseRepoProvider).upsert(Expense(
-            id: widget.existingId ?? '',
-            petId: _petId,
-            category: _category,
-            title: _titleController.text.trim(),
-            amount: amount,
-            date: DateTime(_date.year, _date.month, _date.day),
-            notes: _notesController.text.trim().isEmpty
-                ? null
-                : _notesController.text.trim(),
-            imagePaths: _imagePaths,
-            relatedRecordId: _relatedRecordId,
-            createdAt: DateTime.now(),
-            updatedAt: DateTime.now(),
-          ));
+      await ref.read(expenseRepoProvider).upsert(
+            Expense(
+              id: widget.existingId ?? '',
+              petId: _petId,
+              category: _category,
+              title: _titleController.text.trim(),
+              amount: amount,
+              date: DateTime(_date.year, _date.month, _date.day),
+              notes: _notesController.text.trim().isEmpty
+                  ? null
+                  : _notesController.text.trim(),
+              imagePaths: _imagePaths,
+              relatedRecordId: _relatedRecordId,
+              createdAt: DateTime.now(),
+              updatedAt: DateTime.now(),
+            ),
+          );
       autoPushIfNeeded(ref, _petId);
       if (mounted) {
         HapticFeedback.mediumImpact();
@@ -137,29 +141,20 @@ class _ExpenseFormPageState extends ConsumerState<ExpenseFormPage> {
     }
   }
 
-  Future<void> _delete() async {    if (!await ensureWritable(ref, context, _petId)) return;
+  Future<void> _delete() async {
+    if (!await ensureWritable(ref, context, _petId)) return;
     if (!mounted) return;
 
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('删除这笔消费？'),
-        content: const Text('删除后不可恢复。'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: AppTheme.warnRed),
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('删除'),
-          ),
-        ],
-      ),
+    final confirmed = await showConfirmDialog(
+      context,
+      title: '删除这笔消费？',
+      content: '删除后不可恢复。',
+      confirmLabel: '删除',
+      destructive: true,
     );
     if (confirmed != true) return;
     await ref.read(expenseRepoProvider).delete(widget.existingId!);
+    autoPushIfNeeded(ref, _petId);
     if (mounted) {
       showAutoToast(context, '已删除');
       context.pop();
@@ -168,220 +163,178 @@ class _ExpenseFormPageState extends ConsumerState<ExpenseFormPage> {
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
+    final p = context.palette;
     if (_loading) return Scaffold(body: loadingView);
     final pets = ref.watch(petsProvider).valueOrNull ?? const <Pet>[];
 
     return FormExitGuard(
-      dirty: () =>
-          FormExitGuard.snapshot(
-              [_titleController, _amountController, _notesController]) !=
-              _snap ||
-          _imagePaths.length != _snapImages,
+      dirty: () => _textSnap() != _snapText || _stateSnap() != _snapState,
       child: Scaffold(
-      appBar: AppBar(
-        title: Text(_isEdit ? '编辑消费' : '记一笔消费'),
-        // 分类身份芯片：随选中分类联动（与健康表单同语言）。
-        leading: Padding(
-          padding: const EdgeInsets.only(left: 14),
-          child: Center(
-            child: Container(
-              width: 32,
-              height: 32,
-              decoration: BoxDecoration(
-                color: Theme.of(context).colorScheme.primary
-                    .withValues(alpha: 0.10),
-                shape: BoxShape.circle,
+        appBar: AppBar(
+          title: Row(
+            children: [
+              Container(
+                width: 30,
+                height: 30,
+                decoration: BoxDecoration(
+                  color: expenseCategoryColor(_category).withValues(alpha: 0.14),
+                  shape: BoxShape.circle,
+                ),
+                child: Icon(
+                  expenseCategoryIcon(_category),
+                  size: 16,
+                  color: expenseCategoryColor(_category),
+                ),
               ),
-              child: Icon(
-                _categoryIcon(_category),
-                size: 16,
-                color: Theme.of(context).colorScheme.primary,
-              ),
-            ),
+              const SizedBox(width: 10),
+              Text(_isEdit ? '编辑消费' : '记一笔消费'),
+            ],
           ),
+          actions: [
+            if (_isEdit)
+              IconButton(
+                icon: Icon(
+                  PhosphorIconsDuotone.trashSimple,
+                  color: p.danger,
+                ),
+                tooltip: '删除消费',
+                onPressed: () {
+                  HapticFeedback.heavyImpact();
+                  _delete();
+                },
+              ),
+          ],
         ),
-        leadingWidth: 52,
-        actions: [
-          if (_isEdit)
-            IconButton(
-              icon: const Icon(PhosphorIconsDuotone.trashSimple),
-              tooltip: '删除消费',
-              onPressed: () {
-                HapticFeedback.heavyImpact();
-                _delete();
-              },
-            ),
-        ],
-      ),
-      bottomNavigationBar: FormSaveBar(
-        loading: _saving,
-        onPressed: _saving ? null : _save,
-      ),
-      body: Form(
-        key: _formKey,
-        child: ListView(
-          padding: const EdgeInsets.all(16),
-          children: [
-            FormSection(
-              label: '分类',
-              subtitle: '分对类，年度账单和 AI 建议才准',
-              child: Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: ExpenseCategory.values
-                    .map((c) => SelectChip(
+        bottomNavigationBar: FormSaveBar(
+          loading: _saving,
+          onPressed: _saving ? null : _save,
+        ),
+        body: Form(
+          key: _formKey,
+          child: ListView(
+            padding: const EdgeInsets.all(16),
+            children: [
+              FormSection(
+                label: '分类',
+                subtitle: '分对类，年度账单和 AI 建议才准',
+                child: Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: ExpenseCategory.values
+                      .map(
+                        (c) => SelectChip(
                           c.label,
                           selected: _category == c,
                           color: expenseCategoryColor(c),
                           onSelected: (_) => setState(() => _category = c),
-                        ))
-                    .toList(),
+                        ),
+                      )
+                      .toList(),
+                ),
               ),
-            ),
-            const SizedBox(height: 12),
-            FormSection(
-              label: '事项与金额',
-              child: Column(
-                children: [
-                  TextFormField(
-                    controller: _titleController,
-                    textInputAction: TextInputAction.next,
-                    decoration: const InputDecoration(
-                      labelText: '事项',
-                      hintText: '如 狂犬疫苗 / 买猫粮',
-                    ),
-                    style: AppTheme.body(cs.onSurface),
-                    validator: (v) =>
-                        v == null || v.trim().isEmpty ? '请填写事项' : null,
-                  ),
-                  const SizedBox(height: 16),
-                  UnitInput(
-                    controller: _amountController,
-                    label: '金额',
-                    hint: '0.00',
-                    currencyPrefix: '¥',
-                    textInputAction: TextInputAction.next,
-                    style: AppTheme.bigNumber(cs.onSurface, size: 20),
-                    validator: (v) =>
-                        Money.parse(v ?? '') == null ? '请输入金额' : null,
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 12),
-            FormSection(
-              label: '归属与日期',
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      SelectChip(
-                        '全体',
-                        selected: _petId == null,
-                        color: cs.onSurfaceVariant,
-                        onSelected: (_) => setState(() => _petId = null),
+              const SizedBox(height: 12),
+              FormSection(
+                label: '事项与金额',
+                child: Column(
+                  children: [
+                    TextFormField(
+                      controller: _titleController,
+                      maxLength: 100,
+                      textInputAction: TextInputAction.next,
+                      decoration: const InputDecoration(
+                        labelText: '事项',
+                        hintText: '如 狂犬疫苗 / 买猫粮',
+                        counterText: '',
                       ),
-                      ...pets.map((p) => SelectChip(
-                            p.name,
-                            selected: p.id == _petId,
-                            onSelected: (_) => setState(() => _petId = p.id),
-                          )),
-                    ],
-                  ),
-                  const SizedBox(height: 16),
-                  FormDateField(
-                    label: '日期',
-                    value: _date,
-                    firstDate: DateTime(2000),
-                    lastDate: DateTime.now().add(const Duration(days: 1)),
-                    onChanged: (d) => setState(() => _date = d),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 12),
-            FormSection(
-              label: '备注与小票${_imagePaths.isEmpty ? '' : '（${_imagePaths.length}/3）'}',
-              child: Column(
-                children: [
-                  TextFormField(
-                    controller: _notesController,
-                    maxLines: 2,
-                    textInputAction: TextInputAction.newline,
-                    decoration: const InputDecoration(
-                      labelText: '备注（可选）',
+                      style: AppTheme.body(p.textPrimary),
+                      validator: (v) =>
+                          v == null || v.trim().isEmpty ? '请填写事项' : null,
                     ),
-                    style: AppTheme.body(cs.onSurface),
-                  ),
-                  if (_imagePaths.isNotEmpty) ...[
+                    const SizedBox(height: 16),
+                    UnitInput(
+                      controller: _amountController,
+                      label: '金额',
+                      hint: '0.00',
+                      currencyPrefix: '¥',
+                      textInputAction: TextInputAction.next,
+                      style: AppTheme.bigNumber(p.textPrimary, size: 20),
+                      validator: (v) =>
+                          Money.parse(v ?? '') == null ? '请输入金额' : null,
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 12),
+              FormSection(
+                label: '归属与日期',
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        SelectChip(
+                          '全体',
+                          selected: _petId == null,
+                          color: p.textSecondary,
+                          onSelected: (_) => setState(() => _petId = null),
+                        ),
+                        ...pets.map(
+                          (pet) => SelectChip(
+                            pet.name,
+                            selected: pet.id == _petId,
+                            onSelected: (_) => setState(() => _petId = pet.id),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 16),
+                    FormDateField(
+                      label: '日期',
+                      value: _date,
+                      firstDate: DateTime(2000),
+                      lastDate: DateTime.now().add(const Duration(days: 1)),
+                      onChanged: (d) => setState(() => _date = d),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 12),
+              FormSection(
+                label:
+                    '备注与小票${_imagePaths.isEmpty ? '' : '（${_imagePaths.length}/3）'}',
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    TextFormField(
+                      controller: _notesController,
+                      maxLength: 2000,
+                      maxLines: 2,
+                      textInputAction: TextInputAction.newline,
+                      decoration: const InputDecoration(
+                        labelText: '备注（可选）',
+                      ),
+                      style: AppTheme.body(p.textPrimary),
+                    ),
                     const SizedBox(height: 12),
-                    SizedBox(
-                      height: 76,
-                      child: ListView(
-                        scrollDirection: Axis.horizontal,
-                        children: [
-                          for (final path in _imagePaths)
-                            Padding(
-                              padding: const EdgeInsets.only(right: 8),
-                              child: Stack(
-                                children: [
-                                  LocalImage(path, size: 70, borderRadius: 10),
-                                  Positioned(
-                                    right: 0,
-                                    top: 0,
-                                    child: GestureDetector(
-                                      onTap: () => setState(
-                                          () => _imagePaths.remove(path)),
-                                      child: Container(
-                                        width: 20,
-                                        height: 20,
-                                        decoration: const BoxDecoration(
-                                          color: Colors.black54,
-                                          shape: BoxShape.circle,
-                                        ),
-                                        child: const Icon(PhosphorIconsDuotone.x,
-                                            size: 16, color: Colors.white),
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                        ],
-                      ),
+                    PhotoPickerStrip(
+                      paths: _imagePaths,
+                      maxCount: 3,
+                      itemSize: 72,
+                      onPickGallery: _pickImages,
+                      onPickCamera: _pickCamera,
+                      onRemove: (path) =>
+                          setState(() => _imagePaths.remove(path)),
                     ),
-                  ] else
-                    Align(
-                      alignment: Alignment.centerLeft,
-                      child: TextButton.icon(
-                        onPressed: _pickImages,
-                        icon: const Icon(PhosphorIconsDuotone.receipt,
-                            size: 20),
-                        label: const Text('附小票/账单照片'),
-                      ),
-                    ),
-                  if (_imagePaths.isNotEmpty && _imagePaths.length < 3)
-                    Align(
-                      alignment: Alignment.centerLeft,
-                      child: TextButton.icon(
-                        onPressed: _pickImages,
-                        icon: const Icon(PhosphorIconsDuotone.plusCircle,
-                            size: 20),
-                        label: const Text('再加一张'),
-                      ),
-                    ),
-                ],
+                  ],
+                ),
               ),
-            ),
-            const SizedBox(height: 12),
-          ],
+              const SizedBox(height: 12),
+            ],
+          ),
         ),
       ),
-    ),
     );
   }
 }

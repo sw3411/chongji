@@ -158,6 +158,84 @@ class HealthCalculator {
     }
     return null;
   }
+
+  /// 体重状态评估：优先对比 [pet.targetWeight]，无目标体重时对比品种参考区间。
+  static WeightStatus? weightStatus(
+    Pet pet,
+    List<HealthRecord> records, {
+    DateTime? now,
+  }) {
+    final latest = latestWeight(records)?.value;
+    if (latest == null) return null;
+
+    final target = pet.targetWeight;
+    if (target != null && target > 0) {
+      final diff = latest - target;
+      if (diff.abs() <= math.max(0.1, target * 0.03)) {
+        return WeightStatus(
+          label: '已接近目标 ${target.toStringAsFixed(1)}kg',
+          tone: WeightStatusTone.ok,
+        );
+      }
+      if (diff > 0) {
+        return WeightStatus(
+          label:
+              '距目标 ${target.toStringAsFixed(1)}kg 偏高 ${diff.toStringAsFixed(1)}kg',
+          tone: WeightStatusTone.warn,
+        );
+      }
+      return WeightStatus(
+        label:
+            '距目标 ${target.toStringAsFixed(1)}kg 偏低 ${(-diff).toStringAsFixed(1)}kg',
+        tone: WeightStatusTone.info,
+      );
+    }
+
+    final breed = findBreed(pet.breed, pet.species);
+    if (breed == null) return null;
+    if (pet.birthday != null && ageInMonths(pet.birthday, now: now) < 12) {
+      return WeightStatus(
+        label: '成长期 · 成年参考 ${breed.rangeLabel}',
+        tone: WeightStatusTone.info,
+      );
+    }
+    if (latest < breed.minKg) {
+      return WeightStatus(
+        label: '低于品种参考区间（${breed.rangeLabel}）',
+        tone: WeightStatusTone.info,
+      );
+    }
+    if (latest > breed.maxKg) {
+      return WeightStatus(
+        label: '高于品种参考区间（${breed.rangeLabel}）',
+        tone: WeightStatusTone.warn,
+      );
+    }
+    return WeightStatus(
+      label: '位于品种参考区间（${breed.rangeLabel}）',
+      tone: WeightStatusTone.ok,
+    );
+  }
+
+  /// 已相伴天数（优先到家日期，其次生日；未满 1 天或缺失返回 null）。
+  static int? companionDays(Pet pet, {DateTime? now}) {
+    final base = pet.adoptionDate ?? pet.birthday;
+    if (base == null) return null;
+    final n = now ?? DateTime.now();
+    final today = DateTime(n.year, n.month, n.day);
+    final start = DateTime(base.year, base.month, base.day);
+    final days = today.difference(start).inDays;
+    return days >= 1 ? days : null;
+  }
+}
+
+enum WeightStatusTone { ok, warn, info }
+
+class WeightStatus {
+  const WeightStatus({required this.label, required this.tone});
+
+  final String label;
+  final WeightStatusTone tone;
 }
 
 /// 首页到期项视图模型。

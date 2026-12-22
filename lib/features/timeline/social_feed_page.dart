@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:phosphor_flutter/phosphor_flutter.dart';
@@ -11,8 +13,8 @@ import '../../core/cloud/cb_client.dart';
 import '../../core/cloud/cb_social.dart';
 import '../../shared/widgets/common.dart';
 
-/// 社交动态页：三档 feed（好友/全网）+ 点赞评论。
-/// 家庭时刻仍走原时间线页（E2E）；本页只展示社交层（朋友/全网公开）。
+/// 社交动态页：好友/全网双频道 + 分页无限加载 + 点赞评论。
+/// 家庭时刻仍走时间线页（E2E）；本页展示社交层（朋友/全网公开）。
 class SocialFeedPage extends ConsumerStatefulWidget {
   const SocialFeedPage({super.key, this.ownerSub, this.ownerName});
 
@@ -25,13 +27,47 @@ class SocialFeedPage extends ConsumerStatefulWidget {
 }
 
 class _SocialFeedPageState extends ConsumerState<SocialFeedPage> {
+  static const _pageSize = 20;
+
+  final _scrollCtl = ScrollController();
   int _tab = 0; // 0=好友 1=全网
   List<Map<String, dynamic>>? _feed;
   bool _loading = false;
+  bool _loadingMore = false;
+  bool _hasMore = true;
+  int _offset = 0;
   String? _error;
-  int _pendingCount = 0; // 待处理好友申请数（徽标）
+
+  /// 错误是否源于「未登录」——决定是否追加「手机号登录后即可使用」引导。
+  /// 服务端故障（如环境到期隔离）不该把锅甩给登录态。
+  bool _errorNeedsLogin = false;
+  int _pendingCount = 0;
 
   CbSocial get _social => CbSocial(ref.read(cbClientProvider));
+  bool get _isProfile => widget.ownerSub != null;
+
+  @override
+  void initState() {
+    super.initState();
+    _scrollCtl.addListener(_onScroll);
+    _load();
+  }
+
+  @override
+  void dispose() {
+    _scrollCtl
+      ..removeListener(_onScroll)
+      ..dispose();
+    super.dispose();
+  }
+
+  void _onScroll() {
+    if (!_scrollCtl.hasClients) return;
+    final pos = _scrollCtl.position;
+    if (pos.pixels >= pos.maxScrollExtent - 280) {
+      _loadMore();
+    }
+  }
 
   Future<void> _loadPending() async {
     try {
@@ -40,192 +76,251 @@ class _SocialFeedPageState extends ConsumerState<SocialFeedPage> {
     } catch (_) {}
   }
 
-  @override
-  void initState() {
-    super.initState();
-    _load();
+  Future<List<Map<String, dynamic>>> _fetchPage(int offset) {
+    if (_isProfile) {
+      return _social.momentsOf(
+        widget.ownerSub!,
+        limit: _pageSize,
+        offset: offset,
+      );
+    }
+    return _social.feed(
+      _tab == 0 ? 'friends' : 'public',
+      limit: _pageSize,
+      offset: offset,
+    );
   }
 
   Future<void> _load() async {
     setState(() {
       _loading = true;
+      _loadingMore = false;
       _error = null;
+      _offset = 0;
+      _hasMore = true;
     });
-    // 顺带拉好友申请数（徽标显示）。
-    unawaited(_loadPending());
+    if (!_isProfile) unawaited(_loadPending());
     try {
-      final rows = _isProfile
-          ? await _social.momentsOf(widget.ownerSub!)
-          : await _social.feed(_tab == 0 ? 'friends' : 'public');
-      if (mounted) setState(() => _feed = rows);
+      final rows = await _fetchPage(0);
+      if (!mounted) return;
+      setState(() {
+        _feed = rows;
+        _offset = rows.length;
+        _hasMore = rows.length >= _pageSize;
+      });
     } catch (e) {
       if (mounted) {
-        setState(() => _error = e is CbException ? e.message : '加载失败，请先登录');
+        final cbErr = e is CbException ? e : null;
+        setState(() {
+          _error = cbErr?.message ?? '加载失败，请检查网络后重试';
+          _errorNeedsLogin =
+              cbErr != null && (cbErr.code == 'unauthorized' || cbErr.code == null && cbErr.message.contains('未登录'));
+        });
       }
     } finally {
       if (mounted) setState(() => _loading = false);
     }
   }
 
-  bool get _isProfile => widget.ownerSub != null;
+  Future<void> _loadMore() async {
+    if (_loading || _loadingMore || !_hasMore || _error != null) return;
+    final current = _feed;
+    if (current == null || current.isEmpty) return;
+    setState(() => _loadingMore = true);
+    try {
+      final next = await _fetchPage(_offset);
+      if (!mounted) return;
+      final seen = {for (final r in current) r['id']};
+      final appended = [
+        for (final r in next)
+          if (seen.add(r['id'])) r,
+      ];
+      setState(() {
+        _feed = [...current, ...appended];
+        _offset += next.length;
+        _hasMore = next.length >= _pageSize;
+      });
+    } catch (_) {
+      // 翻页失败静默保底，用户可继续下拉刷新或滚到底重试。
+    } finally {
+      if (mounted) setState(() => _loadingMore = false);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
+    final p = context.palette;
+
     if (_isProfile) {
-      // 好友主页：单列表（TA 的全部公开动态）。
-      return Scaffold(
-        appBar: AppBar(title: Text(widget.ownerName ?? 'TA 的动态')),
-        body: _error != null
-            ? EmptyView(
-                icon: PhosphorIconsDuotone.wifiSlash,
-                title: '暂时看不了',
-                subtitle: '$_error',
-                action: FilledButton(
-                  onPressed: () => _load(),
-                  child: const Text('重试'),
-                ),
-              )
-            : RefreshIndicator.adaptive(
-                onRefresh: _load,
-                child: _loading && _feed == null
-                    ? const Center(child: CircularProgressIndicator())
-                    : (_feed?.isEmpty ?? true)
-                    ? ListView(
-                        children: const [
-                          SizedBox(height: 120),
-                          EmptyView(
-                            icon: PhosphorIconsDuotone.cat,
-                            title: 'TA 还没有公开动态',
-                          ),
-                        ],
-                      )
-                    : ListView.builder(
-                        padding: const EdgeInsets.all(16),
-                        itemCount: _feed!.length,
-                        itemBuilder: (_, i) =>
-                            _MomentCard(row: _feed![i], onChanged: _load),
-                      ),
-              ),
+      return PageScaffold(
+        title: widget.ownerName ?? 'TA 的动态',
+        showBack: true,
+        body: _buildFeedBody(p),
       );
     }
-    return DefaultTabController(
-      length: 2,
-      child: Scaffold(
-        appBar: AppBar(
-          title: const Text('动态圈'),
-          actions: [
-            // 互动通知：被赞/被评。
+
+    return PageScaffold(
+      title: '动态圈',
+      showBack: true,
+      actions: [
+        IconButton(
+          tooltip: '互动通知',
+          icon: const Icon(PhosphorIconsDuotone.bell),
+          onPressed: () => context.push('/social/interactions'),
+        ),
+        Stack(
+          alignment: Alignment.center,
+          children: [
             IconButton(
-              tooltip: '互动通知',
-              icon: const Icon(PhosphorIconsDuotone.bell),
-              onPressed: () => context.push('/social/interactions'),
+              tooltip: '好友',
+              icon: const Icon(PhosphorIconsDuotone.usersThree),
+              onPressed: () async {
+                await context.push('/social/friends');
+                _loadPending();
+              },
             ),
-            // 好友入口：有待处理申请时带数字徽标。
-            Stack(
-              alignment: Alignment.center,
-              children: [
-                IconButton(
-                  tooltip: '好友',
-                  icon: const Icon(PhosphorIconsDuotone.usersThree),
-                  onPressed: () async {
-                    await context.push('/social/friends');
-                    _loadPending(); // 从好友页返回后刷新徽标
-                  },
-                ),
-                if (_pendingCount > 0)
-                  Positioned(
-                    top: 6,
-                    right: 6,
-                    child: Container(
-                      padding: const EdgeInsets.all(3.5),
-                      decoration: const BoxDecoration(
-                        color: Color(0xFFE25B55),
-                        shape: BoxShape.circle,
-                      ),
-                      constraints: const BoxConstraints(
-                        minWidth: 16,
-                        minHeight: 16,
-                      ),
-                      child: Text(
-                        '$_pendingCount',
-                        textAlign: TextAlign.center,
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 9.5,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
+            if (_pendingCount > 0)
+              Positioned(
+                top: 6,
+                right: 6,
+                child: Container(
+                  padding: const EdgeInsets.all(3.5),
+                  decoration: BoxDecoration(
+                    color: p.danger,
+                    shape: BoxShape.circle,
+                  ),
+                  constraints: const BoxConstraints(
+                    minWidth: 16,
+                    minHeight: 16,
+                  ),
+                  child: Text(
+                    '$_pendingCount',
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 9.5,
+                      fontWeight: FontWeight.w700,
                     ),
                   ),
-              ],
-            ),
-          ],
-          bottom: TabBar(
-            onTap: (i) {
-              _tab = i;
-              _load();
-            },
-            tabs: const [
-              Tab(text: '好友'),
-              Tab(text: '全网'),
-            ],
-          ),
-        ),
-        body: _error != null
-            ? EmptyView(
-                icon: PhosphorIconsDuotone.wifiSlash,
-                title: '暂时看不了动态',
-                subtitle: '$_error\n手机号登录后即可使用社交功能',
-                action: FilledButton(
-                  onPressed: () => _load(),
-                  child: const Text('重试'),
                 ),
-              )
-            : RefreshIndicator.adaptive(
-                onRefresh: _load,
-                child: _loading && _feed == null
-                    ? const Center(child: CircularProgressIndicator())
-                    : (_feed?.isEmpty ?? true)
-                    ? ListView(
-                        children: [
-                          const SizedBox(height: 120),
-                          EmptyView(
-                            icon: PhosphorIconsDuotone.cat,
-                            title: '还没有动态',
-                            subtitle: _tab == 0
-                                ? '发一条「朋友」或「全网」可见的时刻\n或先加几个好友'
-                                : '发一条「全网公开」的时刻\n就会出现在这里',
-                            action: _tab == 0
-                                ? OutlinedButton(
-                                    onPressed: () async {
-                                      await context.push('/social/friends');
-                                      _loadPending();
-                                      _load();
-                                    },
-                                    child: const Text('去加好友'),
-                                  )
-                                : null,
-                          ),
-                        ],
-                      )
-                    : ListView.builder(
-                        padding: const EdgeInsets.all(16),
-                        itemCount: _feed!.length,
-                        itemBuilder: (_, i) =>
-                            _MomentCard(row: _feed![i], onChanged: _load),
-                      ),
               ),
-        floatingActionButton: FloatingActionButton.extended(
-          onPressed: () => context.push('/moment/new'),
-          icon: const Icon(PhosphorIconsDuotone.plus),
-          label: const Text('发动态'),
+          ],
         ),
+      ],
+      floatingActionButton: FloatingActionButton.extended(
+        onPressed: () => context.push('/moment/new'),
+        icon: const Icon(PhosphorIconsDuotone.plus),
+        label: const Text('发动态'),
       ),
+      body: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+            child: AppSegmentedControl<int>(
+              expand: true,
+              value: _tab,
+              items: const [
+                (value: 0, label: '好友', icon: PhosphorIconsDuotone.usersThree),
+                (value: 1, label: '全网', icon: PhosphorIconsDuotone.globeHemisphereEast),
+              ],
+              onChanged: (i) {
+                setState(() {
+                  _tab = i;
+                  _feed = null;
+                });
+                _load();
+              },
+            ),
+          ),
+          Expanded(child: _buildFeedBody(p)),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildFeedBody(ChongjiPalette p) {
+    if (_error != null) {
+      return EmptyView(
+        icon: PhosphorIconsDuotone.wifiSlash,
+        title: _isProfile ? '暂时看不了' : '暂时看不了动态',
+        subtitle: _isProfile || !_errorNeedsLogin
+            ? '$_error'
+            : '$_error\n手机号登录后即可使用社交功能',
+        action: FilledButton(
+          onPressed: _load,
+          child: const Text('重试'),
+        ),
+      );
+    }
+
+    return RefreshIndicator.adaptive(
+      onRefresh: _load,
+      child: _loading && _feed == null
+          ? const Center(child: CircularProgressIndicator())
+          : (_feed?.isEmpty ?? true)
+              ? ListView(
+                  children: [
+                    const SizedBox(height: 110),
+                    EmptyView(
+                      icon: PhosphorIconsDuotone.cat,
+                      title: _isProfile ? 'TA 还没有公开动态' : '还没有动态',
+                      subtitle: _isProfile
+                          ? null
+                          : (_tab == 0
+                              ? '发一条「朋友」或「全网」可见的时刻\n或先加几个好友'
+                              : '发一条「全网公开」的时刻\n就会出现在这里'),
+                      action: !_isProfile && _tab == 0
+                          ? OutlinedButton(
+                              onPressed: () async {
+                                await context.push('/social/friends');
+                                _loadPending();
+                                _load();
+                              },
+                              child: const Text('去加好友'),
+                            )
+                          : null,
+                    ),
+                  ],
+                )
+              : ListView.builder(
+                  controller: _scrollCtl,
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 92),
+                  itemCount: _feed!.length + 1,
+                  itemBuilder: (_, i) {
+                    if (i == _feed!.length) {
+                      if (_loadingMore) {
+                        return const Padding(
+                          padding: EdgeInsets.symmetric(vertical: 16),
+                          child: Center(
+                            child: SizedBox(
+                              width: 22,
+                              height: 22,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            ),
+                          ),
+                        );
+                      }
+                      if (!_hasMore) {
+                        return Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 14),
+                          child: Center(
+                            child: Text(
+                              '已显示全部动态',
+                              style: AppTheme.captionSm(p.textTertiary),
+                            ),
+                          ),
+                        );
+                      }
+                      return const SizedBox(height: 16);
+                    }
+                    return _MomentCard(row: _feed![i], onChanged: _load);
+                  },
+                ),
     );
   }
 }
 
-/// 单条动态卡：作者/宠物名/正文/点赞/评论。
+/// 单条动态卡：作者/宠物名/正文/图片/点赞/评论。
 class _MomentCard extends ConsumerStatefulWidget {
   const _MomentCard({required this.row, required this.onChanged});
 
@@ -239,13 +334,14 @@ class _MomentCard extends ConsumerStatefulWidget {
 class _MomentCardState extends ConsumerState<_MomentCard> {
   late int _likeCount;
   late int _commentCount;
-  bool? _liked; // null=未查询
-  bool _expanded = false; // 评论区展开
+  bool? _liked;
+  bool _expanded = false;
   bool _busy = false;
   List<Map<String, dynamic>>? _comments;
   final _commentCtl = TextEditingController();
 
-  List<String>? _imagesB64; // 懒加载的动态图（base64）
+  /// 预先在拉取时完成 base64 解码，避免 build 期间重复解码阻塞 UI 线程。
+  List<Uint8List>? _imageBytes;
 
   @override
   void initState() {
@@ -255,15 +351,17 @@ class _MomentCardState extends ConsumerState<_MomentCard> {
     _loadImages();
   }
 
-  /// 以列表行数据为准同步计数（点赞/评论数由 feed 拉回）。
+  @override
+  void dispose() {
+    _commentCtl.dispose();
+    super.dispose();
+  }
+
   void _syncRowCounters() {
     _likeCount = (widget.row['likeCount'] as num?)?.toInt() ?? 0;
     _commentCount = (widget.row['commentCount'] as num?)?.toInt() ?? 0;
   }
 
-  /// 列表刷新后 ListView 会复用 State：行数据变了要同步。
-  /// 换了另一条动态（id 变化）则把本卡的所有异步状态清空重拉，
-  /// 否则会显示上一条动态的点赞态/评论/图片。
   @override
   void didUpdateWidget(covariant _MomentCard oldWidget) {
     super.didUpdateWidget(oldWidget);
@@ -271,7 +369,7 @@ class _MomentCardState extends ConsumerState<_MomentCard> {
       _liked = null;
       _comments = null;
       _expanded = false;
-      _imagesB64 = null;
+      _imageBytes = null;
       _syncRowCounters();
       _checkLiked();
       _loadImages();
@@ -282,21 +380,30 @@ class _MomentCardState extends ConsumerState<_MomentCard> {
   }
 
   Future<void> _loadImages() async {
+    final targetId = widget.row['id'];
     try {
       final imgs = await CbSocial(
         ref.read(cbClientProvider),
-      ).imagesOf(widget.row['id'] as String);
-      if (mounted && imgs.isNotEmpty) setState(() => _imagesB64 = imgs);
+      ).imagesOf(targetId as String);
+      if (!mounted || widget.row['id'] != targetId || imgs.isEmpty) return;
+      final decoded = <Uint8List>[];
+      for (final b64 in imgs) {
+        try {
+          decoded.add(base64Decode(b64));
+        } catch (_) {}
+      }
+      if (mounted && decoded.isNotEmpty) {
+        setState(() => _imageBytes = decoded);
+      }
     } catch (_) {}
   }
 
-  /// 全屏大图预览：可双指缩放，左右翻页（base64 图片）。
-  void _openGallery(BuildContext context, List<String> urls, int initial) {
+  void _openGallery(BuildContext context, List<Uint8List> images, int initial) {
     Navigator.of(context).push(
       PageRouteBuilder(
         opaque: false,
         pageBuilder: (_, __, ___) =>
-            _GalleryViewer(urls: urls, initial: initial),
+            _GalleryViewer(images: images, initial: initial),
         transitionsBuilder: (_, anim, __, child) =>
             FadeTransition(opacity: anim, child: child),
       ),
@@ -315,12 +422,12 @@ class _MomentCardState extends ConsumerState<_MomentCard> {
   Future<void> _toggleLike() async {
     if (_busy) return;
     if (_liked == null) {
-      // 点赞态还没查回来：给个反馈，别让用户以为按钮坏了。
       showAutoToast(context, '正在加载，请稍候再试');
       return;
     }
     setState(() => _busy = true);
     try {
+      HapticFeedback.selectionClick();
       final liked = await CbSocial(
         ref.read(cbClientProvider),
       ).toggleLike(widget.row['id'] as String, _likeCount);
@@ -347,7 +454,6 @@ class _MomentCardState extends ConsumerState<_MomentCard> {
       if (mounted) {
         setState(() {
           _comments = list;
-          // 评论数用服务端实际行数校准（列表行里的 commentCount 可能是旧值）。
           _commentCount = list.length;
         });
       }
@@ -367,6 +473,7 @@ class _MomentCardState extends ConsumerState<_MomentCard> {
         ref.read(cbClientProvider),
       ).addComment(widget.row['id'] as String, text);
       _commentCtl.clear();
+      HapticFeedback.lightImpact();
       await _loadComments();
     } catch (e) {
       if (mounted) {
@@ -377,25 +484,13 @@ class _MomentCardState extends ConsumerState<_MomentCard> {
     }
   }
 
-  /// 删除自己的动态（二次确认 → 云端级联删除 → 刷新列表）。
   Future<void> _delete() async {
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('删除这条动态？'),
-        content: const Text('点赞和评论会一并删除。'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: Colors.red.shade700),
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('删除'),
-          ),
-        ],
-      ),
+    final ok = await showConfirmDialog(
+      context,
+      title: '删除这条动态？',
+      content: '点赞和评论会一并删除。',
+      confirmLabel: '删除',
+      destructive: true,
     );
     if (ok != true || !mounted) return;
     try {
@@ -418,6 +513,7 @@ class _MomentCardState extends ConsumerState<_MomentCard> {
     final timeText = created == null
         ? ''
         : '${created.month}/${created.day} ${created.hour.toString().padLeft(2, '0')}:${created.minute.toString().padLeft(2, '0')}';
+
     return Card(
       margin: const EdgeInsets.only(bottom: 14),
       child: Padding(
@@ -428,12 +524,12 @@ class _MomentCardState extends ConsumerState<_MomentCard> {
             Row(
               children: [
                 CircleAvatar(
-                  radius: 17,
-                  backgroundColor: AppTheme.green.withValues(alpha: 0.15),
+                  radius: 18,
+                  backgroundColor: p.accentSoft,
                   child: Icon(
                     PhosphorIconsDuotone.pawPrint,
                     size: 18,
-                    color: AppTheme.green,
+                    color: p.accentText,
                   ),
                 ),
                 const SizedBox(width: 10),
@@ -452,9 +548,7 @@ class _MomentCardState extends ConsumerState<_MomentCard> {
                       children: [
                         Text(
                           '${widget.row['ownerName']}',
-                          style: AppTheme.cardTitle(
-                            p.textPrimary,
-                          ).copyWith(decoration: TextDecoration.underline),
+                          style: AppTheme.cardTitle(p.textPrimary),
                         ),
                         if ('${widget.row['petName']}'.isNotEmpty)
                           Text(
@@ -486,27 +580,27 @@ class _MomentCardState extends ConsumerState<_MomentCard> {
                 style: AppTheme.subhead(p.textPrimary),
               ),
             ],
-            if (_imagesB64 != null && _imagesB64!.isNotEmpty) ...[
+            if (_imageBytes != null && _imageBytes!.isNotEmpty) ...[
               const SizedBox(height: 10),
               SizedBox(
                 height: 200,
                 child: ListView.separated(
                   scrollDirection: Axis.horizontal,
-                  itemCount: _imagesB64!.length,
+                  itemCount: _imageBytes!.length,
                   separatorBuilder: (_, __) => const SizedBox(width: 8),
                   itemBuilder: (_, i) => GestureDetector(
-                    onTap: () => _openGallery(context, _imagesB64!, i),
+                    onTap: () => _openGallery(context, _imageBytes!, i),
                     child: ClipRRect(
-                      borderRadius: BorderRadius.circular(10),
+                      borderRadius: BorderRadius.circular(12),
                       child: Image.memory(
-                        base64Decode(_imagesB64![i]),
+                        _imageBytes![i],
                         width: 200,
                         height: 200,
                         fit: BoxFit.cover,
                         errorBuilder: (_, __, ___) => Container(
                           width: 200,
                           height: 200,
-                          color: p.surface,
+                          color: p.surfaceAlt,
                           child: Icon(
                             PhosphorIconsDuotone.imageBroken,
                             size: 30,
@@ -522,7 +616,6 @@ class _MomentCardState extends ConsumerState<_MomentCard> {
             const SizedBox(height: 12),
             Row(
               children: [
-                // 点赞
                 InkWell(
                   onTap: _toggleLike,
                   borderRadius: BorderRadius.circular(14),
@@ -532,9 +625,7 @@ class _MomentCardState extends ConsumerState<_MomentCard> {
                       vertical: 5,
                     ),
                     decoration: BoxDecoration(
-                      color: (_liked == true)
-                          ? AppTheme.sakura.withValues(alpha: 0.15)
-                          : p.surface,
+                      color: (_liked == true) ? p.dangerSoft : p.surfaceAlt,
                       borderRadius: BorderRadius.circular(14),
                     ),
                     child: Row(
@@ -544,15 +635,13 @@ class _MomentCardState extends ConsumerState<_MomentCard> {
                               ? PhosphorIconsFill.heart
                               : PhosphorIconsDuotone.heart,
                           size: 17,
-                          color: _liked == true
-                              ? AppTheme.sakura
-                              : p.textTertiary,
+                          color: _liked == true ? p.danger : p.textSecondary,
                         ),
                         const SizedBox(width: 4),
                         Text(
                           '$_likeCount',
                           style: AppTheme.footnote(
-                            _liked == true ? AppTheme.sakura : p.textTertiary,
+                            _liked == true ? p.danger : p.textSecondary,
                           ),
                         ),
                       ],
@@ -560,7 +649,6 @@ class _MomentCardState extends ConsumerState<_MomentCard> {
                   ),
                 ),
                 const SizedBox(width: 10),
-                // 评论：点击展开/收起评论区（首次展开加载）。
                 InkWell(
                   onTap: () {
                     if (_expanded) {
@@ -577,7 +665,7 @@ class _MomentCardState extends ConsumerState<_MomentCard> {
                       vertical: 5,
                     ),
                     decoration: BoxDecoration(
-                      color: p.surface,
+                      color: p.surfaceAlt,
                       borderRadius: BorderRadius.circular(14),
                     ),
                     child: Row(
@@ -585,12 +673,12 @@ class _MomentCardState extends ConsumerState<_MomentCard> {
                         Icon(
                           PhosphorIconsDuotone.chatsCircle,
                           size: 17,
-                          color: p.textTertiary,
+                          color: p.textSecondary,
                         ),
                         const SizedBox(width: 4),
                         Text(
                           '$_commentCount',
-                          style: AppTheme.footnote(p.textTertiary),
+                          style: AppTheme.footnote(p.textSecondary),
                         ),
                       ],
                     ),
@@ -604,45 +692,36 @@ class _MomentCardState extends ConsumerState<_MomentCard> {
                       vertical: 3,
                     ),
                     decoration: BoxDecoration(
-                      color: AppTheme.gold.withValues(alpha: 0.13),
+                      color: p.goldSoft,
                       borderRadius: BorderRadius.circular(8),
                     ),
-                    child: Text(
-                      '全网',
-                      style: AppTheme.captionSm(AppTheme.goldText),
-                    ),
+                    child: Text('全网', style: AppTheme.captionSm(p.goldText)),
                   ),
               ],
             ),
-            // 评论区：点评论按钮展开；输入框置顶，评论列表在下。
             if (_expanded) ...[
-              const Divider(height: 22),
+              Divider(height: 22, color: p.divider),
               Row(
                 children: [
                   Icon(
                     PhosphorIconsDuotone.chatsCircle,
                     size: 14,
-                    color: p.textTertiary,
+                    color: p.textSecondary,
                   ),
                   const SizedBox(width: 4),
                   Text(
                     '评论 $_commentCount',
-                    style: AppTheme.footnote(
-                      p.textTertiary,
-                    ).copyWith(fontWeight: FontWeight.w600),
+                    style: AppTheme.footnote(p.textSecondary)
+                        .copyWith(fontWeight: FontWeight.w600),
                   ),
                   const Spacer(),
                   InkWell(
                     onTap: () => setState(() => _expanded = false),
-                    child: Text(
-                      '收起',
-                      style: AppTheme.captionSm(p.textTertiary),
-                    ),
+                    child: Text('收起', style: AppTheme.captionSm(p.textTertiary)),
                   ),
                 ],
               ),
               const SizedBox(height: 8),
-              // 输入框置顶——一眼看到在哪评论。
               Row(
                 children: [
                   Expanded(
@@ -654,12 +733,13 @@ class _MomentCardState extends ConsumerState<_MomentCard> {
                       decoration: InputDecoration(
                         isDense: true,
                         hintText: '说点什么…',
+                        counterText: '',
                         suffixIcon: IconButton(
                           onPressed: _busy ? null : _sendComment,
                           icon: Icon(
                             PhosphorIconsDuotone.paperPlaneTilt,
                             size: 18,
-                            color: AppTheme.green,
+                            color: p.accent,
                           ),
                         ),
                       ),
@@ -668,6 +748,7 @@ class _MomentCardState extends ConsumerState<_MomentCard> {
                   ),
                 ],
               ),
+              const SizedBox(height: 8),
               if (_comments == null)
                 const Padding(
                   padding: EdgeInsets.symmetric(vertical: 12),
@@ -687,7 +768,7 @@ class _MomentCardState extends ConsumerState<_MomentCard> {
                     style: AppTheme.footnote(p.textTertiary),
                   ),
                 ),
-              for (final c in _comments!)
+              for (final c in _comments ?? const [])
                 Padding(
                   padding: const EdgeInsets.only(bottom: 8),
                   child: Row(
@@ -695,9 +776,8 @@ class _MomentCardState extends ConsumerState<_MomentCard> {
                     children: [
                       Text(
                         '${c['authorName']}：',
-                        style: AppTheme.footnote(
-                          p.textSecondary,
-                        ).copyWith(fontWeight: FontWeight.w600),
+                        style: AppTheme.footnote(p.textSecondary)
+                            .copyWith(fontWeight: FontWeight.w600),
                       ),
                       Expanded(
                         child: Text(
@@ -716,11 +796,11 @@ class _MomentCardState extends ConsumerState<_MomentCard> {
   }
 }
 
-/// 全屏图片浏览器：黑底 + 双指缩放 + 左右翻页 + 点击退出。
+/// 全屏图片浏览器：黑底 + 双指缩放 + 左右翻页 + 点击关闭。
 class _GalleryViewer extends StatefulWidget {
-  const _GalleryViewer({required this.urls, this.initial = 0});
+  const _GalleryViewer({required this.images, this.initial = 0});
 
-  final List<String> urls;
+  final List<Uint8List> images;
   final int initial;
 
   @override
@@ -751,15 +831,15 @@ class _GalleryViewerState extends State<_GalleryViewer> {
         children: [
           PageView.builder(
             controller: _ctl,
-            itemCount: widget.urls.length,
+            itemCount: widget.images.length,
             itemBuilder: (_, i) => InteractiveViewer(
               maxScale: 5,
               child: Center(
                 child: Image.memory(
-                  base64Decode(widget.urls[i]),
+                  widget.images[i],
                   fit: BoxFit.contain,
                   errorBuilder: (_, __, ___) => const Icon(
-                    Icons.broken_image_outlined,
+                    PhosphorIconsDuotone.imageBroken,
                     color: Colors.white38,
                     size: 56,
                   ),
@@ -767,16 +847,19 @@ class _GalleryViewerState extends State<_GalleryViewer> {
               ),
             ),
           ),
-          // 关闭按钮 + 页码。
           Positioned(
             top: safe.top + 8,
             right: 12,
             child: IconButton(
-              icon: const Icon(Icons.close, color: Colors.white70, size: 28),
+              icon: const Icon(
+                PhosphorIconsDuotone.x,
+                color: Colors.white70,
+                size: 28,
+              ),
               onPressed: () => Navigator.of(context).pop(),
             ),
           ),
-          if (widget.urls.length > 1)
+          if (widget.images.length > 1)
             Positioned(
               bottom: safe.bottom + 16,
               left: 0,
@@ -785,7 +868,7 @@ class _GalleryViewerState extends State<_GalleryViewer> {
                 animation: _ctl,
                 builder: (_, __) => Text(
                   '${(_ctl.page?.round() ?? widget.initial) + 1} / '
-                  '${widget.urls.length}',
+                  '${widget.images.length}',
                   textAlign: TextAlign.center,
                   style: const TextStyle(color: Colors.white54, fontSize: 13),
                 ),

@@ -58,4 +58,37 @@ void main() {
   test('认不出返回 null', () {
     expect(QuickAddLocalParser.parse('今天天气不错', pets, now: n), isNull);
   });
+
+  test('parseMany 复合句拆分为多条草稿并继承首句日期与宠物名', () {
+    final list = QuickAddLocalParser.parseMany(
+      '昨天给豆豆称了体重5.2公斤，顺便买了180块狗粮；另外带它去公园玩',
+      pets,
+      now: n,
+    );
+    expect(list.length, 3);
+    expect(list[0].kind, QuickAddKind.health);
+    expect(list[0].healthType, HealthRecordType.weight);
+    expect(list[0].value, 5.2);
+    expect(list[0].petName, '豆豆');
+    expect(list[0].date, DateTime(2026, 9, 22));
+
+    expect(list[1].kind, QuickAddKind.expense);
+    expect(list[1].expenseCategory, ExpenseCategory.food);
+    expect(list[1].amountYuan, 180);
+    expect(list[1].petName, '豆豆');
+    expect(list[1].date, DateTime(2026, 9, 22));
+
+    expect(list[2].kind, QuickAddKind.moment);
+    expect(list[2].momentType, MomentType.outing);
+    expect(list[2].petName, '豆豆');
+    expect(list[2].date, DateTime(2026, 9, 22));
+
+    final edited = list[1].copyWith(
+      expenseCategory: ExpenseCategory.treats,
+      amountYuan: 168,
+    );
+    expect(edited.expenseCategory, ExpenseCategory.treats);
+    expect(edited.amountYuan, 168);
+    expect(edited.petName, '豆豆');
+  });
 }

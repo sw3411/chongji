@@ -369,4 +369,94 @@ group('weightStatus & companionDays', () {
   });
 });
 
+group('weightDeltaTone & bcsDeltaTone 目标导向语义', () {
+  final n = DateTime(2026, 8, 25);
+
+  test('幼宠成长期增重为积极语义，剧烈掉秤（≥5%）为高优警示', () {
+    final puppy = Pet(
+      id: 'puppy',
+      name: '小橘',
+      species: PetSpecies.cat,
+      birthday: DateTime(2026, 4, 1),
+      neutered: false,
+      createdAt: n,
+      updatedAt: n,
+    );
+    final growRecords = [
+      rec(HealthRecordType.weight, DateTime(2026, 8, 1), value: 2.0),
+      rec(HealthRecordType.weight, n, value: 2.3),
+    ];
+    expect(
+      HealthCalculator.weightDeltaTone(puppy, growRecords, 0.3, now: n),
+      DeltaSemanticTone.positive,
+    );
+
+    final dropRecords = [
+      rec(HealthRecordType.weight, DateTime(2026, 8, 1), value: 2.0),
+      rec(HealthRecordType.weight, n, value: 1.85),
+    ];
+    expect(
+      HealthCalculator.weightDeltaTone(puppy, dropRecords, -0.15, now: n),
+      DeltaSemanticTone.alert,
+    );
+  });
+
+  test('超重宠温和减重与偏瘦宠适度增重均为积极语义', () {
+    final adultCat = Pet(
+      id: 'cat1',
+      name: '汤圆',
+      species: PetSpecies.cat,
+      birthday: DateTime(2022, 5, 1),
+      neutered: true,
+      createdAt: n,
+      updatedAt: n,
+    );
+    final overweightLoss = [
+      rec(HealthRecordType.bcs, DateTime(2026, 8, 10), value: 7),
+      rec(HealthRecordType.weight, DateTime(2026, 8, 1), value: 6.5),
+      rec(HealthRecordType.weight, n, value: 6.3),
+    ];
+    expect(
+      HealthCalculator.weightDeltaTone(adultCat, overweightLoss, -0.2, now: n),
+      DeltaSemanticTone.positive,
+    );
+
+    final underweightGain = [
+      rec(HealthRecordType.bcs, DateTime(2026, 8, 10), value: 3),
+      rec(HealthRecordType.weight, DateTime(2026, 8, 1), value: 3.2),
+      rec(HealthRecordType.weight, n, value: 3.45),
+    ];
+    expect(
+      HealthCalculator.weightDeltaTone(adultCat, underweightGain, 0.25, now: n),
+      DeltaSemanticTone.positive,
+    );
+  });
+
+  test('设定目标体重时向目标收敛为积极语义，bcsDeltaTone 向 4.5 理想分收敛为积极语义', () {
+    final targetPet = Pet(
+      id: 'p-target',
+      name: '豆包',
+      species: PetSpecies.dog,
+      birthday: DateTime(2021, 1, 1),
+      targetWeight: 10.0,
+      neutered: true,
+      createdAt: n,
+      updatedAt: n,
+    );
+    final converging = [
+      rec(HealthRecordType.weight, DateTime(2026, 8, 1), value: 11.2),
+      rec(HealthRecordType.weight, n, value: 10.8),
+    ];
+    expect(
+      HealthCalculator.weightDeltaTone(targetPet, converging, -0.4, now: n),
+      DeltaSemanticTone.positive,
+    );
+
+    expect(HealthCalculator.bcsDeltaTone(5, 7), DeltaSemanticTone.positive);
+    expect(HealthCalculator.bcsDeltaTone(4, 2), DeltaSemanticTone.positive);
+    expect(HealthCalculator.bcsDeltaTone(5, 5), DeltaSemanticTone.neutral);
+    expect(HealthCalculator.bcsDeltaTone(8, 6), DeltaSemanticTone.alert);
+  });
+});
+
 }

@@ -19,7 +19,7 @@ import '../../domain/models/moment.dart';
 import '../../domain/models/pet.dart';
 import '../../shared/widgets/common.dart';
 
-/// AI 一句话记录：自然语言 → 结构化草稿 → 选择宠物与关联记账 → 确认入库。
+/// AI 一句话记录：自然语言（支持单事或复合多事）→ 可原位微调草稿卡 → 批量确认入库。
 class AiQuickAddPage extends ConsumerStatefulWidget {
   const AiQuickAddPage({super.key});
 
@@ -27,19 +27,29 @@ class AiQuickAddPage extends ConsumerStatefulWidget {
   ConsumerState<AiQuickAddPage> createState() => _AiQuickAddPageState();
 }
 
+class _EditableDraftItem {
+  _EditableDraftItem({
+    required this.draft,
+    required this.petId,
+    required this.alsoCreateMedicalExpense,
+  });
+
+  QuickAddDraft draft;
+  String? petId;
+  bool alsoCreateMedicalExpense;
+}
+
 class _AiQuickAddPageState extends ConsumerState<AiQuickAddPage> {
   final _inputController = TextEditingController();
   bool _parsing = false;
   bool _saving = false;
-  QuickAddDraft? _draft;
-  String? _selectedPetId;
-  bool _alsoCreateMedicalExpense = true;
+  List<_EditableDraftItem> _items = [];
   String? _error;
 
   static const _uuid = Uuid();
   static const _examples = [
     '今天带豆豆打了狂犬疫苗花了200',
-    '昨天称了体重5.4公斤',
+    '昨天称了体重5.4公斤，顺便买了180块猫粮',
     '上周六带它去海边玩了一下午',
     '体外驱虫了大宠爱',
   ];
@@ -63,30 +73,59 @@ class _AiQuickAddPageState extends ConsumerState<AiQuickAddPage> {
     setState(() {
       _parsing = true;
       _error = null;
-      _draft = null;
+      _items = [];
     });
     try {
       final pets = ref.read(petsProvider).valueOrNull ?? const <Pet>[];
       final names = pets.map((p) => p.name).toList();
-      final QuickAddDraft? parsed;
+      final localMulti = QuickAddLocalParser.parseMany(text, names);
+      List<QuickAddDraft> drafts = const [];
+
       if (!ref.read(aiConfigProvider).isReady) {
-        parsed = QuickAddLocalParser.parse(text, names);
-        if (parsed == null) {
+        drafts = localMulti;
+        if (drafts.isEmpty) {
           setState(
             () => _error = '这句话没认出来。本地模式支持：疫苗 / 驱虫 / 体重 / '
-                '就诊 / 美容 / 游玩 / 生日 / 花费，加上「昨天 / N天前」等时间词更准',
+                '就诊 / 美容 / 游玩 / 生日 / 花费，也可用「，顺便」一次说多件事',
           );
           return;
         }
+      } else if (localMulti.length > 1) {
+        // 复合多事件句式：逐子句用 AI 解析（失败自动回退本地子句结果）。
+        final clauses = text
+            .split(
+              RegExp(r'[；;\n]+|[，,]\s*(?:顺便|另外|同时|然后|又|还(?:有)?(?=\D))'),
+            )
+            .map((s) => s.trim())
+            .where((s) => s.isNotEmpty)
+            .toList();
+        final resolved = <QuickAddDraft>[];
+        for (var i = 0; i < clauses.length; i++) {
+          try {
+            final aiDraft =
+                await ref.read(aiServiceProvider).quickAdd(clauses[i], names);
+            resolved.add(aiDraft);
+          } catch (_) {
+            if (i < localMulti.length) resolved.add(localMulti[i]);
+          }
+        }
+        drafts = resolved.isEmpty ? localMulti : resolved;
       } else {
-        parsed = await ref.read(aiServiceProvider).quickAdd(text, names);
+        final single = await ref.read(aiServiceProvider).quickAdd(text, names);
+        drafts = [single];
       }
+
       HapticFeedback.lightImpact();
       setState(() {
-        _draft = parsed;
-        _selectedPetId = _resolveInitialPetId(parsed!, pets);
-        _alsoCreateMedicalExpense =
-            parsed.kind == QuickAddKind.health && (parsed.amountYuan ?? 0) > 0;
+        _items = [
+          for (final d in drafts)
+            _EditableDraftItem(
+              draft: d,
+              petId: _resolveInitialPetId(d, pets),
+              alsoCreateMedicalExpense:
+                  d.kind == QuickAddKind.health && (d.amountYuan ?? 0) > 0,
+            ),
+        ];
       });
     } on AiException catch (e) {
       setState(() => _error = e.message);
@@ -98,79 +137,310 @@ class _AiQuickAddPageState extends ConsumerState<AiQuickAddPage> {
   }
 
   Future<void> _confirm() async {
-    final draft = _draft;
-    if (draft == null || _saving) return;
+    if (_items.isEmpty || _saving) return;
     final pets = ref.read(petsProvider).valueOrNull ?? const <Pet>[];
-    Pet? pet;
-    for (final p in pets) {
-      if (p.id == _selectedPetId) {
-        pet = p;
-        break;
-      }
-    }
-    pet ??= ref.read(currentPetProvider) ?? pets.firstOrNull;
-    if (pet == null) {
+    if (pets.isEmpty) {
       showAutoToast(context, '请先添加宠物');
       return;
     }
-    if (!await ensureWritable(ref, context, pet.id)) return;
-    if (!mounted) return;
 
     setState(() => _saving = true);
+    final syncedPets = <String>{};
+    var needDigestResync = false;
     try {
-      switch (draft.kind) {
-        case QuickAddKind.health:
-          final recordId = _uuid.v4();
-          await ref
-              .read(healthRepoProvider)
-              .upsert(_draftToHealthRecord(draft, pet.id, id: recordId));
-          final amountYuan = draft.amountYuan ?? 0;
-          if (_alsoCreateMedicalExpense && amountYuan > 0) {
-            final now = DateTime.now();
-            await ref.read(expenseRepoProvider).upsert(
-                  Expense(
-                    id: '',
-                    petId: pet.id,
-                    category: ExpenseCategory.medical,
-                    title: draft.title.isEmpty
-                        ? draft.healthType.label
-                        : draft.title,
-                    amount: (amountYuan * 100).round(),
-                    date: DateTime(
-                      draft.date.year,
-                      draft.date.month,
-                      draft.date.day,
-                    ),
-                    relatedRecordId: recordId,
-                    notes: draft.notes.isEmpty ? null : draft.notes,
-                    createdAt: now,
-                    updatedAt: now,
-                  ),
-                );
+      for (final item in _items) {
+        final draft = item.draft;
+        Pet? pet;
+        for (final p in pets) {
+          if (p.id == item.petId) {
+            pet = p;
+            break;
           }
-          await rescheduleDailyDigest(ref.read);
-          break;
-        case QuickAddKind.expense:
-          await ref
-              .read(expenseRepoProvider)
-              .upsert(_draftToExpense(draft, pet.id));
-          break;
-        case QuickAddKind.moment:
-          await ref
-              .read(momentRepoProvider)
-              .upsert(_draftToMoment(draft, pet.id));
-          break;
+        }
+        pet ??= ref.read(currentPetProvider) ?? pets.first;
+        if (!mounted) return;
+        if (!await ensureWritable(ref, context, pet.id)) return;
+
+        switch (draft.kind) {
+          case QuickAddKind.health:
+            final recordId = _uuid.v4();
+            await ref
+                .read(healthRepoProvider)
+                .upsert(_draftToHealthRecord(draft, pet.id, id: recordId));
+            final amountYuan = draft.amountYuan ?? 0;
+            if (item.alsoCreateMedicalExpense && amountYuan > 0) {
+              final now = DateTime.now();
+              await ref.read(expenseRepoProvider).upsert(
+                    Expense(
+                      id: '',
+                      petId: pet.id,
+                      category: ExpenseCategory.medical,
+                      title: draft.title.isEmpty
+                          ? draft.healthType.label
+                          : draft.title,
+                      amount: (amountYuan * 100).round(),
+                      date: DateTime(
+                        draft.date.year,
+                        draft.date.month,
+                        draft.date.day,
+                      ),
+                      relatedRecordId: recordId,
+                      notes: draft.notes.isEmpty ? null : draft.notes,
+                      createdAt: now,
+                      updatedAt: now,
+                    ),
+                  );
+            }
+            needDigestResync = true;
+            break;
+          case QuickAddKind.expense:
+            await ref
+                .read(expenseRepoProvider)
+                .upsert(_draftToExpense(draft, pet.id));
+            break;
+          case QuickAddKind.moment:
+            await ref
+                .read(momentRepoProvider)
+                .upsert(_draftToMoment(draft, pet.id));
+            break;
+        }
+        syncedPets.add(pet.id);
       }
-      await autoPushIfNeeded(ref, pet.id);
+
+      if (needDigestResync) {
+        await rescheduleDailyDigest(ref.read);
+      }
+      for (final pid in syncedPets) {
+        await autoPushIfNeeded(ref, pid);
+      }
       HapticFeedback.mediumImpact();
       if (mounted) {
-        showAutoToast(context, '已保存 ✅');
+        showAutoToast(
+          context,
+          _items.length > 1 ? '已批量保存 ${_items.length} 条记录 ✅' : '已保存 ✅',
+        );
         context.pop();
       }
     } catch (e) {
       if (mounted) showAutoToast(context, '保存失败：$e');
     } finally {
       if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  Future<void> _editDate(_EditableDraftItem item) async {
+    final now = DateTime.now();
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: item.draft.date.isAfter(now) ? now : item.draft.date,
+      firstDate: DateTime(now.year - 20),
+      lastDate: now.add(const Duration(days: 365)),
+    );
+    if (picked != null && mounted) {
+      setState(() => item.draft = item.draft.copyWith(date: picked));
+    }
+  }
+
+  Future<void> _editCategoryOrType(_EditableDraftItem item) async {
+    final d = item.draft;
+    await showModalBottomSheet<void>(
+      context: context,
+      builder: (sheetCtx) {
+        final p = sheetCtx.palette;
+        return StatefulBuilder(
+          builder: (sheetCtx, setSheet) {
+            final cur = item.draft;
+            return SafeArea(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(20, 8, 20, 20),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('调整记录归类', style: AppTheme.title(p.textPrimary)),
+                    const SizedBox(height: 12),
+                    AppSegmentedControl<QuickAddKind>(
+                      expand: true,
+                      value: cur.kind,
+                      items: const [
+                        (
+                          value: QuickAddKind.health,
+                          label: '健康记录',
+                          icon: PhosphorIconsDuotone.heartbeat,
+                        ),
+                        (
+                          value: QuickAddKind.expense,
+                          label: '消费账本',
+                          icon: PhosphorIconsDuotone.wallet,
+                        ),
+                        (
+                          value: QuickAddKind.moment,
+                          label: '生活时刻',
+                          icon: PhosphorIconsDuotone.camera,
+                        ),
+                      ],
+                      onChanged: (k) {
+                        setState(() {
+                          item.draft = item.draft.copyWith(kind: k);
+                        });
+                        setSheet(() {});
+                      },
+                    ),
+                    const SizedBox(height: 14),
+                    if (cur.kind == QuickAddKind.health)
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          for (final t in HealthRecordType.values)
+                            SelectChip(
+                              t.label,
+                              selected: cur.healthType == t,
+                              color: recordTypeColor(t, p),
+                              onSelected: (_) {
+                                setState(() {
+                                  item.draft = item.draft.copyWith(
+                                    healthType: t,
+                                    title: cur.title == d.healthType.label
+                                        ? t.label
+                                        : cur.title,
+                                  );
+                                });
+                                Navigator.pop(sheetCtx);
+                              },
+                            ),
+                        ],
+                      )
+                    else if (cur.kind == QuickAddKind.expense)
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          for (final c in ExpenseCategory.values)
+                            SelectChip(
+                              c.label,
+                              selected: cur.expenseCategory == c,
+                              color: expenseCategoryColor(c, p),
+                              onSelected: (_) {
+                                setState(() {
+                                  item.draft =
+                                      item.draft.copyWith(expenseCategory: c);
+                                });
+                                Navigator.pop(sheetCtx);
+                              },
+                            ),
+                        ],
+                      )
+                    else
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          for (final m in MomentType.values)
+                            SelectChip(
+                              m.label,
+                              selected: cur.momentType == m,
+                              color: momentTypeColor(m, p),
+                              onSelected: (_) {
+                                setState(() {
+                                  item.draft =
+                                      item.draft.copyWith(momentType: m);
+                                });
+                                Navigator.pop(sheetCtx);
+                              },
+                            ),
+                        ],
+                      ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
+  Future<void> _editFields(_EditableDraftItem item) async {
+    final d = item.draft;
+    final titleCtl = TextEditingController(text: d.title);
+    final valueCtl = TextEditingController(
+      text: d.value == null ? '' : d.value.toString(),
+    );
+    final amountCtl = TextEditingController(
+      text: d.amountYuan == null ? '' : d.amountYuan.toString(),
+    );
+    final notesCtl = TextEditingController(text: d.notes);
+
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (dCtx) => AlertDialog(
+        title: const Text('微调草稿内容'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: titleCtl,
+                decoration: const InputDecoration(labelText: '标题 / 事项'),
+              ),
+              if (d.kind == QuickAddKind.health &&
+                  (d.healthType == HealthRecordType.weight ||
+                      d.healthType == HealthRecordType.bcs)) ...[
+                const SizedBox(height: 12),
+                UnitInput(
+                  controller: valueCtl,
+                  label: d.healthType == HealthRecordType.bcs ? '体型评分' : '体重',
+                  unit: d.healthType == HealthRecordType.bcs ? '分' : 'kg',
+                ),
+              ],
+              if (d.kind == QuickAddKind.expense ||
+                  d.kind == QuickAddKind.health) ...[
+                const SizedBox(height: 12),
+                UnitInput(
+                  controller: amountCtl,
+                  label: '金额（可选）',
+                  currencyPrefix: '¥',
+                ),
+              ],
+              const SizedBox(height: 12),
+              TextField(
+                controller: notesCtl,
+                maxLines: 2,
+                decoration: const InputDecoration(labelText: '备注'),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dCtx, false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dCtx, true),
+            child: const Text('应用修改'),
+          ),
+        ],
+      ),
+    );
+    if (ok == true && mounted) {
+      final parsedVal = double.tryParse(valueCtl.text.trim());
+      final parsedAmt = double.tryParse(amountCtl.text.trim());
+      setState(() {
+        item.draft = d.copyWith(
+          title: titleCtl.text.trim(),
+          value: parsedVal,
+          clearValue: valueCtl.text.trim().isEmpty,
+          amountYuan: parsedAmt,
+          clearAmount: amountCtl.text.trim().isEmpty,
+          notes: notesCtl.text.trim(),
+        );
+        if (item.draft.kind == QuickAddKind.health &&
+            (item.draft.amountYuan ?? 0) > 0) {
+          item.alsoCreateMedicalExpense = true;
+        }
+      });
     }
   }
 
@@ -200,7 +470,7 @@ class _AiQuickAddPageState extends ConsumerState<AiQuickAddPage> {
           Text('说说发生了什么', style: AppTheme.title(p.textPrimary)),
           const SizedBox(height: 4),
           Text(
-            config.isReady ? 'AI 会解析成结构化记录，确认后保存' : '自动识别类型、日期与金额，确认后保存',
+            '支持一次说多件事；解析后点按卡片上的日期、分类或数值即可直接微调',
             style: AppTheme.subhead(p.textSecondary),
           ),
           const SizedBox(height: 14),
@@ -212,7 +482,7 @@ class _AiQuickAddPageState extends ConsumerState<AiQuickAddPage> {
             textInputAction: TextInputAction.done,
             onSubmitted: (_) => _parse(),
             decoration: const InputDecoration(
-              hintText: '例如：今天带豆豆打了狂犬疫苗花了200',
+              hintText: '例如：今天给豆豆称重5.4公斤，顺便买了180块猫粮',
               counterText: '',
             ),
             style: AppTheme.body(p.textPrimary),
@@ -254,32 +524,56 @@ class _AiQuickAddPageState extends ConsumerState<AiQuickAddPage> {
             const SizedBox(height: 14),
             StatusBanner(message: _error!, tone: StatusBannerTone.danger),
           ],
-          if (_draft != null) ...[
+          if (_items.isNotEmpty) ...[
             const SizedBox(height: 18),
-            _DraftCard(
-              draft: _draft!,
-              pets: pets,
-              selectedPetId: _selectedPetId,
-              onSelectPet: (id) => setState(() => _selectedPetId = id),
-              alsoCreateMedicalExpense: _alsoCreateMedicalExpense,
-              onToggleLinkedExpense: (v) =>
-                  setState(() => _alsoCreateMedicalExpense = v),
+            Row(
+              children: [
+                Text(
+                  '解析草稿（${_items.length} 条 · 点胶囊可原位修改）',
+                  style: AppTheme.label(p.textSecondary),
+                ),
+              ],
             ),
+            const SizedBox(height: 8),
+            for (var i = 0; i < _items.length; i++) ...[
+              if (i > 0) const SizedBox(height: 12),
+              _DraftCard(
+                draft: _items[i].draft,
+                pets: pets,
+                selectedPetId: _items[i].petId,
+                onSelectPet: (id) => setState(() => _items[i].petId = id),
+                alsoCreateMedicalExpense: _items[i].alsoCreateMedicalExpense,
+                onToggleLinkedExpense: (v) =>
+                    setState(() => _items[i].alsoCreateMedicalExpense = v),
+                onEditDate: () => _editDate(_items[i]),
+                onEditType: () => _editCategoryOrType(_items[i]),
+                onEditFields: () => _editFields(_items[i]),
+                onRemove: _items.length > 1
+                    ? () => setState(() => _items.removeAt(i))
+                    : null,
+              ),
+            ],
             const SizedBox(height: 16),
             Row(
               children: [
                 Expanded(
                   child: OutlinedButton(
                     onPressed:
-                        _saving ? null : () => setState(() => _draft = null),
-                    child: const Text('不对，重新说'),
+                        _saving ? null : () => setState(() => _items = []),
+                    child: const Text('清空重写'),
                   ),
                 ),
                 const SizedBox(width: 12),
                 Expanded(
                   child: FilledButton(
                     onPressed: _saving ? null : _confirm,
-                    child: Text(_saving ? '保存中…' : '确认保存'),
+                    child: Text(
+                      _saving
+                          ? '保存中…'
+                          : (_items.length > 1
+                              ? '确认保存 (${_items.length})'
+                              : '确认保存'),
+                    ),
                   ),
                 ),
               ],
@@ -291,7 +585,7 @@ class _AiQuickAddPageState extends ConsumerState<AiQuickAddPage> {
   }
 }
 
-/// 解析结果预览卡。
+/// 可原位交互微调的解析草稿预览卡。
 class _DraftCard extends StatelessWidget {
   const _DraftCard({
     required this.draft,
@@ -300,6 +594,10 @@ class _DraftCard extends StatelessWidget {
     required this.onSelectPet,
     required this.alsoCreateMedicalExpense,
     required this.onToggleLinkedExpense,
+    required this.onEditDate,
+    required this.onEditType,
+    required this.onEditFields,
+    this.onRemove,
   });
 
   final QuickAddDraft draft;
@@ -308,14 +606,27 @@ class _DraftCard extends StatelessWidget {
   final ValueChanged<String> onSelectPet;
   final bool alsoCreateMedicalExpense;
   final ValueChanged<bool> onToggleLinkedExpense;
+  final VoidCallback onEditDate;
+  final VoidCallback onEditType;
+  final VoidCallback onEditFields;
+  final VoidCallback? onRemove;
 
   @override
   Widget build(BuildContext context) {
     final p = context.palette;
     final (String kindLabel, Color kindColor) = switch (draft.kind) {
-      QuickAddKind.health => ('健康记录', p.success),
-      QuickAddKind.expense => ('消费', p.goldText),
-      QuickAddKind.moment => ('时刻', p.accentText),
+      QuickAddKind.health => (
+          '健康 · ${draft.healthType.label}',
+          recordTypeColor(draft.healthType, p),
+        ),
+      QuickAddKind.expense => (
+          '消费 · ${draft.expenseCategory.label}',
+          expenseCategoryColor(draft.expenseCategory, p),
+        ),
+      QuickAddKind.moment => (
+          '时刻 · ${draft.momentType.label}',
+          momentTypeColor(draft.momentType, p),
+        ),
     };
     final hasHealthExpense =
         draft.kind == QuickAddKind.health && (draft.amountYuan ?? 0) > 0;
@@ -328,22 +639,61 @@ class _DraftCard extends StatelessWidget {
           children: [
             Row(
               children: [
-                TypeChip(kindLabel, color: kindColor),
-                const SizedBox(width: 8),
-                Text(
-                  Fmt.dateCn(draft.date),
-                  style: AppTheme.footnote(p.textSecondary),
+                InkWell(
+                  onTap: onEditType,
+                  borderRadius: BorderRadius.circular(8),
+                  child: TypeChip(
+                    '$kindLabel ▾',
+                    color: kindColor,
+                  ),
                 ),
+                const SizedBox(width: 8),
+                InkWell(
+                  onTap: onEditDate,
+                  borderRadius: BorderRadius.circular(8),
+                  child: DatePill(
+                    '${Fmt.dateCn(draft.date)} ▾',
+                    color: p.accentText,
+                  ),
+                ),
+                const Spacer(),
+                IconButton(
+                  tooltip: '微调标题与数值',
+                  visualDensity: VisualDensity.compact,
+                  icon: Icon(
+                    PhosphorIconsDuotone.pencilSimple,
+                    size: 17,
+                    color: p.accentText,
+                  ),
+                  onPressed: onEditFields,
+                ),
+                if (onRemove != null)
+                  IconButton(
+                    tooltip: '移除此条',
+                    visualDensity: VisualDensity.compact,
+                    icon: Icon(
+                      PhosphorIconsDuotone.x,
+                      size: 17,
+                      color: p.textTertiary,
+                    ),
+                    onPressed: onRemove,
+                  ),
               ],
             ),
-            const SizedBox(height: 10),
-            Text(
-              draft.title.isEmpty ? '（未命名）' : draft.title,
-              style: AppTheme.cardTitle(p.textPrimary),
-            ),
             const SizedBox(height: 8),
+            InkWell(
+              onTap: onEditFields,
+              borderRadius: BorderRadius.circular(8),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 2),
+                child: Text(
+                  draft.title.isEmpty ? '（点击填写标题）' : draft.title,
+                  style: AppTheme.cardTitle(p.textPrimary),
+                ),
+              ),
+            ),
+            const SizedBox(height: 6),
             if (draft.kind == QuickAddKind.health) ...[
-              InfoRow('类型', draft.healthType.label),
               if (draft.value != null)
                 InfoRow(
                   '数值',
@@ -359,15 +709,10 @@ class _DraftCard extends StatelessWidget {
                   Money.format((draft.amountYuan! * 100).round()),
                 ),
             ],
-            if (draft.kind == QuickAddKind.expense) ...[
-              InfoRow('分类', draft.expenseCategory.label),
-              if (draft.amountYuan != null)
-                InfoRow('金额', Money.format((draft.amountYuan! * 100).round())),
-            ],
-            if (draft.kind == QuickAddKind.moment) ...[
-              InfoRow('类型', draft.momentType.label),
-              if (draft.location.isNotEmpty) InfoRow('地点', draft.location),
-            ],
+            if (draft.kind == QuickAddKind.expense && draft.amountYuan != null)
+              InfoRow('金额', Money.format((draft.amountYuan! * 100).round())),
+            if (draft.kind == QuickAddKind.moment && draft.location.isNotEmpty)
+              InfoRow('地点', draft.location),
             if (draft.notes.isNotEmpty) InfoRow('备注', draft.notes),
             if (hasHealthExpense) ...[
               const SizedBox(height: 8),

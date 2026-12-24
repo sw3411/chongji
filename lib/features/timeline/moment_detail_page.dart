@@ -43,9 +43,10 @@ class _MomentDetailPageState extends ConsumerState<MomentDetailPage> {
 
     final initialIndex = sorted.indexWhere((m) => m.id == widget.momentId);
     if (initialIndex < 0) {
-      return Scaffold(
-        appBar: AppBar(title: const Text('时刻详情')),
-        body: const EmptyView(
+      return const PageScaffold(
+        title: '时刻详情',
+        showBack: true,
+        body: EmptyView(
           icon: PhosphorIconsDuotone.camera,
           title: '这条时刻不存在',
           subtitle: '可能已被删除',
@@ -62,19 +63,21 @@ class _MomentDetailPageState extends ConsumerState<MomentDetailPage> {
       return '';
     }
 
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('时刻详情'),
-        actions: [
-          IconButton(
-            icon: const Icon(PhosphorIconsDuotone.pencilSimple),
-            tooltip: '编辑这条时刻',
-            onPressed: _current >= 0 && _current < sorted.length
-                ? () => context.push('/moment/${sorted[_current].id}/edit')
-                : null,
-          ),
-        ],
-      ),
+    return PageScaffold(
+      title: '时刻详情',
+      subtitle: sorted.length > 1
+          ? '第 ${_current + 1}/${sorted.length} 条 · 上下滑切换'
+          : null,
+      showBack: true,
+      actions: [
+        IconButton(
+          icon: const Icon(PhosphorIconsDuotone.pencilSimple),
+          tooltip: '编辑这条时刻',
+          onPressed: _current >= 0 && _current < sorted.length
+              ? () => context.push('/moment/${sorted[_current].id}/edit')
+              : null,
+        ),
+      ],
       body: PageView.builder(
         controller: _controller,
         scrollDirection: Axis.vertical,
@@ -106,7 +109,7 @@ class _DetailPageState extends State<_DetailPage> {
   Widget build(BuildContext context) {
     final p = context.palette;
     final moment = widget.moment;
-    final color = momentTypeColor(moment.type);
+    final color = momentTypeColor(moment.type, p);
     final photos = moment.imagePaths;
     final (visLabel, visIcon) = switch (moment.visibility) {
       'friends' => ('好友可见', PhosphorIconsDuotone.users),

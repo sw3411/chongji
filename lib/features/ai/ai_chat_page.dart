@@ -333,11 +333,23 @@ class _AiChatPageState extends ConsumerState<AiChatPage> {
                             ),
                             tooltip: '删除会话',
                             onPressed: () async {
+                              final backup = s;
+                              HapticFeedback.lightImpact();
                               await ref
                                   .read(chatSessionRepoProvider)
                                   .delete(s.id);
-                              if (_sessionId == s.id && context.mounted) {
+                              if (_sessionId == s.id && mounted) {
                                 _newSession();
+                              }
+                              if (mounted) {
+                                showAutoToast(
+                                  this.context,
+                                  '已删除会话「${backup.title}」',
+                                  actionLabel: '撤销',
+                                  onAction: () => ref
+                                      .read(chatSessionRepoProvider)
+                                      .upsert(backup),
+                                );
                               }
                             },
                           ),

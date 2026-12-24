@@ -5,23 +5,99 @@ import 'dart:typed_data';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 
-/// CloudBase 环境配置（App 内置常量；envId 由部署时填入）。
+/// CloudBase 环境配置（支持编译期注入与应用内动态更换环境 ID）。
 ///
 /// 安全模型：
-/// - App 只持有 envId（等价公开标识，可内置）；
+/// - App 只持有 envId（等价公开标识，可内置或由用户在云服务账号页更换）；
 /// - 所有云操作用终端用户的 access_token（匿名/手机号登录获得），
 ///   **不再有任何对象存储 AK/SK 出现在客户端**。
 class CloudBaseConfig {
   CloudBaseConfig._();
 
-  /// 环境 ID（chongji 环境，上海地域）。
-  static const String envId = 'chongji-d7gfdrarq2e6f3220';
+  /// 默认环境 ID（可通过 `--dart-define=CHONGJI_ENV_ID=xxx` 覆盖）。
+  static const String defaultEnvId = String.fromEnvironment(
+    'CHONGJI_ENV_ID',
+    defaultValue: 'chongji-d7gfdrarq2e6f3220',
+  );
+
+  static const _storage = FlutterSecureStorage(
+    aOptions: AndroidOptions(encryptedSharedPreferences: true),
+  );
+  static const _kEnvId = 'chongji.cb.envId';
+
+  static String? _customEnvId;
+  static bool _loaded = false;
+
+  /// 当前生效的环境 ID（优先使用用户在设置中保存的自定义环境 ID）。
+  static String get envId =>
+      (_customEnvId != null && _customEnvId!.isNotEmpty)
+          ? _customEnvId!
+          : defaultEnvId;
+
+  /// 是否使用了自定义覆盖的环境 ID。
+  static bool get hasCustomEnvId =>
+      _customEnvId != null && _customEnvId!.isNotEmpty;
 
   /// 是否已配置（引导设置页据此显示云服务入口）。
-  static bool get configured => envId != 'CHONGJI_ENV_ID';
+  static bool get configured => envId.isNotEmpty && envId != 'CHONGJI_ENV_ID';
 
   /// HTTP API 网关（国内站）。
   static String get gateway => 'https://$envId.api.tcloudbasegateway.com';
+
+  /// 从用户输入（纯 envId 或完整网关 URL）提取合法的环境 ID；非法返回 null。
+  static String? parseEnvId(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return null;
+    final urlMatch = RegExp(
+      r'https?://([a-zA-Z0-9][a-zA-Z0-9_-]{2,63})\.api\.tcloudbasegateway\.com',
+      caseSensitive: false,
+    ).firstMatch(trimmed);
+    final candidate = urlMatch != null ? urlMatch.group(1)! : trimmed;
+    if (!RegExp(r'^[a-zA-Z0-9][a-zA-Z0-9_-]{2,63}$').hasMatch(candidate)) {
+      return null;
+    }
+    return candidate;
+  }
+
+  /// 冷启动读取持久化的自定义环境 ID（幂等）。
+  static Future<void> loadSaved() async {
+    if (_loaded) return;
+    _loaded = true;
+    try {
+      final saved = await _storage.read(key: _kEnvId);
+      final parsed = saved == null ? null : parseEnvId(saved);
+      if (parsed != null) {
+        _customEnvId = parsed;
+      }
+    } catch (_) {}
+  }
+
+  /// 保存或重置环境 ID（传 null 或空串恢复内置默认环境）。
+  static Future<void> saveCustomEnvId(String? nextEnvId) async {
+    _loaded = true;
+    if (nextEnvId == null || nextEnvId.trim().isEmpty) {
+      _customEnvId = null;
+      await _storage.delete(key: _kEnvId);
+      return;
+    }
+    final parsed = parseEnvId(nextEnvId);
+    if (parsed == null) {
+      throw CbException('环境 ID 格式不正确（示例：chongji-xxxx）');
+    }
+    if (parsed == defaultEnvId) {
+      _customEnvId = null;
+      await _storage.delete(key: _kEnvId);
+      return;
+    }
+    _customEnvId = parsed;
+    await _storage.write(key: _kEnvId, value: parsed);
+  }
+
+  /// 仅供测试重置内存状态。
+  static void debugSetCustomEnvId(String? value) {
+    _loaded = true;
+    _customEnvId = value;
+  }
 }
 
 /// 统一错误（带错误码，便于按场景提示）。
@@ -36,6 +112,12 @@ class CbException implements Exception {
   /// 云环境到期/欠费被隔离（402 ENV_ISOLATED）：整站不可用，
   /// **不是**登录态问题——UI 不能提示「请重新登录」。
   bool get envIsolated => code == CbClient.envIsolatedCode;
+
+  /// 云环境不存在或隔离超期已销毁（404 INVALID_ENV）：需要更换环境 ID。
+  bool get envInvalid => code == CbClient.envInvalidCode;
+
+  /// 云环境整体不可用（隔离欠费或环境已销毁失效）。
+  bool get serviceUnavailable => envIsolated || envInvalid;
 
   @override
   String toString() => message;
@@ -80,37 +162,81 @@ class CbClient {
     Uri uri, {
     Map<String, String>? headers,
     Object? body,
-  }) => _inner
-      .post(uri, headers: headers, body: body)
-      .timeout(_timeout, onTimeout: () => throw CbException('网络超时，请检查网络后重试'));
+  }) async {
+    try {
+      return await _inner
+          .post(uri, headers: headers, body: body)
+          .timeout(
+            _timeout,
+            onTimeout: () => throw CbException('网络超时，请检查网络后重试'),
+          );
+    } catch (e) {
+      return guardNet(e);
+    }
+  }
 
-  Future<http.Response> _hGet(Uri uri, {Map<String, String>? headers}) => _inner
-      .get(uri, headers: headers)
-      .timeout(_timeout, onTimeout: () => throw CbException('网络超时，请检查网络后重试'));
+  Future<http.Response> _hGet(Uri uri, {Map<String, String>? headers}) async {
+    try {
+      return await _inner
+          .get(uri, headers: headers)
+          .timeout(
+            _timeout,
+            onTimeout: () => throw CbException('网络超时，请检查网络后重试'),
+          );
+    } catch (e) {
+      return guardNet(e);
+    }
+  }
 
   Future<http.Response> _hPut(
     Uri uri, {
     Map<String, String>? headers,
     Object? body,
-  }) => _inner
-      .put(uri, headers: headers, body: body)
-      .timeout(_timeout, onTimeout: () => throw CbException('网络超时，请检查网络后重试'));
+  }) async {
+    try {
+      return await _inner
+          .put(uri, headers: headers, body: body)
+          .timeout(
+            _timeout,
+            onTimeout: () => throw CbException('网络超时，请检查网络后重试'),
+          );
+    } catch (e) {
+      return guardNet(e);
+    }
+  }
 
   Future<http.Response> _hPatch(
     Uri uri, {
     Map<String, String>? headers,
     Object? body,
-  }) => _inner
-      .patch(uri, headers: headers, body: body)
-      .timeout(_timeout, onTimeout: () => throw CbException('网络超时，请检查网络后重试'));
+  }) async {
+    try {
+      return await _inner
+          .patch(uri, headers: headers, body: body)
+          .timeout(
+            _timeout,
+            onTimeout: () => throw CbException('网络超时，请检查网络后重试'),
+          );
+    } catch (e) {
+      return guardNet(e);
+    }
+  }
 
-  Future<http.Response> _hDelete(Uri uri, {Map<String, String>? headers}) =>
-      _inner
+  Future<http.Response> _hDelete(
+    Uri uri, {
+    Map<String, String>? headers,
+  }) async {
+    try {
+      return await _inner
           .delete(uri, headers: headers)
           .timeout(
             _timeout,
             onTimeout: () => throw CbException('网络超时，请检查网络后重试'),
           );
+    } catch (e) {
+      return guardNet(e);
+    }
+  }
 
   /// SocketException → 友好文案（无网/DNS 劫持/代理拦截统一提示）。
   static T guardNet<T>(Object e) {
@@ -128,14 +254,23 @@ class CbClient {
   DateTime _expiry = DateTime.fromMillisecondsSinceEpoch(0);
   String? _sub; // 用户唯一 ID
 
-  /// 最近一次请求是否撞上「环境被隔离」（402 ENV_ISOLATED）。
+  /// 发短信验证码时服务端返回的 `is_user` 提示（true=已注册，false=新用户）。
+  final Map<String, bool> _verificationIsUser = {};
+
+  /// 最近一次请求是否撞上云环境不可用（402 隔离 / 404 环境不存在或已销毁）。
   /// 用于区分「token 真过期」和「整个云环境不可用」——后者提示重登毫无意义。
-  bool _envIsolated = false;
+  String? _envDownCode;
 
   static const envIsolatedCode = 'env_isolated';
+  static const envInvalidCode = 'env_invalid';
+
   static const _envIsolatedMsg =
       '云服务环境已到期/欠费被隔离，暂时无法登录与同步。'
-      '请到腾讯云开发控制台为该环境续费，恢复后重试；本机数据不受影响。';
+      '请到腾讯云开发控制台为该环境续费，或在本页更换新环境 ID；本机数据不受影响。';
+
+  static String _envInvalidMsg() =>
+      '当前云开发环境（${CloudBaseConfig.envId}）不存在或已到期回收，'
+      '请在腾讯云开发控制台新建环境并在本页「环境配置」中填入新的环境 ID；本机数据不受影响。';
 
   /// 冷启动「恢复上次会话」的 Future（幂等缓存）。
   /// 必须在任何会发请求的入口前完成，否则恢复还没跑完就先匿名登录、
@@ -159,7 +294,7 @@ class CbClient {
   static const _kExpiry = 'chongji.cb.expiry';
   static const _kSub = 'chongji.cb.sub';
 
-  // ---------- 会话持久化 ----------
+  // ---------- 会话持久化与环境切换 ----------
 
   Future<void> saveSession() async {
     if (_accessToken == null) return;
@@ -170,6 +305,7 @@ class CbClient {
   }
 
   Future<bool> restoreSession() async {
+    await CloudBaseConfig.loadSaved();
     final a = await _storage.read(key: _kAccess);
     final r = await _storage.read(key: _kRefresh);
     final e = await _storage.read(key: _kExpiry);
@@ -177,7 +313,7 @@ class CbClient {
     if (a == null || a.isEmpty) return false;
     _accessToken = a;
     _refreshToken = r;
-    _sub = s;
+    _sub = (s == null || s.isEmpty) ? _extractJwtSub(a) : s;
     _expiry = e != null
         ? DateTime.tryParse(e) ?? DateTime.now()
         : DateTime.now();
@@ -195,16 +331,71 @@ class CbClient {
     await _storage.delete(key: _kSub);
   }
 
+  /// 动态切换 CloudBase 环境 ID；若环境发生变更则自动清理旧环境的登录令牌。
+  Future<void> switchEnvId(String? nextEnvId) async {
+    await CloudBaseConfig.loadSaved();
+    final prev = CloudBaseConfig.envId;
+    await CloudBaseConfig.saveCustomEnvId(nextEnvId);
+    _envDownCode = null;
+    _verificationIsUser.clear();
+    if (CloudBaseConfig.envId != prev) {
+      await clearSession();
+    }
+  }
+
   void _applyTokenResponse(Map<String, dynamic> json) {
-    _accessToken = json['access_token'] as String?;
-    _refreshToken = json['refresh_token'] as String? ?? _refreshToken;
-    _sub = json['sub'] as String? ?? _sub;
-    final expiresIn = json['expires_in'];
+    _envDownCode = null;
+    final tokenObj = json['session'] is Map<String, dynamic>
+        ? json['session'] as Map<String, dynamic>
+        : json;
+    _accessToken = tokenObj['access_token'] as String? ?? _accessToken;
+    _refreshToken = tokenObj['refresh_token'] as String? ?? _refreshToken;
+    String? nextSub = tokenObj['sub'] as String? ?? json['sub'] as String?;
+    if ((nextSub == null || nextSub.isEmpty) && json['user'] is Map) {
+      final u = json['user'] as Map;
+      nextSub = (u['sub'] ?? u['id'])?.toString();
+    }
+    nextSub ??= _extractJwtSub(_accessToken);
+    if (nextSub != null && nextSub.isNotEmpty) {
+      _sub = nextSub;
+    }
+    final expiresIn = tokenObj['expires_in'] ?? json['expires_in'];
     final secs = expiresIn is int
         ? expiresIn
         : int.tryParse('$expiresIn') ?? 7200;
     // 提前 5 分钟视为过期，避免边界请求 401。
     _expiry = DateTime.now().add(Duration(seconds: max(0, secs - 300)));
+  }
+
+  static String? _extractJwtSub(String? jwt) {
+    if (jwt == null || jwt.isEmpty) return null;
+    final parts = jwt.split('.');
+    if (parts.length != 3) return null;
+    try {
+      var payload = parts[1];
+      payload += '=' * ((4 - payload.length % 4) % 4);
+      final map = jsonDecode(utf8.decode(base64Url.decode(payload)));
+      if (map is Map && map['sub'] is String && (map['sub'] as String).isNotEmpty) {
+        return map['sub'] as String;
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  /// 清洗并校验中国大陆手机号，统一格式化为 CloudBase Auth v1 要求的 `+86 13800138000`。
+  static String normalizeCnPhone(String raw) {
+    var cleaned = raw.trim().replaceAll(RegExp(r'[\s\-()]'), '');
+    if (cleaned.startsWith('+86')) {
+      cleaned = cleaned.substring(3);
+    } else if (cleaned.startsWith('0086')) {
+      cleaned = cleaned.substring(4);
+    } else if (cleaned.length == 13 && cleaned.startsWith('861')) {
+      cleaned = cleaned.substring(2);
+    }
+    if (!RegExp(r'^1[3-9]\d{9}$').hasMatch(cleaned)) {
+      throw CbException('请输入有效的 11 位中国大陆手机号', code: 'invalid_phone_number');
+    }
+    return '+86 $cleaned';
   }
 
   // ---------- 认证 ----------
@@ -213,6 +404,7 @@ class CbClient {
   /// 注意：认证类接口（登录/验证码）本身无 token，走 [_postAnon] 裸通道，
   /// 不能用 [_post]（它会先 _ensureToken → 未登录时死锁）。
   Future<void> signInAnonymously() async {
+    await CloudBaseConfig.loadSaved();
     final resp = await _postAnon(
       '/auth/v1/signin/anonymously',
       headers: {'x-device-id': await CbDeviceId.get()},
@@ -227,24 +419,75 @@ class CbClient {
     await restoreOnce(); // 先等冷启动恢复，别把已登录身份匿名化
     if (_accessToken != null && DateTime.now().isBefore(_expiry)) return;
     if (await _refresh()) return;
+    if (_envDownCode != null) _throwKnownEnvDown(_envDownCode!);
     await signInAnonymously();
+  }
+
+  /// 获取图形验证码（供发短信触发 `captcha_required` 风控时由用户手动输入校验）。
+  /// 返回 RFC 2397 `data:image/...;base64,...` 图片串与配套 `token`。
+  Future<({String imageDataUri, String token})> fetchImageCaptcha() async {
+    await CloudBaseConfig.loadSaved();
+    final resp = await _postAnon(
+      '/auth/v1/captcha/data',
+      headers: {'x-device-id': await CbDeviceId.get()},
+    );
+    final data = resp['data'] as String?;
+    final token = resp['token'] as String?;
+    if (data == null || data.isEmpty || token == null || token.isEmpty) {
+      throw CbException('获取图形验证码失败，请稍后重试');
+    }
+    return (imageDataUri: data, token: token);
+  }
+
+  /// 校验用户手动输入的图形验证码，换取 `x-captcha-token`。
+  Future<String> verifyImageCaptcha({
+    required String token,
+    required String key,
+  }) async {
+    await CloudBaseConfig.loadSaved();
+    final trimmed = key.trim();
+    if (trimmed.isEmpty) throw CbException('请输入图片中的验证码');
+    final resp = await _postAnon(
+      '/auth/v1/captcha/data/verify',
+      headers: {'x-device-id': await CbDeviceId.get()},
+      body: {'token': token, 'key': trimmed},
+    );
+    final ct = resp['captcha_token'] as String?;
+    if (ct == null || ct.isEmpty) {
+      throw CbException('图形验证码校验失败，请重试');
+    }
+    return ct;
   }
 
   /// 发送短信验证码（登录/注册一体；target=ANY 不要求账号已存在）。
   ///
   /// 返回 `verification_id`——校验验证码时必须回传（服务端据此定位本次
-  /// 验证会话），UI 层需暂存到提交时。
-  Future<String> sendSmsCode(String phone) async {
+  /// 验证会话），同时缓存服务端返回的 `is_user` 以便后续直达 signin 或 signup。
+  Future<String> sendSmsCode(String phone, {String? captchaToken}) async {
+    await CloudBaseConfig.loadSaved();
+    final phoneArg = normalizeCnPhone(phone);
     final resp = await _postAnon(
       '/auth/v1/verification',
+      headers: {
+        'x-device-id': await CbDeviceId.get(),
+        if (captchaToken != null && captchaToken.isNotEmpty)
+          'x-captcha-token': captchaToken,
+      },
       body: {
         'target': 'ANY',
-        'phone_number': phone.startsWith('+') ? phone : '+86 $phone',
+        'phone_number': phoneArg,
       },
     );
     final id = resp['verification_id'] as String?;
     if (id == null || id.isEmpty) {
-      throw CbException(resp['message'] as String? ?? '验证码发送失败');
+      throw CbException(
+        (resp['message'] ?? resp['error_description'] ?? '验证码发送失败').toString(),
+      );
+    }
+    if (resp['is_user'] is bool) {
+      _verificationIsUser[id] = resp['is_user'] as bool;
+    } else {
+      _verificationIsUser.remove(id);
     }
     return id;
   }
@@ -257,59 +500,137 @@ class CbClient {
     try {
       final resp = await _postAnon(
         '/auth/v1/verification/verify',
-        body: {'verification_id': verificationId, 'verification_code': code},
+        body: {
+          'verification_id': verificationId,
+          'verification_code': code.trim(),
+        },
       );
       final t = resp['verification_token'] as String?;
       if (t == null || t.isEmpty) throw CbException('验证码校验失败');
       return t;
     } on CbException catch (e) {
-      // 标记「需要重新发码」：过期/不匹配都意味着旧 vid 作废。
-      final needNew = e.message.contains('过期') || e.message.contains('不正确');
-      if (needNew) throw CbException(e.message, code: 'verification_stale');
+      // 仅在验证码真过期/会话失效时标记 verification_stale（引导重新发码）；
+      // 单纯输错一位数字保留 verificationId，允许用户在 10 分钟有效期内立刻重输。
+      final c = (e.code ?? '').toLowerCase();
+      final stale = c == 'phone_code_notfound_or_expired' ||
+          c == 'code_expired' ||
+          e.message.contains('过期') ||
+          e.message.contains('失效');
+      if (stale) {
+        _verificationIsUser.remove(verificationId);
+        throw CbException(e.message, code: 'verification_stale');
+      }
       rethrow;
     }
   }
 
-  /// 手机号验证码登录；用户不存在时自动注册（signup）再登录。
+  static bool _isUserNotFoundError(CbException e) {
+    final c = (e.code ?? '').toLowerCase();
+    final m = e.message.toLowerCase();
+    return c.contains('user_not_found') ||
+        c.contains('not_found') ||
+        c.contains('not_exist') ||
+        c.contains('not exist') ||
+        m.contains('not exist') ||
+        m.contains('not found') ||
+        e.message.contains('用户不存在') ||
+        e.message.contains('账号不存在') ||
+        e.message.contains('尚未注册') ||
+        e.message.contains('未注册');
+  }
+
+  static bool _isUserAlreadyExistsError(CbException e) {
+    final c = (e.code ?? '').toLowerCase();
+    final m = e.message.toLowerCase();
+    return c.contains('already_exists') ||
+        c.contains('phone_already_exists') ||
+        c.contains('already') ||
+        m.contains('already') ||
+        e.message.contains('已注册') ||
+        e.message.contains('已被注册') ||
+        e.message.contains('已存在');
+  }
+
+  /// 手机号验证码登录 / 注册 / 匿名转正一体。
   ///
-  /// [phone] 是 11 位裸号（signup 必填；signin 可不带但一并校验格式）。
+  /// - 若发码阶段服务端明确返回 `is_user == false`，优先直连 `/auth/v1/signup`，
+  ///   避免先撞一次 `/auth/v1/signin` 失败导致单次 `verification_token` 失效；
+  /// - 若当前处于本机匿名登录态（[upgradeAnonymous] 为 true），注册时附带
+  ///   `anonymous_token` 以保留原匿名账号 `sub`（家庭成员归属不断链）。
   Future<void> signInWithPhoneCode(
     String verificationId,
     String code,
-    String phone,
-  ) async {
-    final phoneArg = phone.startsWith('+') ? phone : '+86 $phone';
+    String phone, {
+    bool upgradeAnonymous = false,
+  }) async {
+    await CloudBaseConfig.loadSaved();
+    final phoneArg = normalizeCnPhone(phone);
+    final isUserHint = _verificationIsUser[verificationId];
     final vt = await _verifyCode(verificationId, code);
-    try {
-      final resp = await _postAnon(
-        '/auth/v1/signin',
-        body: {'verification_token': vt},
+    _verificationIsUser.remove(verificationId);
+
+    final anonToken = (upgradeAnonymous &&
+            _accessToken != null &&
+            _accessToken!.isNotEmpty &&
+            DateTime.now().isBefore(_expiry))
+        ? _accessToken
+        : null;
+
+    Future<Map<String, dynamic>> doSignIn() => _postAnon(
+          '/auth/v1/signin',
+          body: {'verification_token': vt},
+        );
+
+    Future<Map<String, dynamic>> doSignUp() async {
+      if (anonToken != null) {
+        try {
+          return await _postAnon(
+            '/auth/v1/signup',
+            body: {
+              'phone_number': phoneArg,
+              'verification_token': vt,
+              'anonymous_token': anonToken,
+            },
+          );
+        } on CbException catch (e) {
+          // 若是手机号已注册，交由外层回退 signin；若是 anonymous_token 不被接受则去参重试。
+          if (_isUserAlreadyExistsError(e)) rethrow;
+        }
+      }
+      return _postAnon(
+        '/auth/v1/signup',
+        body: {'phone_number': phoneArg, 'verification_token': vt},
       );
+    }
+
+    if (isUserHint == false) {
+      try {
+        final resp = await doSignUp();
+        _applyTokenResponse(resp);
+        await saveSession();
+        return;
+      } on CbException catch (e) {
+        if (!_isUserAlreadyExistsError(e)) rethrow;
+        final resp = await doSignIn();
+        _applyTokenResponse(resp);
+        await saveSession();
+        return;
+      }
+    }
+
+    try {
+      final resp = await doSignIn();
       _applyTokenResponse(resp);
       await saveSession();
     } on CbException catch (e) {
-      // signin 只认已注册用户；首次手机号使用需走 signup（注册+登录一体）。
-      final notExist =
-          (e.code ?? '').contains('not exist') ||
-          e.message.contains('not exist') ||
-          e.message.contains('用户不存在') ||
-          e.message.contains('账号不存在');
-      if (!notExist) rethrow;
+      if (!_isUserNotFoundError(e)) rethrow;
       try {
-        // signup 必须带 phone_number（服务端校验：email or phone can not be empty）。
-        final resp = await _postAnon(
-          '/auth/v1/signup',
-          body: {'phone_number': phoneArg, 'verification_token': vt},
-        );
+        final resp = await doSignUp();
         _applyTokenResponse(resp);
         await saveSession();
       } on CbException catch (e2) {
-        // 竞态兜底：signup 说已注册 → 回 signin 再试一次。
-        if (e2.message.contains('已注册') || e2.message.contains('already')) {
-          final resp = await _postAnon(
-            '/auth/v1/signin',
-            body: {'verification_token': vt},
-          );
+        if (_isUserAlreadyExistsError(e2)) {
+          final resp = await doSignIn();
           _applyTokenResponse(resp);
           await saveSession();
         } else {
@@ -330,20 +651,22 @@ class CbClient {
 
   /// 账号信息（含 phone_number，无则匿名）。
   Future<Map<String, dynamic>> profile() async {
+    await restoreOnce();
     return await _get('/auth/v1/user/me');
   }
 
   // ---------- 请求基建 ----------
 
   Future<String> _ensureToken() async {
+    await restoreOnce();
     if (_accessToken == null) throw CbException('未登录');
     if (DateTime.now().isBefore(_expiry)) return _accessToken!;
     final ok = await _refresh();
     if (!ok) {
-      // 环境隔离导致的续期失败：如实报环境问题，别误导用户重登。
-      if (_envIsolated) _throwEnvIsolated();
+      // 环境隔离或环境失效导致的续期失败：如实报环境问题，别误导用户重登。
+      if (_envDownCode != null) _throwKnownEnvDown(_envDownCode!);
       onSessionExpired?.call();
-      throw CbException('登录已过期，请重新登录');
+      throw CbException('登录已过期，请重新登录', code: 'unauthorized');
     }
     return _accessToken!;
   }
@@ -360,12 +683,13 @@ class CbClient {
         },
         body: jsonEncode({'grant_type': 'refresh_token', 'refresh_token': r}),
       );
-      if (_isIsolated(resp)) {
-        _envIsolated = true;
+      final envErr = _detectEnvDownCode(resp);
+      if (envErr != null) {
+        _envDownCode = envErr;
         return false;
       }
       if (resp.statusCode != 200) return false;
-      _envIsolated = false;
+      _envDownCode = null;
       _applyTokenResponse(jsonDecode(resp.body) as Map<String, dynamic>);
       await saveSession();
       return true;
@@ -374,13 +698,36 @@ class CbClient {
     }
   }
 
-  /// 402 / ENV_ISOLATED：环境到期或欠费（见 CloudBase 错误码文档）。
-  static bool _isIsolated(http.Response resp) =>
-      resp.statusCode == 402 || resp.body.contains('ENV_ISOLATED');
+  /// 检测云环境级故障：
+  /// - `402` / `ENV_ISOLATED` / `SERVICE_CHARGE_OVERDUE` / `ENV_SUSPENDED` → 欠费或到期隔离
+  /// - `INVALID_ENV` / `INVALID_ENV_STATUS` / `ENV_ABNORMAL` → 环境不存在或隔离超期已被销毁
+  static String? _detectEnvDownCode(http.Response resp) {
+    final body = resp.body;
+    if (resp.statusCode == 402 ||
+        body.contains('ENV_ISOLATED') ||
+        body.contains('SERVICE_CHARGE_OVERDUE') ||
+        body.contains('ENV_SUSPENDED')) {
+      return envIsolatedCode;
+    }
+    if (body.contains('"INVALID_ENV"') ||
+        body.contains('"INVALID_ENV_STATUS"') ||
+        body.contains('"ENV_ABNORMAL"')) {
+      return envInvalidCode;
+    }
+    return null;
+  }
 
-  Never _throwEnvIsolated() {
-    _envIsolated = true;
+  Never _throwKnownEnvDown(String downCode) {
+    _envDownCode = downCode;
+    if (downCode == envInvalidCode) {
+      throw CbException(_envInvalidMsg(), code: envInvalidCode);
+    }
     throw CbException(_envIsolatedMsg, code: envIsolatedCode);
+  }
+
+  void _checkEnvStatus(http.Response resp) {
+    final down = _detectEnvDownCode(resp);
+    if (down != null) _throwKnownEnvDown(down);
   }
 
   Future<Map<String, dynamic>> _post(
@@ -401,8 +748,8 @@ class CbClient {
     return _decode(resp, path: path);
   }
 
-  /// 匿名通道：认证类接口（登录/发验证码/校验）专用——无 Authorization 头。
-  /// 这些接口在拿到 token 之前调用，天然不能携带 token。
+  /// 匿名通道：认证类接口（登录/发验证码/校验/图形验证码）专用——无 Authorization 头。
+  /// 这些接口在拿到 token 之前调用，天然不能携带 token，且 401 代表认证参数失败而非会话过期。
   Future<Map<String, dynamic>> _postAnon(
     String path, {
     Map<String, String>? headers,
@@ -416,7 +763,7 @@ class CbClient {
       },
       body: body == null ? '{}' : jsonEncode(body),
     );
-    return _decode(resp, path: path);
+    return _decode(resp, path: path, isAuthFlow: true);
   }
 
   Future<Map<String, dynamic>> _get(
@@ -434,22 +781,23 @@ class CbClient {
     return _decode(resp, path: path);
   }
 
-  Map<String, dynamic> _decode(http.Response resp, {String? path}) {
-    // 402 环境隔离优先判定：它可能发生在任何接口（含登录）。
-    if (_isIsolated(resp)) _throwEnvIsolated();
-    if (resp.statusCode == 401) {
-      onSessionExpired?.call();
-      throw CbException('登录已过期，请重新登录', code: 'unauthorized');
-    }    if (_isIsolated(resp)) _throwEnvIsolated();
-    if (resp.statusCode == 401) {
+  Map<String, dynamic> _decode(
+    http.Response resp, {
+    String? path,
+    bool isAuthFlow = false,
+  }) {
+    // 环境级故障（402 隔离 / 404 INVALID_ENV）优先判定：可能发生在任何接口（含登录）。
+    _checkEnvStatus(resp);
+    if (!isAuthFlow && resp.statusCode == 401) {
       onSessionExpired?.call();
       throw CbException('登录已过期，请重新登录', code: 'unauthorized');
     }
     Map<String, dynamic> json;
     try {
-      json =
-          jsonDecode(resp.body.isEmpty ? '{}' : resp.body)
-              as Map<String, dynamic>;
+      final decoded = jsonDecode(resp.body.isEmpty ? '{}' : resp.body);
+      json = decoded is Map<String, dynamic>
+          ? decoded
+          : <String, dynamic>{'message': '$decoded'};
     } catch (_) {
       // 非 JSON body（网关 404 页面/代理拦截页）：带上路径与状态码便于定位。
       final preview = resp.body.length > 60
@@ -461,38 +809,109 @@ class CbClient {
       );
     }
     if (resp.statusCode >= 400) {
-      final code = json['code'] as String?;
-      final raw =
-          (json['message'] ?? json['error_description'] ?? '') as String;
+      // 兼容网关错误结构 {code, message} 与 Auth v1 OAuth2 错误结构 {error, error_code, error_description}。
+      final rawCode = json['code'] ?? json['error'];
+      String? code = rawCode?.toString();
+      final errNum = json['error_code'];
+      if ((code == null || code.isEmpty) && errNum != null) {
+        code = '$errNum';
+      }
+      final rawMsg =
+          (json['message'] ?? json['error_description'] ?? json['error'] ?? '')
+              .toString();
+      if (errNum == 4028 || (code ?? '').toLowerCase() == 'captcha_required') {
+        code = 'captcha_required';
+      }
       throw CbException(
-        _friendlyMsg(code, raw, status: resp.statusCode),
+        _friendlyMsg(code, rawMsg, status: resp.statusCode, errorCode: errNum),
         code: code,
       );
     }
     return json;
   }
 
-  /// 认证/短信类服务端错误 → 用户可读文案（覆盖频控/风控/验证码过期）。
-  static String _friendlyMsg(String? code, String raw, {int? status}) {
+  /// 认证/短信类服务端错误 → 用户可读文案（覆盖网关/Auth v1 全量错误码）。
+  static String _friendlyMsg(
+    String? code,
+    String raw, {
+    int? status,
+    Object? errorCode,
+  }) {
+    final c = (code ?? '').toLowerCase();
     final lower = raw.toLowerCase();
-    if (status == 429 || code == 'RESOURCE_EXHAUSTED') {
-      if (lower.contains('per minute')) return '发送太频繁，请 1 分钟后再试';
+    if (c == 'invalid_env' || c == 'invalid_env_status' || c == 'env_abnormal') {
+      return _envInvalidMsg();
+    }
+    if (c == 'env_isolated' ||
+        c == 'service_charge_overdue' ||
+        c == 'env_suspended') {
+      return _envIsolatedMsg;
+    }
+    if (status == 429 ||
+        c == 'resource_exhausted' ||
+        c == 'rate_limit_exceeded' ||
+        c == 'phone_code_send_limit_exceed' ||
+        errorCode == 4029) {
+      if (lower.contains('per minute') || lower.contains('60')) {
+        return '发送太频繁，请 1 分钟后再试';
+      }
       if (lower.contains('dailylimit') || lower.contains('daily')) {
         return '今日短信已达上限，请明天再试';
       }
-      return '操作太频繁，请稍后再试';
+      return '验证码发送过于频繁，请稍后再试';
     }
-    if (code == 'captcha_required' || lower.contains('captcha')) {
-      return '触发了短信风控，请稍后再试';
+    if (c == 'captcha_required' ||
+        errorCode == 4028 ||
+        lower.contains('image verification') ||
+        lower.contains('captcha_required')) {
+      return '需要完成图形验证码校验';
     }
-    if (lower.contains('verification code does not match')) {
-      return '验证码不正确，请检查后重输';
+    if (c == 'invalid_captcha' ||
+        c == 'captcha_expired' ||
+        c == 'captcha_used' ||
+        c == 'captcha_invalid') {
+      return '图形验证码错误或已过期，请刷新后重输';
     }
-    if (lower.contains('malformed jwt') || lower.contains('expired')) {
+    if (c == 'invalid_phone_number' ||
+        lower.contains('phone number format') ||
+        lower.contains('+86 prefix')) {
+      return '手机号格式不正确，请输入 11 位中国大陆手机号';
+    }
+    if (c == 'login_manner_unregisted' ||
+        c == 'provider_disabled' ||
+        lower.contains('phone number login is disabled') ||
+        lower.contains('login is disabled')) {
+      return '云环境尚未开启「手机号短信登录」，请在腾讯云开发控制台 → 身份认证 → 登录方式中开启';
+    }
+    if (c == 'phone_code_not_matched' ||
+        c == 'invalid_code' ||
+        lower.contains('verification code does not match') ||
+        lower.contains('code not match') ||
+        lower.contains('invalid verification code')) {
+      return '短信验证码不正确，请检查后重输';
+    }
+    if (c == 'phone_code_notfound_or_expired' ||
+        c == 'code_expired' ||
+        lower.contains('malformed jwt') ||
+        lower.contains('expired')) {
       return '验证码已过期，请重新获取';
     }
-    if (lower.contains('not exist')) return '账号不存在';
-    if (lower.contains('already')) return '该手机号已注册，可直接登录';
+    if (c == 'user_not_found' ||
+        c == 'not_found' ||
+        c == 'user_not_exist' ||
+        errorCode == 4004 ||
+        lower.contains('not exist') ||
+        lower.contains('user not found')) {
+      return '该手机号尚未注册';
+    }
+    if (c == 'already_exists' ||
+        c == 'phone_already_exists' ||
+        lower.contains('already')) {
+      return '该手机号已注册，可直接登录';
+    }
+    if (c == 'user_blocked' || lower.contains('blocked')) {
+      return '该账号已被停用，请联系管理员';
+    }
     return raw.isEmpty ? '请求失败（$status）' : raw;
   }
 
@@ -527,7 +946,7 @@ class CbClient {
     );
     final uri = Uri.parse('${CloudBaseConfig.gateway}/v1/rdb/rest/$table?$q');
     final resp = await _hGet(uri, headers: {'Authorization': 'Bearer $token'});
-    if (_isIsolated(resp)) _throwEnvIsolated();
+    _checkEnvStatus(resp);
     if (resp.statusCode == 401) {
       onSessionExpired?.call();
       throw CbException('登录已过期，请重新登录', code: 'unauthorized');
@@ -568,7 +987,7 @@ class CbClient {
       },
       body: jsonEncode([_pgToDb(row)]),
     );
-    if (_isIsolated(resp)) _throwEnvIsolated();
+    _checkEnvStatus(resp);
     if (resp.statusCode == 401) {
       onSessionExpired?.call();
       throw CbException('登录已过期，请重新登录', code: 'unauthorized');
@@ -601,7 +1020,7 @@ class CbClient {
       },
       body: jsonEncode(_pgToDb(fields)),
     );
-    if (_isIsolated(resp)) _throwEnvIsolated();
+    _checkEnvStatus(resp);
     if (resp.statusCode == 401) {
       onSessionExpired?.call();
       throw CbException('登录已过期，请重新登录', code: 'unauthorized');
@@ -634,7 +1053,7 @@ class CbClient {
         'Prefer': 'count=exact',
       },
     );
-    if (_isIsolated(resp)) _throwEnvIsolated();
+    _checkEnvStatus(resp);
     if (resp.statusCode == 401) {
       onSessionExpired?.call();
       throw CbException('登录已过期，请重新登录', code: 'unauthorized');
@@ -661,7 +1080,7 @@ class CbClient {
         'Prefer': 'count=exact',
       },
     );
-    if (_isIsolated(resp)) _throwEnvIsolated();
+    _checkEnvStatus(resp);
     if (resp.statusCode == 401) {
       onSessionExpired?.call();
       throw CbException('登录已过期，请重新登录', code: 'unauthorized');

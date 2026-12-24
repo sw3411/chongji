@@ -34,6 +34,14 @@ class ChongjiPalette {
     required this.infoSoft,
     required this.glassSurface,
     required this.glassBorder,
+    required this.catTerracotta,
+    required this.catSage,
+    required this.catMauve,
+    required this.catSteel,
+    required this.catRose,
+    required this.catOchre,
+    required this.catOlive,
+    required this.catSlate,
   });
 
   final Color canvas;
@@ -75,6 +83,16 @@ class ChongjiPalette {
   final Color glassSurface;
   final Color glassBorder;
 
+  /// 双轨校准分类色板（浅色温润低饱和釉色，深色提亮 +14% L* 保证芯片/图表对比度）。
+  final Color catTerracotta;
+  final Color catSage;
+  final Color catMauve;
+  final Color catSteel;
+  final Color catRose;
+  final Color catOchre;
+  final Color catOlive;
+  final Color catSlate;
+
   static const light = ChongjiPalette(
     canvas: AppTheme.lightBg,
     surface: AppTheme.lightSurface,
@@ -82,10 +100,10 @@ class ChongjiPalette {
     textPrimary: AppTheme.ink,
     textSecondary: AppTheme.inkSecondary,
     textTertiary: AppTheme.inkTertiary,
-    accent: AppTheme.green,
+    accent: AppTheme.terracotta,
     accentText: AppTheme.lAccentText,
     accentSoft: Color(0x1FD96B43),
-    buttonBg: AppTheme.brandGreen,
+    buttonBg: AppTheme.brandTerracotta,
     divider: AppTheme.lightDivider,
     gold: AppTheme.gold,
     goldText: AppTheme.goldText,
@@ -100,6 +118,14 @@ class ChongjiPalette {
     infoSoft: Color(0x1A4B7B99),
     glassSurface: Color(0xD6FFFFFF),
     glassBorder: Color(0x1F8C6D53),
+    catTerracotta: Color(0xFFC85A32),
+    catSage: Color(0xFF3B8765),
+    catMauve: Color(0xFF7E64AB),
+    catSteel: Color(0xFF437CA3),
+    catRose: Color(0xFFC45454),
+    catOchre: Color(0xFFB87824),
+    catOlive: Color(0xFF628A3F),
+    catSlate: Color(0xFF6E665E),
   );
 
   static const dark = ChongjiPalette(
@@ -109,10 +135,10 @@ class ChongjiPalette {
     textPrimary: AppTheme.dInk,
     textSecondary: AppTheme.dInkSecondary,
     textTertiary: AppTheme.dInkTertiary,
-    accent: AppTheme.greenDark,
+    accent: AppTheme.terracottaDark,
     accentText: AppTheme.dAccentText,
     accentSoft: Color(0x33EE8B64),
-    buttonBg: AppTheme.greenButtonDark,
+    buttonBg: AppTheme.terracottaButtonDark,
     divider: AppTheme.darkDivider,
     gold: Color(0xFFE5B35A),
     goldText: Color(0xFFEAC070),
@@ -127,6 +153,14 @@ class ChongjiPalette {
     infoSoft: Color(0x267EB5D6),
     glassSurface: Color(0xD61F1B18),
     glassBorder: Color(0x1FF6ECE1),
+    catTerracotta: Color(0xFFF39B77),
+    catSage: Color(0xFF74CFA4),
+    catMauve: Color(0xFFB8A1E3),
+    catSteel: Color(0xFF82BAE0),
+    catRose: Color(0xFFF08A8A),
+    catOchre: Color(0xFFEBB463),
+    catOlive: Color(0xFFA0C97A),
+    catSlate: Color(0xFFB8AEA3),
   );
 }
 
@@ -150,10 +184,16 @@ class AppTheme {
 
   // ---------- 暖阳肉垫 · 琥珀陶釉色板 ----------
 
-  /// 主色四档（保持 green/brandGreen 等历史符号兼容，实际色值为暖阳陶釉）：
-  /// [green] Accent=图标/曲线/选中态；[brandGreen] 深焙陶釉=实底 CTA/渐变深端。
-  static const Color green = Color(0xFFD96B43);
-  static const Color brandGreen = Color(0xFFBD532E);
+  /// 品牌主色四档（语义命名为 terracotta，同时保留 green/brandGreen 兼容别名）：
+  static const Color terracotta = Color(0xFFD96B43);
+  static const Color brandTerracotta = Color(0xFFBD532E);
+  static const Color terracottaLight = Color(0xFFE88A65);
+  static const Color terracottaDark = Color(0xFFEE8B64);
+  static const Color terracottaButtonDark = Color(0xFFB9502B);
+
+  // 兼容旧符号引用。
+  static const Color green = terracotta;
+  static const Color brandGreen = brandTerracotta;
 
   /// 仪式金（生日/到家纪念日/周年里程碑/用药）。
   static const Color gold = Color(0xFFD49B3E);
@@ -161,17 +201,17 @@ class AppTheme {
   /// 浅色文字级金（白底/燕麦底 5.32:1）。深色请统一用 `context.palette.goldText`。
   static const Color goldText = Color(0xFF8E6319);
 
-  static const Color greenLight = Color(0xFFE88A65);
-
-  /// 深色模式下的强调色（微光暖杏 + 深陶实底按钮，白字 4.92:1）。
-  static const Color greenDark = Color(0xFFEE8B64);
-  static const Color greenButtonDark = Color(0xFFB9502B);
+  static const Color greenLight = terracottaLight;
+  static const Color greenDark = terracottaDark;
+  static const Color greenButtonDark = terracottaButtonDark;
 
   /// AI 对话用户气泡色（深/浅）。
-  static const Color greenBubble = Color(0xFF3A251D);
-  static const Color bubbleOut = Color(0xFFFAEAE2);
+  static const Color bubbleDark = Color(0xFF3A251D);
+  static const Color bubbleLight = Color(0xFFFAEAE2);
+  static const Color greenBubble = bubbleDark;
+  static const Color bubbleOut = bubbleLight;
 
-  /// 低饱和分类色板（图表/徽标共用，暖系协调同明度家族，避免彩虹刺眼感）。
+  /// 低饱和分类色板（静态浅色兜底；页面优先经 `context.palette.cat*` 获取深浅自适应值）。
   static const Color sage = Color(0xFF5FA382);
   static const Color ochre = Color(0xFFDA9B43);
   static const Color mauve = Color(0xFF9B83C4);

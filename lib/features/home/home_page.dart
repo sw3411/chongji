@@ -9,6 +9,7 @@ import 'package:flutter_markdown/flutter_markdown.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:phosphor_flutter/phosphor_flutter.dart';
+import 'package:uuid/uuid.dart';
 
 import '../../app/image_store.dart';
 import '../../app/providers.dart';
@@ -27,10 +28,11 @@ import '../../domain/services/health_calculator.dart';
 import '../../shared/widgets/common.dart';
 import '../../shared/widgets/sync_button.dart';
 import '../diet/diet_page.dart' show dietPlansProvider;
+import '../health/quick_metric_sheet.dart';
 import '../timeline/memory_flashback.dart';
 
-/// 首页：全幅宠物照片英雄区（液态玻璃数据托盘 + 视差轮播）+
-/// 4 格快捷 Bento 工具栏 + 去年今日回忆卡 + AI 洞察 + 今日照护 + 用药打卡 + 到期提醒 + 最近时刻。
+/// 首页：黄金比例宠物照片英雄区（液态玻璃数据托盘 + 视差轮播，无图自动折叠紧凑名片）+
+/// 4 格快捷 Bento 工具栏 + 聚合今日照护驾驶舱（喂食/饮水/用药一体打卡）+ 回忆卡 + AI 洞察 + 到期提醒 + 最近时刻。
 class HomePage extends ConsumerStatefulWidget {
   const HomePage({super.key});
 
@@ -91,19 +93,14 @@ class _HomePageState extends ConsumerState<HomePage> {
     final weight = HealthCalculator.latestWeight(records);
     final bcs = HealthCalculator.latestBcs(records);
     final weightChange = HealthCalculator.weightChange(records, 30);
+    final deltaTone = weightChange == null
+        ? DeltaSemanticTone.neutral
+        : HealthCalculator.weightDeltaTone(pet, records, weightChange.$1);
     final nextDue = dues.isEmpty
         ? null
         : dues.reduce((a, b) => a.daysLeft <= b.daysLeft ? a : b);
 
     return Scaffold(
-      floatingActionButton: PressScale(
-        child: FloatingActionButton.extended(
-          onPressed: () => context.push('/ai/chat'),
-          icon: const Icon(PhosphorIconsFill.sparkle),
-          label: const Text('AI 助手'),
-          tooltip: 'AI 助手',
-        ),
-      ),
       body: RefreshIndicator.adaptive(
         onRefresh: () => manualSyncCurrentPet(ref, context),
         child: ListView(
@@ -121,32 +118,32 @@ class _HomePageState extends ConsumerState<HomePage> {
               ].take(30).toList(),
               weight: weight?.value,
               weightDelta: weightChange?.$1,
+              weightDeltaTone: deltaTone,
               bcs: bcs?.value?.toInt(),
               nextDue: nextDue,
             ),
             const Padding(
-              padding: EdgeInsets.fromLTRB(16, 16, 16, 0),
+              padding: EdgeInsets.fromLTRB(16, 14, 16, 0),
               child: _QuickBentoBar(),
             ),
-            if (flashbacks.isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
-                child: _FlashbackBanner(moment: flashbacks.first),
-              ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
-              child: _InsightCard(pet: pet, records: records),
-            ),
             _TodayCareCard(pet: pet, records: records),
-            _TodayMedsCard(pet: pet),
             if (HealthCalculator.weightAlert(records) case final alertText?)
               Padding(
-                padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+                padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
                 child: StatusBanner(
                   message: alertText,
                   tone: StatusBannerTone.warning,
                 ),
               ),
+            if (flashbacks.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
+                child: _FlashbackBanner(moment: flashbacks.first),
+              ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
+              child: _InsightCard(pet: pet, records: records),
+            ),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16),
               child: Column(
@@ -238,7 +235,7 @@ class _HomePageState extends ConsumerState<HomePage> {
   }
 }
 
-/// 照片英雄区：轮播 + 视差 + 顶部宠物切换 + 底部液态玻璃核心指标托盘。
+/// 照片英雄区：轮播 + 视差 + 顶部宠物切换/AI入口 + 底部液态玻璃核心指标托盘（无图自动折叠紧凑名片）。
 class _HeroSection extends ConsumerStatefulWidget {
   const _HeroSection({
     required this.pet,
@@ -247,6 +244,7 @@ class _HeroSection extends ConsumerStatefulWidget {
     required this.images,
     this.weight,
     this.weightDelta,
+    this.weightDeltaTone = DeltaSemanticTone.neutral,
     this.bcs,
     this.nextDue,
   });
@@ -257,6 +255,7 @@ class _HeroSection extends ConsumerStatefulWidget {
   final ScrollController? scrollController;
   final double? weight;
   final double? weightDelta;
+  final DeltaSemanticTone weightDeltaTone;
   final int? bcs;
   final DueItem? nextDue;
 
@@ -387,19 +386,22 @@ class _HeroSectionState extends ConsumerState<_HeroSection> {
     final pet = widget.pet;
     final hasAvatar =
         pet.avatarPath != null && ImageStore.exists(pet.avatarPath!);
+    final hasPhotoContent = widget.images.isNotEmpty || hasAvatar;
     final fallback = LinearGradient(
       colors: dark ? AppTheme.sceneGradientDark : AppTheme.sceneGradientLight,
       begin: Alignment.topLeft,
       end: Alignment.bottomRight,
     );
 
-    final targetH = screenH * (widget.images.isNotEmpty ? 0.64 : 0.56);
-    final photoH = hasAvatar && _aspect != null
-        ? (screenW * _aspect!).clamp(targetH * 0.90, screenH * 0.80)
+    final targetH = hasPhotoContent
+        ? (screenH * 0.49).clamp(336.0, 464.0)
+        : (statusTop + 224.0);
+    final photoH = hasPhotoContent && hasAvatar && _aspect != null
+        ? (screenW * _aspect!).clamp(targetH * 0.92, screenH * 0.55)
         : targetH;
     final hasParallax = widget.images.isNotEmpty;
-    final maxShift = photoH * 0.18;
-    final photoLayerH = hasParallax ? photoH * 1.18 : photoH;
+    final maxShift = photoH * 0.16;
+    final photoLayerH = hasParallax ? photoH * 1.16 : photoH;
 
     return SizedBox(
       height: photoH,
@@ -425,27 +427,28 @@ class _HeroSectionState extends ConsumerState<_HeroSection> {
                   )
                 : _buildPhotoPages(hasAvatar, fallback, pet),
           ),
-          Positioned.fill(
-            child: IgnorePointer(
-              child: ColoredBox(
-                color: Colors.black.withValues(alpha: dark ? 0.06 : 0.10),
+          if (hasPhotoContent)
+            Positioned.fill(
+              child: IgnorePointer(
+                child: ColoredBox(
+                  color: Colors.black.withValues(alpha: dark ? 0.06 : 0.08),
+                ),
               ),
             ),
-          ),
           // 底部暗纱，让液态玻璃托盘与轮播点清晰可读。
           Positioned(
             left: 0,
             right: 0,
             bottom: 0,
-            height: 220,
+            height: hasPhotoContent ? 190 : 120,
             child: const IgnorePointer(
               child: DecoratedBox(
                 decoration: BoxDecoration(
                   gradient: LinearGradient(
                     colors: [
                       Color(0x00000000),
-                      Color(0x30000000),
-                      Color(0x8A000000),
+                      Color(0x28000000),
+                      Color(0x7A000000),
                     ],
                     stops: [0, 0.5, 1],
                     begin: Alignment.topCenter,
@@ -456,31 +459,32 @@ class _HeroSectionState extends ConsumerState<_HeroSection> {
             ),
           ),
           // 顶部暗纱。
-          Positioned(
-            top: 0,
-            left: 0,
-            right: 0,
-            height: screenH * 0.34,
-            child: const IgnorePointer(
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    colors: [
-                      Color(0x70000000),
-                      Color(0x22000000),
-                      Color(0x00000000),
-                    ],
-                    stops: [0, 0.5, 1],
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
+          if (hasPhotoContent)
+            Positioned(
+              top: 0,
+              left: 0,
+              right: 0,
+              height: screenH * 0.26,
+              child: const IgnorePointer(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      colors: [
+                        Color(0x68000000),
+                        Color(0x1F000000),
+                        Color(0x00000000),
+                      ],
+                      stops: [0, 0.5, 1],
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                    ),
                   ),
                 ),
               ),
             ),
-          ),
-          // 顶部导航 + 问候。
+          // 顶部导航 + 问候 + 无图轻引导。
           Positioned(
-            top: statusTop + 8,
+            top: statusTop + 6,
             left: 20,
             right: 12,
             child: Column(
@@ -501,19 +505,69 @@ class _HeroSectionState extends ConsumerState<_HeroSection> {
                     const SyncButtonLight(),
                     IconButton(
                       icon: const Icon(
+                        PhosphorIconsDuotone.sparkle,
+                        color: Colors.white,
+                        shadows: AppTheme.bannerShadow,
+                      ),
+                      tooltip: 'AI 助手',
+                      visualDensity: VisualDensity.compact,
+                      onPressed: () => context.push('/ai/chat'),
+                    ),
+                    IconButton(
+                      icon: const Icon(
                         PhosphorIconsDuotone.gear,
                         color: Colors.white,
                         shadows: AppTheme.bannerShadow,
                       ),
                       tooltip: '设置',
+                      visualDensity: VisualDensity.compact,
                       onPressed: () => context.push('/settings'),
                     ),
                   ],
                 ),
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(4, 10, 12, 0),
+                  padding: const EdgeInsets.fromLTRB(4, 6, 12, 0),
                   child: _Greeting(pet: pet, onPhoto: true),
                 ),
+                if (!hasPhotoContent)
+                  Padding(
+                    padding: const EdgeInsets.only(left: 4, top: 10),
+                    child: InkWell(
+                      onTap: () => context.push('/moment/new'),
+                      borderRadius: BorderRadius.circular(14),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 5,
+                        ),
+                        decoration: BoxDecoration(
+                          color: Colors.white.withValues(alpha: 0.16),
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(
+                            color: Colors.white.withValues(alpha: 0.24),
+                            width: 0.8,
+                          ),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(
+                              PhosphorIconsDuotone.cameraPlus,
+                              size: 14,
+                              color: Colors.white,
+                            ),
+                            const SizedBox(width: 5),
+                            Text(
+                              '记录一张生活照，点亮它的专属封面 →',
+                              style: AppTheme.captionSm(Colors.white).copyWith(
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
               ],
             ),
           ),
@@ -521,7 +575,7 @@ class _HeroSectionState extends ConsumerState<_HeroSection> {
           if (_carouselActive)
             Positioned(
               right: 22,
-              bottom: 118,
+              bottom: 112,
               child: Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                 decoration: BoxDecoration(
@@ -554,15 +608,15 @@ class _HeroSectionState extends ConsumerState<_HeroSection> {
           Positioned(
             left: 16,
             right: 16,
-            bottom: 16,
+            bottom: 14,
             child: _HeroGlassTray(
               weight: widget.weight,
               weightDelta: widget.weightDelta,
+              weightDeltaTone: widget.weightDeltaTone,
               bcs: widget.bcs,
               nextDue: widget.nextDue,
-              onWeightTap: () =>
-                  context.push('/health/record/new', extra: 'weight'),
-              onBcsTap: () => context.push('/health/record/new', extra: 'bcs'),
+              onWeightTap: () => showQuickMetricSheet(context),
+              onBcsTap: () => showQuickMetricSheet(context, initialBcs: true),
               onDueTap: () => context.go('/health'),
             ),
           ),
@@ -647,6 +701,7 @@ class _HeroGlassTray extends StatelessWidget {
   const _HeroGlassTray({
     required this.weight,
     required this.weightDelta,
+    this.weightDeltaTone = DeltaSemanticTone.neutral,
     required this.bcs,
     required this.nextDue,
     required this.onWeightTap,
@@ -656,6 +711,7 @@ class _HeroGlassTray extends StatelessWidget {
 
   final double? weight;
   final double? weightDelta;
+  final DeltaSemanticTone weightDeltaTone;
   final int? bcs;
   final DueItem? nextDue;
   final VoidCallback onWeightTap;
@@ -665,12 +721,30 @@ class _HeroGlassTray extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final delta = weightDelta;
+    final (Color deltaBg, Color deltaFg) = switch (weightDeltaTone) {
+      DeltaSemanticTone.positive => (
+          const Color(0x455FA382),
+          const Color(0xFFB9F5D8),
+        ),
+      DeltaSemanticTone.caution => (
+          const Color(0x45E5B35A),
+          const Color(0xFFFFE5B0),
+        ),
+      DeltaSemanticTone.alert => (
+          const Color(0x4CE0625B),
+          const Color(0xFFFFC7C4),
+        ),
+      DeltaSemanticTone.neutral => (
+          Colors.white.withValues(alpha: 0.16),
+          Colors.white,
+        ),
+    };
     return ClipRRect(
       borderRadius: BorderRadius.circular(22),
       child: BackdropFilter(
         filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
         child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
           decoration: BoxDecoration(
             color: Colors.black.withValues(alpha: 0.34),
             borderRadius: BorderRadius.circular(22),
@@ -681,7 +755,7 @@ class _HeroGlassTray extends StatelessWidget {
           ),
           child: Row(
             children: [
-              // 当前体重（宽一档，带 Manrope 大数字与 30 天变化）
+              // 当前体重（宽一档，带 Manrope 大数字与目标导向着色变化）
               Expanded(
                 flex: 12,
                 child: GestureDetector(
@@ -709,16 +783,18 @@ class _HeroGlassTray extends StatelessWidget {
                                 vertical: 1,
                               ),
                               decoration: BoxDecoration(
-                                color: Colors.white.withValues(alpha: 0.16),
+                                color: deltaBg,
                                 borderRadius: BorderRadius.circular(6),
                               ),
                               child: Text(
                                 '${delta > 0 ? '+' : ''}${delta.toStringAsFixed(1)}',
-                                style: const TextStyle(
+                                style: TextStyle(
                                   fontSize: 10,
                                   fontWeight: FontWeight.w700,
-                                  color: Colors.white,
-                                  fontFeatures: [FontFeature.tabularFigures()],
+                                  color: deltaFg,
+                                  fontFeatures: const [
+                                    FontFeature.tabularFigures(),
+                                  ],
                                 ),
                               ),
                             ),
@@ -1033,7 +1109,7 @@ class _FlashbackBanner extends StatelessWidget {
   }
 }
 
-/// 今日照护卡片（今日喂食打卡 + 饮水进度与快捷加量）。
+/// 今日照护 Bento 驾驶舱（聚合今日喂食打卡 + 饮水进度 + 进行中用药打卡）。
 class _TodayCareCard extends ConsumerWidget {
   const _TodayCareCard({required this.pet, required this.records});
 
@@ -1053,6 +1129,15 @@ class _TodayCareCard extends ConsumerWidget {
         careMap[DailyCareNotifier.entryKey(pet.id, today)] ??
             const DailyCareDay();
 
+    final medPlans =
+        (ref.watch(medicationPlansProvider(pet.id)).valueOrNull ??
+                const <MedicationPlan>[])
+            .where((x) => x.isOngoing)
+            .toList();
+    final medLogs =
+        ref.watch(medLogsProvider(pet.id)).valueOrNull ??
+        const <String, Set<int>>{};
+
     final latestWeight = HealthCalculator.latestWeight(records)?.value;
     final breed = findBreed(pet.breed, pet.species);
     final refWeight =
@@ -1060,7 +1145,7 @@ class _TodayCareCard extends ConsumerWidget {
     final targetWater = todayPlan?.waterMl ??
         (refWeight == null ? null : DietCalculator.waterMl(refWeight, pet.species));
 
-    if (todayPlan == null && targetWater == null) {
+    if (todayPlan == null && targetWater == null && medPlans.isEmpty) {
       return const SizedBox.shrink();
     }
 
@@ -1068,6 +1153,16 @@ class _TodayCareCard extends ConsumerWidget {
     final waterGoal = targetWater?.round() ?? 0;
     final waterProgress =
         waterGoal <= 0 ? 0.0 : (care.waterMl / waterGoal).clamp(0.0, 1.0);
+
+    final mealsDone = care.checkedMeals.where((i) => i < meals.length).length;
+    final medTotal = medPlans.fold<int>(0, (s, x) => s + x.timesPerDay);
+    final medDone = medPlans.fold<int>(
+      0,
+      (s, x) => s + (medLogs[x.id]?.length ?? 0).clamp(0, x.timesPerDay),
+    );
+    final totalTasks = meals.length + medTotal + (waterGoal > 0 ? 1 : 0);
+    final doneTasks =
+        mealsDone + medDone + (waterGoal > 0 && waterProgress >= 1.0 ? 1 : 0);
 
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -1078,13 +1173,14 @@ class _TodayCareCard extends ConsumerWidget {
             title: '今日照护',
             icon: PhosphorIconsDuotone.bowlFood,
             iconColor: p.success,
+            badge: totalTasks > 0 ? '$doneTasks/$totalTasks' : null,
             trailing: InkWell(
               onTap: () => context.go('/diet'),
               borderRadius: BorderRadius.circular(10),
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
                 child: Text(
-                  '去饮食页 →',
+                  '饮食计划 →',
                   style: AppTheme.footnote(p.accentText).copyWith(
                     fontWeight: FontWeight.w600,
                   ),
@@ -1101,6 +1197,12 @@ class _TodayCareCard extends ConsumerWidget {
                   if (meals.isNotEmpty) ...[
                     Row(
                       children: [
+                        Icon(
+                          PhosphorIconsDuotone.bowlFood,
+                          size: 15,
+                          color: p.accentText,
+                        ),
+                        const SizedBox(width: 5),
                         Text(
                           '今日喂食',
                           style: AppTheme.footnote(p.textSecondary)
@@ -1108,8 +1210,12 @@ class _TodayCareCard extends ConsumerWidget {
                         ),
                         const Spacer(),
                         Text(
-                          '${care.checkedMeals.where((i) => i < meals.length).length}/${meals.length} 餐',
-                          style: AppTheme.captionSm(p.success).copyWith(
+                          '$mealsDone/${meals.length} 餐',
+                          style: AppTheme.captionSm(
+                            mealsDone >= meals.length && meals.isNotEmpty
+                                ? p.success
+                                : p.textSecondary,
+                          ).copyWith(
                             fontWeight: FontWeight.w700,
                             fontFeatures: const [FontFeature.tabularFigures()],
                           ),
@@ -1126,16 +1232,21 @@ class _TodayCareCard extends ConsumerWidget {
                             label:
                                 '${meals[i].time.isEmpty ? '' : '${meals[i].time} '}${meals[i].name}',
                             checked: care.checkedMeals.contains(i),
-                            onTap: () {
+                            meta: care.mealNoteOf(i),
+                            onTap: () async {
                               HapticFeedback.selectionClick();
-                              ref
+                              if (!await ensureWritable(ref, context, pet.id)) {
+                                return;
+                              }
+                              await ref
                                   .read(dailyCareProvider.notifier)
                                   .toggleMeal(pet.id, i, today);
+                              autoPushIfNeeded(ref, pet.id);
                             },
                           ),
                       ],
                     ),
-                    if (waterGoal > 0) ...[
+                    if (waterGoal > 0 || medPlans.isNotEmpty) ...[
                       const SizedBox(height: 12),
                       Divider(height: 1, color: p.divider),
                       const SizedBox(height: 12),
@@ -1146,31 +1257,45 @@ class _TodayCareCard extends ConsumerWidget {
                       children: [
                         Icon(PhosphorIconsDuotone.drop, size: 15, color: p.info),
                         const SizedBox(width: 5),
-                        Text(
-                          '饮水 ${care.waterMl} / $waterGoal ml',
-                          style: AppTheme.footnote(p.textPrimary).copyWith(
-                            fontWeight: FontWeight.w600,
-                            fontFeatures: const [FontFeature.tabularFigures()],
+                        Expanded(
+                          child: Text(
+                            '饮水 ${care.waterMl} / $waterGoal ml'
+                            '${care.updatedBy.isEmpty ? '' : ' · ${care.updatedBy}'}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: AppTheme.footnote(p.textPrimary).copyWith(
+                              fontWeight: FontWeight.w600,
+                              fontFeatures: const [
+                                FontFeature.tabularFigures(),
+                              ],
+                            ),
                           ),
                         ),
-                        const Spacer(),
                         _WaterAddBtn(
                           label: '+50',
-                          onTap: () {
+                          onTap: () async {
                             HapticFeedback.selectionClick();
-                            ref
+                            if (!await ensureWritable(ref, context, pet.id)) {
+                              return;
+                            }
+                            await ref
                                 .read(dailyCareProvider.notifier)
                                 .addWater(pet.id, 50, today);
+                            autoPushIfNeeded(ref, pet.id);
                           },
                         ),
                         const SizedBox(width: 6),
                         _WaterAddBtn(
                           label: '+100',
-                          onTap: () {
+                          onTap: () async {
                             HapticFeedback.selectionClick();
-                            ref
+                            if (!await ensureWritable(ref, context, pet.id)) {
+                              return;
+                            }
+                            await ref
                                 .read(dailyCareProvider.notifier)
                                 .addWater(pet.id, 100, today);
+                            autoPushIfNeeded(ref, pet.id);
                           },
                         ),
                       ],
@@ -1185,6 +1310,160 @@ class _TodayCareCard extends ConsumerWidget {
                         color: waterProgress >= 1.0 ? p.success : p.info,
                       ),
                     ),
+                    if (medPlans.isNotEmpty) ...[
+                      const SizedBox(height: 12),
+                      Divider(height: 1, color: p.divider),
+                      const SizedBox(height: 12),
+                    ],
+                  ],
+                  if (medPlans.isNotEmpty) ...[
+                    Row(
+                      children: [
+                        Icon(
+                          PhosphorIconsDuotone.pill,
+                          size: 15,
+                          color: p.goldText,
+                        ),
+                        const SizedBox(width: 5),
+                        Text(
+                          '今日用药',
+                          style: AppTheme.footnote(p.textSecondary)
+                              .copyWith(fontWeight: FontWeight.w600),
+                        ),
+                        const Spacer(),
+                        Text(
+                          '$medDone/$medTotal 次',
+                          style: AppTheme.captionSm(
+                            medDone >= medTotal ? p.success : p.goldText,
+                          ).copyWith(
+                            fontWeight: FontWeight.w700,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    for (var idx = 0; idx < medPlans.length; idx++) ...[
+                      if (idx > 0) const SizedBox(height: 8),
+                      Builder(
+                        builder: (context) {
+                          final plan = medPlans[idx];
+                          final takenSet =
+                              medLogs[plan.id] ?? const <int>{};
+                          return Row(
+                            children: [
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      '${plan.name}${plan.dose.isEmpty ? '' : ' · ${plan.dose}'}',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: AppTheme.subhead(p.textPrimary)
+                                          .copyWith(
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                    if (plan.slotTimesLabel.isNotEmpty)
+                                      Text(
+                                        plan.slotTimesLabel,
+                                        style: AppTheme.captionSm(
+                                          p.textSecondary,
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                              ),
+                              for (var slot = 0;
+                                  slot < plan.timesPerDay;
+                                  slot++)
+                                Padding(
+                                  padding: EdgeInsets.only(
+                                    left: slot == 0 ? 8 : 6,
+                                  ),
+                                  child: InkWell(
+                                    onTap: () async {
+                                      HapticFeedback.selectionClick();
+                                      if (!await ensureWritable(
+                                        ref,
+                                        context,
+                                        pet.id,
+                                      )) {
+                                        return;
+                                      }
+                                      final wasTaken = takenSet.contains(slot);
+                                      if (wasTaken) {
+                                        await ref
+                                            .read(medicationRepoProvider)
+                                            .untake(plan.id, slot);
+                                      } else {
+                                        await ref
+                                            .read(medicationRepoProvider)
+                                            .take(plan.id, slot);
+                                      }
+                                      ref.invalidate(medLogsProvider(pet.id));
+                                      autoPushIfNeeded(ref, pet.id);
+                                      if (!wasTaken && context.mounted) {
+                                        showAutoToast(
+                                          context,
+                                          '已打卡 ${plan.name}（第 ${slot + 1} 次）',
+                                          actionLabel: '撤销',
+                                          onAction: () async {
+                                            await ref
+                                                .read(medicationRepoProvider)
+                                                .untake(plan.id, slot);
+                                            ref.invalidate(
+                                              medLogsProvider(pet.id),
+                                            );
+                                            autoPushIfNeeded(ref, pet.id);
+                                          },
+                                        );
+                                      }
+                                    },
+                                    borderRadius: BorderRadius.circular(12),
+                                    child: Semantics(
+                                      label:
+                                          '${plan.name} 第${slot + 1}次用药${takenSet.contains(slot) ? '已打卡' : '未打卡'}',
+                                      button: true,
+                                      child: AnimatedScale(
+                                        scale: takenSet.contains(slot)
+                                            ? 1.08
+                                            : 1.0,
+                                        duration: Motion.normal,
+                                        curve: Curves.easeOutBack,
+                                        child: Container(
+                                          width: 26,
+                                          height: 26,
+                                          decoration: BoxDecoration(
+                                            shape: BoxShape.circle,
+                                            color: takenSet.contains(slot)
+                                                ? p.gold
+                                                : p.surfaceAlt,
+                                            border: Border.all(
+                                              color: takenSet.contains(slot)
+                                                  ? p.gold
+                                                  : p.divider,
+                                              width: 0.9,
+                                            ),
+                                          ),
+                                          child: Icon(
+                                            PhosphorIconsBold.check,
+                                            size: 13,
+                                            color: takenSet.contains(slot)
+                                                ? Colors.white
+                                                : p.textTertiary,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          );
+                        },
+                      ),
+                    ],
                   ],
                 ],
               ),
@@ -1201,11 +1480,13 @@ class _MealCheckPill extends StatelessWidget {
     required this.label,
     required this.checked,
     required this.onTap,
+    this.meta,
   });
 
   final String label;
   final bool checked;
   final VoidCallback onTap;
+  final String? meta;
 
   @override
   Widget build(BuildContext context) {
@@ -1239,7 +1520,7 @@ class _MealCheckPill extends StatelessWidget {
               const SizedBox(width: 5),
               Flexible(
                 child: Text(
-                  label,
+                  meta == null || meta!.isEmpty ? label : '$label · $meta',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: AppTheme.footnote(
@@ -1392,7 +1673,7 @@ class _MomentCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = context.palette;
-    final color = momentTypeColor(moment.type);
+    final color = momentTypeColor(moment.type, p);
     final hasPhoto = moment.imagePaths.isNotEmpty &&
         ImageStore.exists(moment.imagePaths.first);
     return PressScale(
@@ -1596,9 +1877,10 @@ class _DueGroup extends ConsumerWidget {
     if (ok != true || !context.mounted) return;
     if (!await ensureWritable(ref, context, pet.id)) return;
     final now = DateTime.now();
+    final createdId = const Uuid().v4();
     await ref.read(healthRepoProvider).upsert(
           HealthRecord(
-            id: '',
+            id: createdId,
             petId: pet.id,
             type: type,
             date: DateTime(now.year, now.month, now.day),
@@ -1625,6 +1907,11 @@ class _DueGroup extends ConsumerWidget {
       showAutoToast(
         context,
         cycle == null ? '已记录 🐾' : '已记录，下次 ${next.month}月${next.day}日 🐾',
+        actionLabel: '撤销',
+        onAction: () async {
+          await ref.read(healthRepoProvider).delete(createdId);
+          autoPushIfNeeded(ref, pet.id);
+        },
       );
     }
   }
@@ -1665,7 +1952,7 @@ class _CompleteButton extends StatelessWidget {
   }
 }
 
-/// 首页 AI 综合判断卡：统一白瓷片容器 + 暖陶点缀。
+/// 首页 AI 综合判断卡：统一白瓷片容器 + 暖陶点缀 + 一键进入对话追问。
 class _InsightCard extends ConsumerStatefulWidget {
   const _InsightCard({required this.pet, required this.records});
 
@@ -1834,6 +2121,22 @@ class _InsightCardState extends ConsumerState<_InsightCard> {
                   const SizedBox(width: 4),
                   Text(_updatedLabel(), style: AppTheme.captionSm(p.textTertiary)),
                   const Spacer(),
+                  InkWell(
+                    onTap: () => context.push('/ai/chat'),
+                    borderRadius: BorderRadius.circular(12),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 5,
+                      ),
+                      child: Text(
+                        '问 AI →',
+                        style: AppTheme.captionSm(p.accentText)
+                            .copyWith(fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
                   if (_loading)
                     SizedBox(
                       width: 16,
@@ -1899,7 +2202,10 @@ class _InsightCardState extends ConsumerState<_InsightCard> {
                       style: AppTheme.subhead(p.textSecondary),
                     ),
                   ),
-                  const SizedBox(width: 8),
+                  TextButton(
+                    onPressed: () => context.push('/ai/chat'),
+                    child: const Text('对话'),
+                  ),
                   PressScale(
                     child: InkWell(
                       onTap: _generate,
@@ -1933,154 +2239,6 @@ class _InsightCardState extends ConsumerState<_InsightCard> {
               ),
           ],
         ),
-      ),
-    );
-  }
-}
-
-/// 首页「今日用药」打卡卡：进行中计划 × 时段圆点，点按打卡含只读守卫与自动推送。
-class _TodayMedsCard extends ConsumerWidget {
-  const _TodayMedsCard({required this.pet});
-
-  final Pet pet;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final p = context.palette;
-    final plans =
-        (ref.watch(medicationPlansProvider(pet.id)).valueOrNull ??
-                const <MedicationPlan>[])
-            .where((x) => x.isOngoing)
-            .toList();
-    if (plans.isEmpty) return const SizedBox.shrink();
-    final logs =
-        ref.watch(medLogsProvider(pet.id)).valueOrNull ??
-        const <String, Set<int>>{};
-
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          AppSectionHeader(
-            title: '今日用药',
-            icon: PhosphorIconsDuotone.pill,
-            iconColor: p.goldText,
-            badge: '${plans.length}',
-          ),
-          GroupedCard(
-            dividerIndent: 62,
-            children: [
-              for (final plan in plans)
-                Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 14,
-                    vertical: 12,
-                  ),
-                  child: Row(
-                    children: [
-                      Container(
-                        width: 36,
-                        height: 36,
-                        decoration: BoxDecoration(
-                          color: p.goldSoft,
-                          shape: BoxShape.circle,
-                        ),
-                        child: Icon(
-                          PhosphorIconsDuotone.pill,
-                          size: 19,
-                          color: p.goldText,
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              '${plan.name}${plan.dose.isEmpty ? '' : ' · ${plan.dose}'}',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: AppTheme.cardTitle(p.textPrimary),
-                            ),
-                            Text(
-                              plan.slotTimesLabel,
-                              style: AppTheme.captionSm(p.textSecondary),
-                            ),
-                          ],
-                        ),
-                      ),
-                      for (var slot = 0; slot < plan.timesPerDay; slot++)
-                        Padding(
-                          padding: EdgeInsets.only(left: slot == 0 ? 8 : 6),
-                          child: InkWell(
-                            onTap: () async {
-                              HapticFeedback.selectionClick();
-                              if (!await ensureWritable(ref, context, pet.id)) {
-                                return;
-                              }
-                              final takenSet = logs[plan.id] ?? const <int>{};
-                              if (takenSet.contains(slot)) {
-                                await ref
-                                    .read(medicationRepoProvider)
-                                    .untake(plan.id, slot);
-                              } else {
-                                await ref
-                                    .read(medicationRepoProvider)
-                                    .take(plan.id, slot);
-                              }
-                              ref.invalidate(medLogsProvider(pet.id));
-                              autoPushIfNeeded(ref, pet.id);
-                            },
-                            borderRadius: BorderRadius.circular(12),
-                            child: Semantics(
-                              label: plan.slotTimesLabel.isNotEmpty
-                                  ? '${plan.name} 第${slot + 1}次用药${(logs[plan.id] ?? const <int>{}).contains(slot) ? '已打卡，点按撤销' : '未打卡，点按打卡'}'
-                                  : '${plan.name} 用药打卡',
-                              button: true,
-                              child: AnimatedScale(
-                                scale: (logs[plan.id] ?? const <int>{})
-                                        .contains(slot)
-                                    ? 1.10
-                                    : 1.0,
-                                duration: Motion.normal,
-                                curve: Curves.easeOutBack,
-                                child: Container(
-                                  width: 26,
-                                  height: 26,
-                                  decoration: BoxDecoration(
-                                    shape: BoxShape.circle,
-                                    color: (logs[plan.id] ?? const <int>{})
-                                            .contains(slot)
-                                        ? p.gold
-                                        : p.surfaceAlt,
-                                    border: Border.all(
-                                      color: (logs[plan.id] ?? const <int>{})
-                                              .contains(slot)
-                                          ? p.gold
-                                          : p.divider,
-                                      width: 0.9,
-                                    ),
-                                  ),
-                                  child: Icon(
-                                    PhosphorIconsBold.check,
-                                    size: 13,
-                                    color: (logs[plan.id] ?? const <int>{})
-                                            .contains(slot)
-                                        ? Colors.white
-                                        : p.textTertiary,
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                    ],
-                  ),
-                ),
-            ],
-          ),
-        ],
       ),
     );
   }

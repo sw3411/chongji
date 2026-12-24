@@ -8,6 +8,56 @@ import 'ai_service.dart';
 class QuickAddLocalParser {
   QuickAddLocalParser._();
 
+  static final _clauseSplitter = RegExp(
+    r'[；;\n]+|[，,]\s*(?:顺便|另外|同时|然后|又|还(?:有)?(?=\D))',
+  );
+
+  /// 支持复合句拆分解析（如「今天称重5.2公斤，顺便买了180块猫粮」→ 2 条草稿）。
+  static List<QuickAddDraft> parseMany(
+    String input,
+    List<String> petNames, {
+    DateTime? now,
+  }) {
+    final trimmed = input.trim();
+    if (trimmed.isEmpty) return const [];
+    final clauses = trimmed
+        .split(_clauseSplitter)
+        .map((s) => s.trim())
+        .where((s) => s.isNotEmpty)
+        .toList();
+    if (clauses.length <= 1) {
+      final single = parse(trimmed, petNames, now: now);
+      return single == null ? const [] : [single];
+    }
+    // 首句可能带有日期/宠物名上下文，子句未显式提及时继承首句日期与宠物名。
+    final firstParsed = parse(clauses.first, petNames, now: now);
+    final out = <QuickAddDraft>[];
+    for (var i = 0; i < clauses.length; i++) {
+      final c = clauses[i];
+      var d = parse(c, petNames, now: now);
+      if (d != null) {
+        if (i > 0 && firstParsed != null) {
+          final hasOwnDate = c.contains('昨天') ||
+              c.contains('前天') ||
+              c.contains('今天') ||
+              RegExp(r'\d+\s*天前').hasMatch(c);
+          final hasOwnPet =
+              petNames.any((name) => name.isNotEmpty && c.contains(name));
+          d = d.copyWith(
+            date: hasOwnDate ? d.date : firstParsed.date,
+            petName: hasOwnPet ? d.petName : firstParsed.petName,
+          );
+        }
+        out.add(d);
+      }
+    }
+    if (out.isEmpty) {
+      final fallback = parse(trimmed, petNames, now: now);
+      return fallback == null ? const [] : [fallback];
+    }
+    return out;
+  }
+
   static QuickAddDraft? parse(
     String input,
     List<String> petNames, {

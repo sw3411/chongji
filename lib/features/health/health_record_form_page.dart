@@ -36,9 +36,23 @@ class _HealthRecordFormPageState extends ConsumerState<HealthRecordFormPage> {
   final _notesController = TextEditingController();
   String? _linkedExpenseId;
 
+  static const _kSymptomPresets = [
+    '软便/腹泻',
+    '呕吐',
+    '食欲下降',
+    '精神萎靡',
+    '打喷嚏/咳嗽',
+    '眼鼻分泌物',
+    '排尿异常',
+    '皮肤抓挠',
+  ];
+  static const _kSeverityPresets = ['轻度观察', '明显异常', '持续加重'];
+
   HealthRecordType _type = HealthRecordType.weight;
   DateTime _date = DateTime.now();
   int? _cycleDays;
+  String _symptomSeverity = '';
+  bool _showAllTypes = true;
   List<String> _imagePaths = [];
   bool _loading = true;
   bool _saving = false;
@@ -52,7 +66,31 @@ class _HealthRecordFormPageState extends ConsumerState<HealthRecordFormPage> {
   void initState() {
     super.initState();
     _type = HealthRecordType.fromName(widget.initialType);
+    _showAllTypes = widget.initialType == null && widget.existingId == null;
     _load();
+  }
+
+  List<String> _parseSymptomTokens(String raw) => raw
+      .split(RegExp(r'[、，,;；]+'))
+      .map((s) => s.trim())
+      .where((s) => s.isNotEmpty)
+      .toList();
+
+  void _toggleSymptomTag(String tag) {
+    HapticFeedback.selectionClick();
+    final tokens = _parseSymptomTokens(_diagnosisController.text);
+    if (tokens.contains(tag)) {
+      tokens.remove(tag);
+    } else {
+      tokens.add(tag);
+    }
+    final next = tokens.join('、');
+    setState(() {
+      _diagnosisController.value = TextEditingValue(
+        text: next,
+        selection: TextSelection.collapsed(offset: next.length),
+      );
+    });
   }
 
   String _textSnap() => FormExitGuard.snapshot([
@@ -64,7 +102,7 @@ class _HealthRecordFormPageState extends ConsumerState<HealthRecordFormPage> {
       ]);
 
   String _stateSnap() =>
-      '${_type.name}|${_date.year}-${_date.month}-${_date.day}|$_cycleDays|${_imagePaths.join('\u0000')}';
+      '${_type.name}|${_date.year}-${_date.month}-${_date.day}|$_cycleDays|$_symptomSeverity|${_imagePaths.join('\u0000')}';
 
   Future<void> _load() async {
     final pet = ref.read(currentPetProvider);
@@ -83,7 +121,11 @@ class _HealthRecordFormPageState extends ConsumerState<HealthRecordFormPage> {
               ? record.value!.toInt().toString()
               : record.value.toString();
         }
-        _textController.text = record.textValue ?? '';
+        if (record.type == HealthRecordType.symptom) {
+          _symptomSeverity = record.textValue ?? '';
+        } else {
+          _textController.text = record.textValue ?? '';
+        }
         _diagnosisController.text = record.diagnosis ?? '';
         _notesController.text = record.notes ?? '';
         final linked = (await ref.read(expenseRepoProvider).getAll())
@@ -151,6 +193,11 @@ class _HealthRecordFormPageState extends ConsumerState<HealthRecordFormPage> {
           return;
         }
       }
+      final savedTextValue = _type == HealthRecordType.symptom
+          ? (_symptomSeverity.trim().isEmpty ? null : _symptomSeverity.trim())
+          : (_textController.text.trim().isEmpty
+              ? null
+              : _textController.text.trim());
       await ref.read(healthRepoProvider).upsert(
             HealthRecord(
               id: recordId,
@@ -158,9 +205,7 @@ class _HealthRecordFormPageState extends ConsumerState<HealthRecordFormPage> {
               type: _type,
               date: DateTime(_date.year, _date.month, _date.day),
               value: value,
-              textValue: _textController.text.trim().isEmpty
-                  ? null
-                  : _textController.text.trim(),
+              textValue: savedTextValue,
               diagnosis: _diagnosisController.text.trim().isEmpty
                   ? null
                   : _diagnosisController.text.trim(),
@@ -262,45 +307,55 @@ class _HealthRecordFormPageState extends ConsumerState<HealthRecordFormPage> {
   Widget build(BuildContext context) {
     final p = context.palette;
     if (_loading) return Scaffold(body: loadingView);
+    final typeColor = recordTypeColor(_type, p);
+    final activeSymptomTokens = _parseSymptomTokens(_diagnosisController.text);
 
     return FormExitGuard(
       dirty: () => _textSnap() != _snapText || _stateSnap() != _snapState,
-      child: Scaffold(
-        appBar: AppBar(
-          title: Row(
-            children: [
-              Container(
-                width: 30,
-                height: 30,
-                decoration: BoxDecoration(
-                  color: recordTypeColor(_type).withValues(alpha: 0.14),
-                  shape: BoxShape.circle,
-                ),
-                child: Icon(
-                  recordTypeIcon(_type),
-                  size: 16,
-                  color: recordTypeColor(_type),
-                ),
+      child: PageScaffold(
+        showBack: true,
+        title: _isEdit ? '编辑记录' : '健康记录',
+        titleWidget: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 30,
+              height: 30,
+              decoration: BoxDecoration(
+                color: typeColor.withValues(alpha: 0.14),
+                shape: BoxShape.circle,
               ),
-              const SizedBox(width: 10),
-              Text(_isEdit ? '编辑记录' : '健康记录'),
-            ],
-          ),
-          actions: [
-            if (_isEdit)
-              IconButton(
-                icon: Icon(
-                  PhosphorIconsDuotone.trashSimple,
-                  color: p.danger,
-                ),
-                tooltip: '删除记录',
-                onPressed: () {
-                  HapticFeedback.heavyImpact();
-                  _delete();
-                },
+              child: Icon(
+                recordTypeIcon(_type),
+                size: 16,
+                color: typeColor,
               ),
+            ),
+            const SizedBox(width: 10),
+            Flexible(
+              child: Text(
+                _isEdit ? '编辑记录' : '健康记录',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: AppTheme.title(p.textPrimary),
+              ),
+            ),
           ],
         ),
+        actions: [
+          if (_isEdit)
+            IconButton(
+              icon: Icon(
+                PhosphorIconsDuotone.trashSimple,
+                color: p.danger,
+              ),
+              tooltip: '删除记录',
+              onPressed: () {
+                HapticFeedback.heavyImpact();
+                _delete();
+              },
+            ),
+        ],
         bottomNavigationBar: FormSaveBar(
           loading: _saving,
           onPressed: _saving ? null : _save,
@@ -310,24 +365,96 @@ class _HealthRecordFormPageState extends ConsumerState<HealthRecordFormPage> {
           child: ListView(
             padding: const EdgeInsets.all(16),
             children: [
-              FormSection(
-                label: '记录类型',
-                subtitle: '选好后只显示这个类型要填的字段',
-                child: Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: HealthRecordType.values
-                      .map(
-                        (t) => SelectChip(
-                          t.label,
-                          selected: _type == t,
-                          color: recordTypeColor(t),
-                          onSelected: (_) => setState(() => _type = t),
-                        ),
-                      )
-                      .toList(),
+              if (!_showAllTypes)
+                Card(
+                  margin: EdgeInsets.zero,
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(AppTheme.cardRadius),
+                    onTap: () {
+                      HapticFeedback.selectionClick();
+                      setState(() => _showAllTypes = true);
+                    },
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 11,
+                      ),
+                      child: Row(
+                        children: [
+                          Container(
+                            width: 28,
+                            height: 28,
+                            decoration: BoxDecoration(
+                              color: typeColor.withValues(alpha: 0.14),
+                              borderRadius: BorderRadius.circular(9),
+                            ),
+                            child: Icon(
+                              recordTypeIcon(_type),
+                              size: 15,
+                              color: typeColor,
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Text(
+                            '记录类型：',
+                            style: AppTheme.footnote(p.textSecondary),
+                          ),
+                          Text(
+                            _type.label,
+                            style: AppTheme.cardTitle(p.textPrimary).copyWith(
+                              fontSize: 14,
+                              color: typeColor,
+                            ),
+                          ),
+                          const Spacer(),
+                          Text(
+                            '切换类型',
+                            style: AppTheme.captionSm(p.textSecondary),
+                          ),
+                          const SizedBox(width: 4),
+                          Icon(
+                            PhosphorIconsDuotone.caretDown,
+                            size: 14,
+                            color: p.textSecondary,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                )
+              else
+                FormSection(
+                  label: '记录类型',
+                  subtitle: '选好后只显示这个类型要填的字段',
+                  trailing: (widget.initialType != null || _isEdit)
+                      ? GestureDetector(
+                          onTap: () => setState(() => _showAllTypes = false),
+                          child: Text(
+                            '收起 ▴',
+                            style: AppTheme.captionSm(p.accentText),
+                          ),
+                        )
+                      : null,
+                  child: Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: HealthRecordType.values
+                        .map(
+                          (t) => SelectChip(
+                            t.label,
+                            selected: _type == t,
+                            color: recordTypeColor(t, p),
+                            onSelected: (_) => setState(() {
+                              _type = t;
+                              if (widget.initialType != null) {
+                                _showAllTypes = false;
+                              }
+                            }),
+                          ),
+                        )
+                        .toList(),
+                  ),
                 ),
-              ),
               const SizedBox(height: 12),
               if (_type == HealthRecordType.weight)
                 FormSection(
@@ -465,17 +592,73 @@ class _HealthRecordFormPageState extends ConsumerState<HealthRecordFormPage> {
                 ),
               if (_type == HealthRecordType.symptom)
                 FormSection(
-                  label: '症状',
-                  child: TextFormField(
-                    controller: _diagnosisController,
-                    maxLength: 200,
-                    maxLines: 2,
-                    decoration: const InputDecoration(
-                      labelText: '症状描述',
-                      hintText: '如 呕吐两次、精神不佳',
-                      counterText: '',
-                    ),
-                    style: AppTheme.body(p.textPrimary),
+                  label: '异常症状记录',
+                  subtitle: '点击常见标签快速组合，同步呈现在就诊健康卡上',
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '观察程度',
+                        style: AppTheme.fieldLabel(p.textSecondary),
+                      ),
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: _kSeverityPresets.map((sev) {
+                          final sevColor = sev == '持续加重'
+                              ? p.danger
+                              : sev == '明显异常'
+                                  ? p.warning
+                                  : p.info;
+                          return SelectChip(
+                            sev,
+                            selected: _symptomSeverity == sev,
+                            color: sevColor,
+                            onSelected: (_) {
+                              HapticFeedback.selectionClick();
+                              setState(() {
+                                _symptomSeverity =
+                                    _symptomSeverity == sev ? '' : sev;
+                              });
+                            },
+                          );
+                        }).toList(),
+                      ),
+                      const SizedBox(height: 14),
+                      Text(
+                        '常见症状标签（可多选）',
+                        style: AppTheme.fieldLabel(p.textSecondary),
+                      ),
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: _kSymptomPresets
+                            .map(
+                              (tag) => SelectChip(
+                                tag,
+                                selected: activeSymptomTokens.contains(tag),
+                                color: p.catOchre,
+                                onSelected: (_) => _toggleSymptomTag(tag),
+                              ),
+                            )
+                            .toList(),
+                      ),
+                      const SizedBox(height: 14),
+                      TextFormField(
+                        controller: _diagnosisController,
+                        maxLength: 200,
+                        maxLines: 2,
+                        onChanged: (_) => setState(() {}),
+                        decoration: const InputDecoration(
+                          labelText: '症状描述',
+                          hintText: '如 软便/腹泻、呕吐两次、精神不佳',
+                          counterText: '',
+                        ),
+                        style: AppTheme.body(p.textPrimary),
+                      ),
+                    ],
                   ),
                 ),
               const SizedBox(height: 12),

@@ -523,13 +523,18 @@ class _MomentCardState extends ConsumerState<_MomentCard> {
           children: [
             Row(
               children: [
-                CircleAvatar(
-                  radius: 18,
-                  backgroundColor: p.accentSoft,
-                  child: Icon(
-                    PhosphorIconsDuotone.pawPrint,
-                    size: 18,
-                    color: p.accentText,
+                GestureDetector(
+                  onTap: () => context.push(
+                    '/social/profile',
+                    extra: {
+                      'sub': widget.row['ownerSub'],
+                      'name': widget.row['ownerName'],
+                    },
+                  ),
+                  child: _GlazedInitialAvatar(
+                    name: '${widget.row['ownerName'] ?? ''}',
+                    seed: '${widget.row['ownerSub'] ?? widget.row['ownerName'] ?? ''}',
+                    radius: 18,
                   ),
                 ),
                 const SizedBox(width: 10),
@@ -580,39 +585,21 @@ class _MomentCardState extends ConsumerState<_MomentCard> {
                 style: AppTheme.subhead(p.textPrimary),
               ),
             ],
-            if (_imageBytes != null && _imageBytes!.isNotEmpty) ...[
-              const SizedBox(height: 10),
-              SizedBox(
-                height: 200,
-                child: ListView.separated(
-                  scrollDirection: Axis.horizontal,
-                  itemCount: _imageBytes!.length,
-                  separatorBuilder: (_, __) => const SizedBox(width: 8),
-                  itemBuilder: (_, i) => GestureDetector(
-                    onTap: () => _openGallery(context, _imageBytes!, i),
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(12),
-                      child: Image.memory(
-                        _imageBytes![i],
-                        width: 200,
-                        height: 200,
-                        fit: BoxFit.cover,
-                        errorBuilder: (_, __, ___) => Container(
-                          width: 200,
-                          height: 200,
-                          color: p.surfaceAlt,
-                          child: Icon(
-                            PhosphorIconsDuotone.imageBroken,
-                            size: 30,
-                            color: p.textTertiary,
-                          ),
-                        ),
+            AnimatedSize(
+              duration: Motion.normal,
+              curve: Motion.curve,
+              alignment: Alignment.topCenter,
+              child: (_imageBytes != null && _imageBytes!.isNotEmpty)
+                  ? Padding(
+                      padding: const EdgeInsets.only(top: 10),
+                      child: _AdaptiveFeedImages(
+                        images: _imageBytes!,
+                        onTapImage: (i) =>
+                            _openGallery(context, _imageBytes!, i),
                       ),
-                    ),
-                  ),
-                ),
-              ),
-            ],
+                    )
+                  : const SizedBox.shrink(),
+            ),
             const SizedBox(height: 12),
             Row(
               children: [
@@ -774,6 +761,15 @@ class _MomentCardState extends ConsumerState<_MomentCard> {
                   child: Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
+                      Padding(
+                        padding: const EdgeInsets.only(top: 1),
+                        child: _GlazedInitialAvatar(
+                          name: '${c['authorName'] ?? ''}',
+                          seed: '${c['authorSub'] ?? c['authorName'] ?? ''}',
+                          radius: 10,
+                        ),
+                      ),
+                      const SizedBox(width: 6),
                       Text(
                         '${c['authorName']}：',
                         style: AppTheme.footnote(p.textSecondary)
@@ -796,7 +792,182 @@ class _MomentCardState extends ConsumerState<_MomentCard> {
   }
 }
 
-/// 全屏图片浏览器：黑底 + 双指缩放 + 左右翻页 + 点击关闭。
+/// 昵称首字暖色釉彩头像：基于用户标识确定性着色，告别全员同款爪印。
+class _GlazedInitialAvatar extends StatelessWidget {
+  const _GlazedInitialAvatar({
+    required this.name,
+    required this.seed,
+    this.radius = 18,
+  });
+
+  final String name;
+  final String seed;
+  final double radius;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    final tones = <Color>[
+      p.catTerracotta,
+      p.catSage,
+      p.catMauve,
+      p.catSteel,
+      p.catOchre,
+      p.catRose,
+    ];
+    final hash = (seed.isEmpty ? name : seed).codeUnits.fold<int>(
+          0,
+          (acc, c) => (acc * 31 + c) & 0x7fffffff,
+        );
+    final tint = tones[hash % tones.length];
+    final trimmed = name.trim();
+    final initial =
+        trimmed.isEmpty ? '' : String.fromCharCode(trimmed.runes.first).toUpperCase();
+
+    return Container(
+      width: radius * 2,
+      height: radius * 2,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        color: tint.withValues(alpha: 0.16),
+        border: Border.all(
+          color: tint.withValues(alpha: 0.30),
+          width: 0.9,
+        ),
+      ),
+      alignment: Alignment.center,
+      child: initial.isEmpty
+          ? Icon(
+              PhosphorIconsDuotone.pawPrint,
+              size: radius,
+              color: tint,
+            )
+          : Text(
+              initial,
+              style: TextStyle(
+                color: tint,
+                fontSize: radius * 0.82,
+                fontWeight: FontWeight.w700,
+                height: 1.05,
+              ),
+            ),
+    );
+  }
+}
+
+/// 1 / 2 / 3 图自适应 Bento 拼图网格。
+class _AdaptiveFeedImages extends StatelessWidget {
+  const _AdaptiveFeedImages({
+    required this.images,
+    required this.onTapImage,
+  });
+
+  final List<Uint8List> images;
+  final ValueChanged<int> onTapImage;
+
+  Widget _buildTile(
+    BuildContext context,
+    int index, {
+    int? extraCount,
+  }) {
+    final p = context.palette;
+    return GestureDetector(
+      onTap: () => onTapImage(index),
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          ColoredBox(
+            color: p.surfaceAlt,
+            child: Image.memory(
+              images[index],
+              fit: BoxFit.cover,
+              frameBuilder: (_, child, frame, sync) {
+                if (sync) return child;
+                return AnimatedOpacity(
+                  opacity: frame == null ? 0 : 1,
+                  duration: Motion.fast,
+                  child: child,
+                );
+              },
+              errorBuilder: (_, __, ___) => Center(
+                child: Icon(
+                  PhosphorIconsDuotone.imageBroken,
+                  size: 28,
+                  color: p.textTertiary,
+                ),
+              ),
+            ),
+          ),
+          if (extraCount != null && extraCount > 0)
+            Container(
+              color: Colors.black.withValues(alpha: 0.42),
+              alignment: Alignment.center,
+              child: Text(
+                '+$extraCount',
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 18,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (images.isEmpty) return const SizedBox.shrink();
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(14),
+      child: switch (images.length) {
+        1 => SizedBox(
+            height: 212,
+            width: double.infinity,
+            child: _buildTile(context, 0),
+          ),
+        2 => SizedBox(
+            height: 168,
+            child: Row(
+              children: [
+                Expanded(child: _buildTile(context, 0)),
+                const SizedBox(width: 4),
+                Expanded(child: _buildTile(context, 1)),
+              ],
+            ),
+          ),
+        _ => SizedBox(
+            height: 208,
+            child: Row(
+              children: [
+                Expanded(flex: 3, child: _buildTile(context, 0)),
+                const SizedBox(width: 4),
+                Expanded(
+                  flex: 2,
+                  child: Column(
+                    children: [
+                      Expanded(child: _buildTile(context, 1)),
+                      const SizedBox(height: 4),
+                      Expanded(
+                        child: _buildTile(
+                          context,
+                          2,
+                          extraCount: images.length - 3,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+      },
+    );
+  }
+}
+
+/// 全屏图片浏览器：黑底 + 双指缩放 + 左右翻页 + 单指下滑退出。
 class _GalleryViewer extends StatefulWidget {
   const _GalleryViewer({required this.images, this.initial = 0});
 
@@ -809,6 +980,7 @@ class _GalleryViewer extends StatefulWidget {
 
 class _GalleryViewerState extends State<_GalleryViewer> {
   late final PageController _ctl;
+  double _dragOffsetY = 0;
 
   @override
   void initState() {
@@ -825,56 +997,79 @@ class _GalleryViewerState extends State<_GalleryViewer> {
   @override
   Widget build(BuildContext context) {
     final safe = MediaQuery.of(context).padding;
+    final progress = (_dragOffsetY.abs() / 240).clamp(0.0, 1.0);
+    final bgAlpha = (0.94 * (1 - progress * 0.55)).clamp(0.25, 0.94);
+    final scale = 1.0 - progress * 0.14;
+
     return Scaffold(
-      backgroundColor: Colors.black.withValues(alpha: 0.94),
-      body: Stack(
-        children: [
-          PageView.builder(
-            controller: _ctl,
-            itemCount: widget.images.length,
-            itemBuilder: (_, i) => InteractiveViewer(
-              maxScale: 5,
-              child: Center(
-                child: Image.memory(
-                  widget.images[i],
-                  fit: BoxFit.contain,
-                  errorBuilder: (_, __, ___) => const Icon(
-                    PhosphorIconsDuotone.imageBroken,
-                    color: Colors.white38,
-                    size: 56,
+      backgroundColor: Colors.black.withValues(alpha: bgAlpha),
+      body: GestureDetector(
+        onVerticalDragUpdate: (d) {
+          setState(() => _dragOffsetY += d.delta.dy);
+        },
+        onVerticalDragEnd: (d) {
+          final v = d.primaryVelocity ?? 0;
+          if (_dragOffsetY.abs() > 96 || v.abs() > 750) {
+            Navigator.of(context).pop();
+          } else {
+            setState(() => _dragOffsetY = 0);
+          }
+        },
+        child: Stack(
+          children: [
+            Transform.translate(
+              offset: Offset(0, _dragOffsetY),
+              child: Transform.scale(
+                scale: scale,
+                child: PageView.builder(
+                  controller: _ctl,
+                  itemCount: widget.images.length,
+                  itemBuilder: (_, i) => InteractiveViewer(
+                    maxScale: 5,
+                    child: Center(
+                      child: Image.memory(
+                        widget.images[i],
+                        fit: BoxFit.contain,
+                        errorBuilder: (_, __, ___) => const Icon(
+                          PhosphorIconsDuotone.imageBroken,
+                          color: Colors.white38,
+                          size: 56,
+                        ),
+                      ),
+                    ),
                   ),
                 ),
               ),
             ),
-          ),
-          Positioned(
-            top: safe.top + 8,
-            right: 12,
-            child: IconButton(
-              icon: const Icon(
-                PhosphorIconsDuotone.x,
-                color: Colors.white70,
-                size: 28,
-              ),
-              onPressed: () => Navigator.of(context).pop(),
-            ),
-          ),
-          if (widget.images.length > 1)
             Positioned(
-              bottom: safe.bottom + 16,
-              left: 0,
-              right: 0,
-              child: AnimatedBuilder(
-                animation: _ctl,
-                builder: (_, __) => Text(
-                  '${(_ctl.page?.round() ?? widget.initial) + 1} / '
-                  '${widget.images.length}',
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(color: Colors.white54, fontSize: 13),
+              top: safe.top + 8,
+              right: 12,
+              child: IconButton(
+                icon: const Icon(
+                  PhosphorIconsDuotone.x,
+                  color: Colors.white70,
+                  size: 28,
+                ),
+                onPressed: () => Navigator.of(context).pop(),
+              ),
+            ),
+            if (widget.images.length > 1)
+              Positioned(
+                bottom: safe.bottom + 16,
+                left: 0,
+                right: 0,
+                child: AnimatedBuilder(
+                  animation: _ctl,
+                  builder: (_, __) => Text(
+                    '${(_ctl.page?.round() ?? widget.initial) + 1} / '
+                    '${widget.images.length}',
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(color: Colors.white54, fontSize: 13),
+                  ),
                 ),
               ),
-            ),
-        ],
+          ],
+        ),
       ),
     );
   }

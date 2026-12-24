@@ -278,8 +278,8 @@ class _FamilyPageState extends ConsumerState<FamilyPage> {
     final isPairCode = RegExp(r'^\d{6}$').hasMatch(input);
     final petId = await _run(() async {
       final cb = ref.read(cbClientProvider);
-      await cb.ensureSession();
       if (isPairCode) {
+        await cb.ensureSession();
         return ref
             .read(cbSpaceSyncProvider)
             .joinByPairCode(pairCode: input, memberName: identity2.name);
@@ -287,10 +287,17 @@ class _FamilyPageState extends ConsumerState<FamilyPage> {
       final inv = parseInvite(input);
       if (inv == null) throw CbException('请输入 6 位配对码或完整邀请码（CJINV1-…）');
       if (inv.endpoint == 'cloudbase') {
+        final targetEnv = CloudBaseConfig.parseEnvId(inv.bucket);
+        if (targetEnv != null && targetEnv != CloudBaseConfig.envId) {
+          await cb.switchEnvId(targetEnv);
+          ref.invalidate(cbAuthStateProvider);
+        }
+        await cb.ensureSession();
         return ref
             .read(cbSpaceSyncProvider)
             .joinFamily(invite: input, memberName: identity2.name);
       }
+      await cb.ensureSession();
       return ref
           .read(spaceSyncProvider)
           .joinFamily(

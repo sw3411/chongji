@@ -22,9 +22,11 @@ android {
         jvmTarget = JavaVersion.VERSION_11.toString()
     }
 
+    val isCoexist = System.getenv("CHONGJI_COEXIST") == "1"
+
     defaultConfig {
-        // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
-        applicationId = "com.chongji.chongji"
+        applicationId = if (isCoexist) "com.chongji.chongji.v11" else "com.chongji.chongji"
+        manifestPlaceholders["appName"] = if (isCoexist) "宠迹 v1.1" else "宠迹"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = 23  // home_widget→androidx.work 要求 23

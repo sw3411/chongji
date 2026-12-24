@@ -59,6 +59,18 @@ class SettingsRepository {
   Future<void> setJson(String key, Map<String, dynamic> value) =>
       set(key, jsonEncode(value));
 
+  Stream<Map<String, dynamic>?> watchJson(String key) =>
+      (_db.select(_db.settings)..where((t) => t.key.equals(key))).watch().map(
+        (rows) {
+          if (rows.isEmpty) return null;
+          try {
+            return jsonDecode(rows.first.value) as Map<String, dynamic>;
+          } catch (_) {
+            return null;
+          }
+        },
+      );
+
   Future<Map<String, String>> exportAll() async {
     final rows = await _db.select(_db.settings).get();
     return {for (final r in rows) r.key: r.value};

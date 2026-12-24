@@ -92,7 +92,7 @@ class _CalendarPageState extends ConsumerState<CalendarPage> {
         _CalEntry(
           kind: _CalFilter.health,
           icon: recordTypeIcon(r.type),
-          color: recordTypeColor(r.type),
+          color: recordTypeColor(r.type, p),
           title: r.type == HealthRecordType.weight
               ? '体重 ${r.value} kg'
               : r.type == HealthRecordType.bcs
@@ -113,7 +113,7 @@ class _CalendarPageState extends ConsumerState<CalendarPage> {
         _CalEntry(
           kind: _CalFilter.moment,
           icon: momentTypeIcon(m.type),
-          color: momentTypeColor(m.type),
+          color: momentTypeColor(m.type, p),
           title: m.title,
           subtitle: [
             m.type.label,
@@ -129,7 +129,7 @@ class _CalendarPageState extends ConsumerState<CalendarPage> {
         _CalEntry(
           kind: _CalFilter.expense,
           icon: expenseCategoryIcon(e.category),
-          color: expenseCategoryColor(e.category),
+          color: expenseCategoryColor(e.category, p),
           title: e.title,
           subtitle:
               '${e.category.label}${e.petId == null ? " · 全体" : ""} · ${Money.format(e.amount)}',

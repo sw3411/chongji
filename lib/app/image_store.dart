@@ -5,9 +5,9 @@ import 'package:phosphor_flutter/phosphor_flutter.dart';
 import 'package:image/image.dart' as img;
 import 'package:image_picker/image_picker.dart';
 import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
 import 'package:uuid/uuid.dart';
 
+import '../core/utils/image_dir.dart';
 import '../core/utils/photo_exif.dart';
 
 /// 图片存取：统一压缩并复制到 App 私有目录。
@@ -17,12 +17,7 @@ class ImageStore {
   static const _uuid = Uuid();
 
   /// 图片目录（备份恢复落盘用）。
-  static Future<Directory> imageDir() async {
-    final appDir = await getApplicationDocumentsDirectory();
-    final dir = Directory(p.join(appDir.path, 'images'));
-    if (!dir.existsSync()) dir.createSync(recursive: true);
-    return dir;
-  }
+  static Future<Directory> imageDir() => resolveAppImageDir();
 
   static Future<Directory> _imageDir() => imageDir();
 
@@ -92,7 +87,7 @@ class ImageStore {
       {int maxDim = 1600, int quality = 82}) async {
     try {
       final decoded = img.decodeImage(await file.readAsBytes());
-      if (decoded == null) return _save(file);
+      if (decoded == null) return await _save(file);
       var out = decoded;
       if (decoded.width > maxDim || decoded.height > maxDim) {
         out = img.copyResize(

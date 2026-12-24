@@ -122,13 +122,35 @@ class _DietPageState extends ConsumerState<DietPage> {
                     '${profile.brand == null || profile.brand!.isEmpty ? "" : " · ${profile.brand}"}'
                     '${profile.allergens.isEmpty ? "" : " · 过敏:${profile.allergens.join("、")}"}',
             onOpenPreferences: () => context.push('/diet/preferences'),
-            onAddWater: (delta) {
+            onAddWater: (delta) async {
               HapticFeedback.selectionClick();
-              ref.read(dailyCareProvider.notifier).addWater(pet.id, delta, today);
+              if (!await ensureWritable(ref, context, pet.id)) return;
+              await ref
+                  .read(dailyCareProvider.notifier)
+                  .addWater(pet.id, delta, today);
+              autoPushIfNeeded(ref, pet.id);
             },
-            onResetWater: () {
+            onResetWater: () async {
+              final prevWater = care.waterMl;
               HapticFeedback.selectionClick();
-              ref.read(dailyCareProvider.notifier).resetWater(pet.id, today);
+              if (!await ensureWritable(ref, context, pet.id)) return;
+              await ref
+                  .read(dailyCareProvider.notifier)
+                  .resetWater(pet.id, today);
+              autoPushIfNeeded(ref, pet.id);
+              if (prevWater > 0 && context.mounted) {
+                showAutoToast(
+                  context,
+                  '已清零今日饮水（原 $prevWater ml）',
+                  actionLabel: '撤销',
+                  onAction: () async {
+                    await ref
+                        .read(dailyCareProvider.notifier)
+                        .addWater(pet.id, prevWater, today);
+                    autoPushIfNeeded(ref, pet.id);
+                  },
+                );
+              }
             },
           ),
           AppSectionHeader(
@@ -154,9 +176,14 @@ class _DietPageState extends ConsumerState<DietPage> {
             date: today,
             plan: todayPlan,
             checkedMeals: care.checkedMeals,
-            onToggleMeal: (idx) {
+            mealNotes: care.mealNotes,
+            onToggleMeal: (idx) async {
               HapticFeedback.selectionClick();
-              ref.read(dailyCareProvider.notifier).toggleMeal(pet.id, idx, today);
+              if (!await ensureWritable(ref, context, pet.id)) return;
+              await ref
+                  .read(dailyCareProvider.notifier)
+                  .toggleMeal(pet.id, idx, today);
+              autoPushIfNeeded(ref, pet.id);
             },
             onEdit: () => _openManualSheet(pet, today, todayPlan),
           ),
@@ -642,6 +669,7 @@ class _PlanCard extends StatelessWidget {
     required this.date,
     required this.plan,
     this.checkedMeals,
+    this.mealNotes = const <int, String>{},
     this.onToggleMeal,
     this.onEdit,
   });
@@ -650,6 +678,7 @@ class _PlanCard extends StatelessWidget {
   final DateTime date;
   final MealPlan? plan;
   final Set<int>? checkedMeals;
+  final Map<int, String> mealNotes;
   final ValueChanged<int>? onToggleMeal;
   final VoidCallback? onEdit;
 
@@ -824,6 +853,28 @@ class _PlanCard extends StatelessWidget {
                           overflow: TextOverflow.ellipsis,
                         ),
                       ),
+                      if (checked && (mealNotes[idx]?.isNotEmpty ?? false)) ...[
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 7,
+                            vertical: 2,
+                          ),
+                          decoration: BoxDecoration(
+                            color: p.successSoft,
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: Text(
+                            '${mealNotes[idx]} 已喂',
+                            style: AppTheme.captionSm(p.success).copyWith(
+                              fontWeight: FontWeight.w600,
+                              fontFeatures: const [
+                                FontFeature.tabularFigures(),
+                              ],
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                      ],
                       if (meal.kcal != null)
                         Text(
                           '${meal.kcal!.round()} kcal',

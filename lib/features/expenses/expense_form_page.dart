@@ -169,42 +169,49 @@ class _ExpenseFormPageState extends ConsumerState<ExpenseFormPage> {
 
     return FormExitGuard(
       dirty: () => _textSnap() != _snapText || _stateSnap() != _snapState,
-      child: Scaffold(
-        appBar: AppBar(
-          title: Row(
-            children: [
-              Container(
-                width: 30,
-                height: 30,
-                decoration: BoxDecoration(
-                  color: expenseCategoryColor(_category).withValues(alpha: 0.14),
-                  shape: BoxShape.circle,
-                ),
-                child: Icon(
-                  expenseCategoryIcon(_category),
-                  size: 16,
-                  color: expenseCategoryColor(_category),
-                ),
+      child: PageScaffold(
+        title: _isEdit ? '编辑消费' : '记一笔消费',
+        showBack: true,
+        titleWidget: Row(
+          children: [
+            Container(
+              width: 30,
+              height: 30,
+              decoration: BoxDecoration(
+                color: expenseCategoryColor(_category, p).withValues(alpha: 0.14),
+                shape: BoxShape.circle,
               ),
-              const SizedBox(width: 10),
-              Text(_isEdit ? '编辑消费' : '记一笔消费'),
-            ],
-          ),
-          actions: [
-            if (_isEdit)
-              IconButton(
-                icon: Icon(
-                  PhosphorIconsDuotone.trashSimple,
-                  color: p.danger,
-                ),
-                tooltip: '删除消费',
-                onPressed: () {
-                  HapticFeedback.heavyImpact();
-                  _delete();
-                },
+              child: Icon(
+                expenseCategoryIcon(_category),
+                size: 16,
+                color: expenseCategoryColor(_category, p),
               ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                _isEdit ? '编辑消费' : '记一笔消费',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: AppTheme.largeTitle(p.textPrimary, size: 19),
+              ),
+            ),
           ],
         ),
+        actions: [
+          if (_isEdit)
+            IconButton(
+              icon: Icon(
+                PhosphorIconsDuotone.trashSimple,
+                color: p.danger,
+              ),
+              tooltip: '删除消费',
+              onPressed: () {
+                HapticFeedback.heavyImpact();
+                _delete();
+              },
+            ),
+        ],
         bottomNavigationBar: FormSaveBar(
           loading: _saving,
           onPressed: _saving ? null : _save,
@@ -212,7 +219,7 @@ class _ExpenseFormPageState extends ConsumerState<ExpenseFormPage> {
         body: Form(
           key: _formKey,
           child: ListView(
-            padding: const EdgeInsets.all(16),
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 20),
             children: [
               FormSection(
                 label: '分类',
@@ -225,7 +232,7 @@ class _ExpenseFormPageState extends ConsumerState<ExpenseFormPage> {
                         (c) => SelectChip(
                           c.label,
                           selected: _category == c,
-                          color: expenseCategoryColor(c),
+                          color: expenseCategoryColor(c, p),
                           onSelected: (_) => setState(() => _category = c),
                         ),
                       )

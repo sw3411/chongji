@@ -20,17 +20,21 @@ class PageScaffold extends StatefulWidget {
     super.key,
     required this.title,
     required this.body,
+    this.titleWidget,
     this.actions,
     this.floatingActionButton,
+    this.bottomNavigationBar,
     this.showBack = false,
     this.leading,
     this.subtitle,
   });
 
   final String title;
+  final Widget? titleWidget;
   final Widget body;
   final List<Widget>? actions;
   final Widget? floatingActionButton;
+  final Widget? bottomNavigationBar;
   final bool showBack;
   final Widget? leading;
   final String? subtitle;
@@ -50,6 +54,7 @@ class _PageScaffoldState extends State<PageScaffold> {
     return Scaffold(
       backgroundColor: p.canvas,
       floatingActionButton: widget.floatingActionButton,
+      bottomNavigationBar: widget.bottomNavigationBar,
       body: Container(
         decoration: BoxDecoration(
           gradient: LinearGradient(
@@ -129,19 +134,22 @@ class _PageScaffoldState extends State<PageScaffold> {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              AnimatedDefaultTextStyle(
-                                duration: Motion.fast,
-                                curve: Motion.curve,
-                                style: AppTheme.largeTitle(
-                                  p.textPrimary,
-                                  size: 20 - 3 * _glass,
+                              if (widget.titleWidget != null)
+                                widget.titleWidget!
+                              else
+                                AnimatedDefaultTextStyle(
+                                  duration: Motion.fast,
+                                  curve: Motion.curve,
+                                  style: AppTheme.largeTitle(
+                                    p.textPrimary,
+                                    size: 20 - 3 * _glass,
+                                  ),
+                                  child: Text(
+                                    widget.title,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
                                 ),
-                                child: Text(
-                                  widget.title,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                              ),
                               if (widget.subtitle != null &&
                                   widget.subtitle!.isNotEmpty)
                                 Text(
@@ -390,41 +398,50 @@ class TypeChip extends StatelessWidget {
   }
 }
 
-/// 健康记录类型的徽标配色（暖系低饱和同明度家族）。
-Color recordTypeColor(HealthRecordType type) => switch (type) {
-      HealthRecordType.weight => AppTheme.green,
-      HealthRecordType.bcs => AppTheme.green,
-      HealthRecordType.vaccine => AppTheme.sage,
-      HealthRecordType.dewormIn => AppTheme.mauve,
-      HealthRecordType.dewormOut => AppTheme.mauve,
-      HealthRecordType.vetVisit => AppTheme.rose,
-      HealthRecordType.medication => AppTheme.ochre,
-      HealthRecordType.surgery => AppTheme.rose,
-      HealthRecordType.symptom => AppTheme.ochre,
-      HealthRecordType.other => AppTheme.taupe,
-    };
+/// 健康记录类型的徽标配色（深浅双轨同明度家族校准）。
+Color recordTypeColor(HealthRecordType type, [ChongjiPalette? palette]) {
+  final p = palette ?? ChongjiPalette.light;
+  return switch (type) {
+    HealthRecordType.weight => p.catTerracotta,
+    HealthRecordType.bcs => p.catTerracotta,
+    HealthRecordType.vaccine => p.catSage,
+    HealthRecordType.dewormIn => p.catMauve,
+    HealthRecordType.dewormOut => p.catMauve,
+    HealthRecordType.vetVisit => p.catRose,
+    HealthRecordType.medication => p.catOchre,
+    HealthRecordType.surgery => p.catRose,
+    HealthRecordType.symptom => p.catOchre,
+    HealthRecordType.other => p.catSlate,
+  };
+}
 
-/// 时刻类型的徽标配色。
-Color momentTypeColor(MomentType type) => switch (type) {
-      MomentType.birthday => AppTheme.gold,
-      MomentType.adoption => AppTheme.gold,
-      MomentType.anniversary => AppTheme.gold,
-      MomentType.outing => AppTheme.sage,
-      MomentType.grooming => AppTheme.steel,
-      MomentType.custom => AppTheme.taupe,
-    };
+/// 时刻类型的徽标配色（深浅双轨校准）。
+Color momentTypeColor(MomentType type, [ChongjiPalette? palette]) {
+  final p = palette ?? ChongjiPalette.light;
+  return switch (type) {
+    MomentType.birthday => p.gold,
+    MomentType.adoption => p.gold,
+    MomentType.anniversary => p.gold,
+    MomentType.outing => p.catSage,
+    MomentType.grooming => p.catSteel,
+    MomentType.custom => p.catSlate,
+  };
+}
 
-/// 消费分类徽标配色。
-Color expenseCategoryColor(ExpenseCategory c) => switch (c) {
-      ExpenseCategory.food => AppTheme.sage,
-      ExpenseCategory.treats => AppTheme.mauve,
-      ExpenseCategory.medical => AppTheme.rose,
-      ExpenseCategory.grooming => AppTheme.steel,
-      ExpenseCategory.toys => AppTheme.ochre,
-      ExpenseCategory.supplies => AppTheme.taupe,
-      ExpenseCategory.insurance => AppTheme.olive,
-      ExpenseCategory.other => AppTheme.inkSecondary,
-    };
+/// 消费分类徽标配色（修复深色下 other 分类 #645A52 对比度不足问题）。
+Color expenseCategoryColor(ExpenseCategory c, [ChongjiPalette? palette]) {
+  final p = palette ?? ChongjiPalette.light;
+  return switch (c) {
+    ExpenseCategory.food => p.catSage,
+    ExpenseCategory.treats => p.catMauve,
+    ExpenseCategory.medical => p.catRose,
+    ExpenseCategory.grooming => p.catSteel,
+    ExpenseCategory.toys => p.catOchre,
+    ExpenseCategory.supplies => p.catSlate,
+    ExpenseCategory.insurance => p.catOlive,
+    ExpenseCategory.other => p.textSecondary,
+  };
+}
 
 /// 各类记录的展示图标（日历/列表/表单共用）。
 IconData recordTypeIcon(HealthRecordType type) => switch (type) {
@@ -581,11 +598,13 @@ class FormSection extends StatelessWidget {
     super.key,
     required this.label,
     this.subtitle,
+    this.trailing,
     required this.child,
   });
 
   final String label;
   final String? subtitle;
+  final Widget? trailing;
   final Widget child;
 
   @override
@@ -626,6 +645,10 @@ class FormSection extends StatelessWidget {
                     ),
                   ),
                 ),
+                if (trailing != null) ...[
+                  const SizedBox(width: 8),
+                  trailing!,
+                ],
               ],
             ),
             if (subtitle != null) ...[
@@ -1890,7 +1913,9 @@ class _SkeletonViewState extends State<_SkeletonView>
   }
 }
 
-/// 展示 4 秒自动消失的 SnackBar。
+int _autoToastSerial = 0;
+
+/// 展示 4 秒自动消失的 SnackBar（带递增令牌保护，避免连续弹出时旧定时器误关新提示或撤销条）。
 void showAutoToast(
   BuildContext context,
   String message, {
@@ -1898,12 +1923,14 @@ void showAutoToast(
   VoidCallback? onAction,
 }) {
   final messenger = ScaffoldMessenger.of(context);
+  final token = ++_autoToastSerial;
+  final duration = Duration(seconds: actionLabel == null ? 4 : 5);
   messenger
     ..removeCurrentSnackBar()
     ..showSnackBar(
       SnackBar(
         content: Text(message),
-        duration: const Duration(seconds: 4),
+        duration: duration,
         action: actionLabel == null
             ? null
             : SnackBarAction(
@@ -1912,8 +1939,10 @@ void showAutoToast(
               ),
       ),
     );
-  Future.delayed(const Duration(seconds: 4), () {
-    messenger.hideCurrentSnackBar();
+  Future.delayed(duration, () {
+    if (token == _autoToastSerial) {
+      messenger.hideCurrentSnackBar();
+    }
   });
 }
 

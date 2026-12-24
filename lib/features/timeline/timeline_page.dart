@@ -340,7 +340,7 @@ class _TimelinePageState extends ConsumerState<TimelinePage> {
                                 SelectChip(
                                   t.label,
                                   selected: _filter == t,
-                                  color: momentTypeColor(t),
+                                  color: momentTypeColor(t, p),
                                   onSelected: (_) => setState(() {
                                     _filter = _filter == t ? null : t;
                                     _limit = _pageSize;
@@ -600,7 +600,7 @@ class _MomentCellState extends State<_MomentCell> {
   @override
   Widget build(BuildContext context) {
     final p = context.palette;
-    final color = momentTypeColor(moment.type);
+    final color = momentTypeColor(moment.type, p);
     final photos = moment.imagePaths;
     final (visLabel, visIcon, visColor) = _visibilityBadge(p);
 

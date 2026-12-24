@@ -151,4 +151,24 @@ void main() {
 
     expect(hits.map((m) => m.id).toList(), ['2', '1']);
   });
+
+  test('双轨分类语义色在深浅模式下自动切换高可读明度', () {
+    final lightOther =
+        expenseCategoryColor(ExpenseCategory.other, ChongjiPalette.light);
+    final darkOther =
+        expenseCategoryColor(ExpenseCategory.other, ChongjiPalette.dark);
+    expect(lightOther, isNot(darkOther));
+    expect(
+      darkOther.computeLuminance(),
+      greaterThan(ChongjiPalette.dark.surface.computeLuminance() + 0.15),
+    );
+    expect(
+      recordTypeColor(HealthRecordType.vaccine, ChongjiPalette.dark),
+      ChongjiPalette.dark.catSage,
+    );
+    expect(
+      momentTypeColor(MomentType.outing, ChongjiPalette.dark),
+      ChongjiPalette.dark.catSage,
+    );
+  });
 }

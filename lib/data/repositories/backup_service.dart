@@ -4,8 +4,8 @@ import 'dart:io';
 import 'package:path/path.dart' as p;
 import 'package:share_plus/share_plus.dart';
 
-import '../../app/image_store.dart';
 import '../../core/constants/app_info.dart';
+import '../../core/utils/image_dir.dart';
 import '../../domain/models/chat_session.dart';
 import '../../domain/models/diet_profile.dart';
 import '../../domain/models/expense.dart';
@@ -268,7 +268,7 @@ class BackupService {
     final map = <String, String>{};
     Directory dir;
     try {
-      dir = await ImageStore.imageDir();
+      dir = await resolveAppImageDir();
     } catch (_) {
       return map;
     }

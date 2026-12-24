@@ -327,7 +327,7 @@ class _ExpensesPageState extends ConsumerState<ExpensesPage> {
                                                     ? 20
                                                     : 15,
                                                 color: expenseCategoryColor(
-                                                        slices[i].category)
+                                                        slices[i].category, p)
                                                     .withValues(
                                                   alpha: (_drillCategory ==
                                                               null ||
@@ -398,7 +398,7 @@ class _ExpensesPageState extends ConsumerState<ExpensesPage> {
                                                       decoration: BoxDecoration(
                                                         color:
                                                             expenseCategoryColor(
-                                                                s.category),
+                                                                s.category, p),
                                                         shape: BoxShape.circle,
                                                       ),
                                                     ),
@@ -453,6 +453,7 @@ class _ExpensesPageState extends ConsumerState<ExpensesPage> {
                                                         p.surfaceAlt,
                                                     color: expenseCategoryColor(
                                                       s.category,
+                                                      p,
                                                     ),
                                                   ),
                                                 ),
@@ -484,6 +485,11 @@ class _ExpensesPageState extends ConsumerState<ExpensesPage> {
                                 Text(
                                   '月度趋势',
                                   style: AppTheme.cardTitle(p.textPrimary),
+                                ),
+                                const SizedBox(width: 6),
+                                Text(
+                                  '点按柱子可切月',
+                                  style: AppTheme.captionSm(p.textTertiary),
                                 ),
                                 const Spacer(),
                                 if (avg > 0)
@@ -537,6 +543,28 @@ class _ExpensesPageState extends ConsumerState<ExpensesPage> {
                                       : const ExtraLinesData(),
                                   barTouchData: BarTouchData(
                                     enabled: true,
+                                    touchCallback: (event, response) {
+                                      if (event is FlTapUpEvent &&
+                                          response?.spot != null) {
+                                        final idx =
+                                            response!.spot!.touchedBarGroupIndex;
+                                        if (idx >= 0 && idx < trend.length) {
+                                          final targetMonth = DateTime(
+                                            trend[idx].year,
+                                            trend[idx].month,
+                                          );
+                                          if (targetMonth.year != _month.year ||
+                                              targetMonth.month !=
+                                                  _month.month) {
+                                            HapticFeedback.selectionClick();
+                                            setState(() {
+                                              _month = targetMonth;
+                                              _touchedPieIndex = -1;
+                                            });
+                                          }
+                                        }
+                                      }
+                                    },
                                     touchTooltipData: BarTouchTooltipData(
                                       getTooltipColor: (_) =>
                                           p.textPrimary.withValues(alpha: 0.9),
@@ -659,9 +687,46 @@ class _ExpensesPageState extends ConsumerState<ExpensesPage> {
                       dividerIndent: 68,
                       children: [
                         for (final e in filteredDetails)
-                          _ExpenseRow(
-                            expense: e,
-                            petName: _petName(e.petId, pets),
+                          Dismissible(
+                            key: ValueKey('exp-${e.id}'),
+                            direction: DismissDirection.endToStart,
+                            confirmDismiss: (_) =>
+                                ensureWritable(ref, context, e.petId),
+                            background: Container(
+                              alignment: Alignment.centerRight,
+                              padding: const EdgeInsets.only(right: 20),
+                              color: p.danger,
+                              child: const Icon(
+                                PhosphorIconsDuotone.trashSimple,
+                                color: Colors.white,
+                                size: 20,
+                              ),
+                            ),
+                            onDismissed: (_) async {
+                              final backup = e;
+                              HapticFeedback.mediumImpact();
+                              await ref
+                                  .read(expenseRepoProvider)
+                                  .delete(backup.id);
+                              autoPushIfNeeded(ref, backup.petId);
+                              if (context.mounted) {
+                                showAutoToast(
+                                  context,
+                                  '已删除「${backup.title}」',
+                                  actionLabel: '撤销',
+                                  onAction: () async {
+                                    await ref
+                                        .read(expenseRepoProvider)
+                                        .upsert(backup);
+                                    autoPushIfNeeded(ref, backup.petId);
+                                  },
+                                );
+                              }
+                            },
+                            child: _ExpenseRow(
+                              expense: e,
+                              petName: _petName(e.petId, pets),
+                            ),
                           ),
                       ],
                     ),
@@ -914,7 +979,7 @@ class _ExpenseRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = context.palette;
-    final color = expenseCategoryColor(expense.category);
+    final color = expenseCategoryColor(expense.category, p);
     return ListTile(
       contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
       onTap: () => context.push('/expense/${expense.id}/edit'),

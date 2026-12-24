@@ -429,6 +429,7 @@ Future<void> rescheduleDailyDigest(ProviderReader read) async {
         'line3', lines.length > 2 ? lines[2] : '');
     await HomeWidget.updateWidget(
       androidName: 'HomeWidgetProvider',
+      qualifiedAndroidName: 'com.chongji.chongji.HomeWidgetProvider',
     );
   } catch (_) {}
 }
@@ -582,43 +583,100 @@ class DailyCareDay {
   const DailyCareDay({
     this.checkedMeals = const <int>{},
     this.waterMl = 0,
+    this.mealNotes = const <int, String>{},
+    this.updatedBy = '',
+    this.updatedAt,
   });
 
   final Set<int> checkedMeals;
   final int waterMl;
 
-  DailyCareDay copyWith({Set<int>? checkedMeals, int? waterMl}) =>
+  /// 每餐打卡留痕（如 `{0: '小王 08:15'}` 或 `{0: '08:15'}`）。
+  final Map<int, String> mealNotes;
+
+  /// 最近一次更新该日照护记录的家庭成员昵称。
+  final String updatedBy;
+
+  /// 最后修改时间（供家庭同步 LWW 合并与变更水位线判定）。
+  final DateTime? updatedAt;
+
+  String? mealNoteOf(int mealIndex) => mealNotes[mealIndex];
+
+  DailyCareDay copyWith({
+    Set<int>? checkedMeals,
+    int? waterMl,
+    Map<int, String>? mealNotes,
+    String? updatedBy,
+    DateTime? updatedAt,
+  }) =>
       DailyCareDay(
         checkedMeals: checkedMeals ?? this.checkedMeals,
         waterMl: waterMl ?? this.waterMl,
+        mealNotes: mealNotes ?? this.mealNotes,
+        updatedBy: updatedBy ?? this.updatedBy,
+        updatedAt: updatedAt ?? this.updatedAt,
       );
 
   Map<String, dynamic> toJson() => {
         'meals': checkedMeals.toList()..sort(),
         'waterMl': waterMl,
+        if (mealNotes.isNotEmpty)
+          'mealNotes': {
+            for (final e in mealNotes.entries) '${e.key}': e.value,
+          },
+        if (updatedBy.isNotEmpty) 'updatedBy': updatedBy,
+        if (updatedAt != null) 'updatedAt': updatedAt!.toIso8601String(),
       };
 
-  factory DailyCareDay.fromJson(Map<String, dynamic> json) => DailyCareDay(
-        checkedMeals: {
-          for (final v in (json['meals'] as List<dynamic>? ?? const []))
-            if (v is num) v.toInt(),
-        },
-        waterMl: (json['waterMl'] as num?)?.toInt() ?? 0,
-      );
+  factory DailyCareDay.fromJson(Map<String, dynamic> json) {
+    final rawNotes = json['mealNotes'];
+    final parsedNotes = <int, String>{};
+    if (rawNotes is Map) {
+      for (final e in rawNotes.entries) {
+        final k = int.tryParse('${e.key}');
+        final v = '${e.value}'.trim();
+        if (k != null && v.isNotEmpty) parsedNotes[k] = v;
+      }
+    }
+    return DailyCareDay(
+      checkedMeals: {
+        for (final v in (json['meals'] as List<dynamic>? ?? const []))
+          if (v is num) v.toInt(),
+      },
+      waterMl: (json['waterMl'] as num?)?.toInt() ?? 0,
+      mealNotes: parsedNotes,
+      updatedBy: (json['updatedBy'] as String?)?.trim() ?? '',
+      updatedAt: json['updatedAt'] is String
+          ? DateTime.tryParse(json['updatedAt'] as String)
+          : null,
+    );
+  }
 }
 
 final dailyCareProvider =
     StateNotifierProvider<DailyCareNotifier, Map<String, DailyCareDay>>(
-  (ref) => DailyCareNotifier(ref.read(settingsRepoProvider)),
+  (ref) => DailyCareNotifier(
+    ref.read(settingsRepoProvider),
+    ref.read(cloudSpaceRepoProvider),
+  ),
 );
 
 class DailyCareNotifier extends StateNotifier<Map<String, DailyCareDay>> {
-  DailyCareNotifier(this._repo) : super(const {}) {
+  DailyCareNotifier(this._repo, [this._spaceRepo]) : super(const {}) {
+    _sub = _repo.watchJson(storageKey).listen(_applyRawJson);
     _load();
   }
 
-  static const _key = 'dailyCareLogs';
+  static const storageKey = 'dailyCareLogs';
   final SettingsRepository _repo;
+  final CloudSpaceRepository? _spaceRepo;
+  StreamSubscription<Map<String, dynamic>?>? _sub;
+
+  @override
+  void dispose() {
+    _sub?.cancel();
+    super.dispose();
+  }
 
   static String dateKey(DateTime d) =>
       '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
@@ -629,39 +687,98 @@ class DailyCareNotifier extends StateNotifier<Map<String, DailyCareDay>> {
   DailyCareDay ofPet(String petId, [DateTime? date]) =>
       state[entryKey(petId, date)] ?? const DailyCareDay();
 
-  Future<void> _load() async {
-    final json = await _repo.getJson(_key);
+  void _applyRawJson(Map<String, dynamic>? json) {
     if (json == null || !mounted) return;
     final map = <String, DailyCareDay>{};
     for (final e in json.entries) {
       if (e.value is Map<String, dynamic>) {
         map[e.key] = DailyCareDay.fromJson(e.value as Map<String, dynamic>);
+      } else if (e.value is Map) {
+        map[e.key] = DailyCareDay.fromJson(
+          Map<String, dynamic>.from(e.value as Map),
+        );
       }
     }
     state = map;
   }
 
+  Future<void> _load() async {
+    final json = await _repo.getJson(storageKey);
+    _applyRawJson(json);
+  }
+
+  Future<String> _resolveActor(String petId) async {
+    try {
+      final space = await _spaceRepo?.getByPet(petId);
+      if (space != null && space.memberName.trim().isNotEmpty) {
+        return space.memberName.trim();
+      }
+    } catch (_) {}
+    try {
+      final idJson = await _repo.getJson('deviceIdentity');
+      final name = (idJson?['name'] as String?)?.trim() ?? '';
+      if (name.isNotEmpty) return name;
+    } catch (_) {}
+    return '';
+  }
+
+  static String _hhmm(DateTime t) =>
+      '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
+
   Future<void> toggleMeal(String petId, int mealIndex, [DateTime? date]) async {
+    final now = DateTime.now();
+    final actor = await _resolveActor(petId);
     final k = entryKey(petId, date);
     final cur = state[k] ?? const DailyCareDay();
     final nextMeals = {...cur.checkedMeals};
-    if (!nextMeals.add(mealIndex)) {
+    final nextNotes = {...cur.mealNotes};
+    if (nextMeals.add(mealIndex)) {
+      final timeStr = _hhmm(now);
+      nextNotes[mealIndex] = actor.isEmpty ? timeStr : '$actor $timeStr';
+    } else {
       nextMeals.remove(mealIndex);
+      nextNotes.remove(mealIndex);
     }
-    await _saveEntry(k, cur.copyWith(checkedMeals: nextMeals));
+    await _saveEntry(
+      k,
+      cur.copyWith(
+        checkedMeals: nextMeals,
+        mealNotes: nextNotes,
+        updatedBy: actor,
+        updatedAt: now,
+      ),
+    );
   }
 
   Future<void> addWater(String petId, int deltaMl, [DateTime? date]) async {
+    final now = DateTime.now();
+    final actor = await _resolveActor(petId);
     final k = entryKey(petId, date);
     final cur = state[k] ?? const DailyCareDay();
     final nextWater = (cur.waterMl + deltaMl).clamp(0, 10000);
-    await _saveEntry(k, cur.copyWith(waterMl: nextWater));
+    await _saveEntry(
+      k,
+      cur.copyWith(
+        waterMl: nextWater,
+        updatedBy: actor,
+        updatedAt: now,
+      ),
+    );
   }
 
   Future<void> resetWater(String petId, [DateTime? date]) async {
+    final now = DateTime.now();
+    final actor = await _resolveActor(petId);
     final k = entryKey(petId, date);
     final cur = state[k] ?? const DailyCareDay();
-    await _saveEntry(k, cur.copyWith(waterMl: 0));
+    await _saveEntry(
+      k,
+      cur.copyWith(
+        waterMl: 0,
+        updatedBy: actor,
+        updatedAt: now,
+      ),
+    );
   }
 
   Future<void> _saveEntry(String key, DailyCareDay day) async {
@@ -672,7 +789,7 @@ class DailyCareNotifier extends StateNotifier<Map<String, DailyCareDay>> {
       key: day,
     };
     state = next;
-    await _repo.setJson(_key, {
+    await _repo.setJson(storageKey, {
       for (final e in next.entries) e.key: e.value.toJson(),
     });
   }

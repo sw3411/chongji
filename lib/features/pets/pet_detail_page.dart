@@ -38,26 +38,25 @@ class PetDetailPage extends ConsumerWidget {
     final companionDays = HealthCalculator.companionDays(p0);
     final weightStatus = HealthCalculator.weightStatus(p0, records);
 
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(p0.name),
-        actions: [
-          IconButton(
-            icon: const Icon(PhosphorIconsDuotone.pencilSimple),
-            tooltip: '编辑档案',
-            onPressed: () => context.push('/pet/${p0.id}/edit'),
-          ),
-          PopupMenuButton<String>(
-            onSelected: (v) => _onMenu(context, ref, v, p0),
-            itemBuilder: (context) => const [
-              PopupMenuItem(value: 'switch', child: Text('设为当前宠物')),
-              PopupMenuItem(value: 'delete', child: Text('删除宠物')),
-            ],
-          ),
-        ],
-      ),
+    return PageScaffold(
+      title: p0.name,
+      showBack: true,
+      actions: [
+        IconButton(
+          icon: const Icon(PhosphorIconsDuotone.pencilSimple),
+          tooltip: '编辑档案',
+          onPressed: () => context.push('/pet/${p0.id}/edit'),
+        ),
+        PopupMenuButton<String>(
+          onSelected: (v) => _onMenu(context, ref, v, p0),
+          itemBuilder: (context) => const [
+            PopupMenuItem(value: 'switch', child: Text('设为当前宠物')),
+            PopupMenuItem(value: 'delete', child: Text('删除宠物')),
+          ],
+        ),
+      ],
       body: ListView(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
         children: [
           Card(
             child: Padding(

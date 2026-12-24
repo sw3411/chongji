@@ -599,4 +599,37 @@ class QuickAddDraft {
   final MomentType momentType;
   final String location;
   final String notes;
+
+  QuickAddDraft copyWith({
+    QuickAddKind? kind,
+    String? petName,
+    DateTime? date,
+    String? title,
+    HealthRecordType? healthType,
+    double? value,
+    bool clearValue = false,
+    String? textValue,
+    int? cycleDays,
+    ExpenseCategory? expenseCategory,
+    double? amountYuan,
+    bool clearAmount = false,
+    MomentType? momentType,
+    String? location,
+    String? notes,
+  }) =>
+      QuickAddDraft(
+        kind: kind ?? this.kind,
+        petName: petName ?? this.petName,
+        date: date ?? this.date,
+        title: title ?? this.title,
+        healthType: healthType ?? this.healthType,
+        value: clearValue ? null : (value ?? this.value),
+        textValue: textValue ?? this.textValue,
+        cycleDays: cycleDays ?? this.cycleDays,
+        expenseCategory: expenseCategory ?? this.expenseCategory,
+        amountYuan: clearAmount ? null : (amountYuan ?? this.amountYuan),
+        momentType: momentType ?? this.momentType,
+        location: location ?? this.location,
+        notes: notes ?? this.notes,
+      );
 }

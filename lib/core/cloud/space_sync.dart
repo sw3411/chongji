@@ -6,9 +6,10 @@ import 'package:cryptography/cryptography.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:path/path.dart' as p;
 
-import '../../app/image_store.dart';
+import '../utils/image_dir.dart';
 import '../../data/db/app_database.dart';
 import '../../data/repositories/cloud_space_repository.dart';
+import '../../data/repositories/settings_repository.dart';
 import '../../domain/models/cloud_space.dart';
 import '../../domain/models/expense.dart';
 import '../../domain/models/health_record.dart';
@@ -182,6 +183,7 @@ class SpaceSnapshot {
     required this.moments,
     required this.expenses,
     required this.imageNames,
+    this.dailyCare = const {},
   });
 
   final Map<String, dynamic> pet;
@@ -192,24 +194,45 @@ class SpaceSnapshot {
   final List<Map<String, dynamic>> expenses;
   final List<String> imageNames;
 
-  factory SpaceSnapshot.fromJson(Map<String, dynamic> json) => SpaceSnapshot(
-        pet: json['pet'] as Map<String, dynamic>? ?? {},
-        records: (json['records'] as List<dynamic>? ?? const [])
-            .whereType<Map<String, dynamic>>()
-            .toList(),
-        moments: (json['moments'] as List<dynamic>? ?? const [])
-            .whereType<Map<String, dynamic>>()
-            .toList(),
-        expenses: (json['expenses'] as List<dynamic>? ?? const [])
-            .whereType<Map<String, dynamic>>()
-            .toList(),
-        imageNames: (json['images'] as List<dynamic>? ?? const [])
-            .map((e) => e.toString())
-            .toList(),
-      );
+  /// 该宠物近期的每日照护打卡（key 为 `YYYY-MM-DD`，value 为 DailyCareDay JSON）。
+  final Map<String, Map<String, dynamic>> dailyCare;
 
-  Map<String, dynamic> toJson() =>
-      {'pet': pet, 'records': records, 'moments': moments, 'expenses': expenses, 'images': imageNames};
+  factory SpaceSnapshot.fromJson(Map<String, dynamic> json) {
+    final rawCare = json['dailyCare'];
+    final care = <String, Map<String, dynamic>>{};
+    if (rawCare is Map) {
+      for (final e in rawCare.entries) {
+        if (e.value is Map) {
+          care['${e.key}'] = Map<String, dynamic>.from(e.value as Map);
+        }
+      }
+    }
+    return SpaceSnapshot(
+      pet: json['pet'] as Map<String, dynamic>? ?? {},
+      records: (json['records'] as List<dynamic>? ?? const [])
+          .whereType<Map<String, dynamic>>()
+          .toList(),
+      moments: (json['moments'] as List<dynamic>? ?? const [])
+          .whereType<Map<String, dynamic>>()
+          .toList(),
+      expenses: (json['expenses'] as List<dynamic>? ?? const [])
+          .whereType<Map<String, dynamic>>()
+          .toList(),
+      imageNames: (json['images'] as List<dynamic>? ?? const [])
+          .map((e) => e.toString())
+          .toList(),
+      dailyCare: care,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'pet': pet,
+        'records': records,
+        'moments': moments,
+        'expenses': expenses,
+        'images': imageNames,
+        if (dailyCare.isNotEmpty) 'dailyCare': dailyCare,
+      };
 }
 
 /// 云空间对象布局：
@@ -619,7 +642,7 @@ class SpaceSync {
     SpaceManifest manifest,
     SpaceSnapshot snapshot,
   ) async {
-    final dir = await ImageStore.imageDir();
+    final dir = await resolveAppImageDir();
     for (final name in snapshot.imageNames) {
       final local = File(p.join(dir.path, name));
       if (!await local.exists()) continue;
@@ -640,7 +663,7 @@ class SpaceSync {
 
   Future<void> _downloadImages(
       TosClient client, String code, SecretKey dataKey, SpaceSnapshot snapshot) async {
-    final dir = await ImageStore.imageDir();
+    final dir = await resolveAppImageDir();
     for (final name in snapshot.imageNames) {
       final target = File(p.join(dir.path, name));
       if (await target.exists()) continue;
@@ -683,6 +706,17 @@ Future<bool> hasLocalChanges(
   for (final r in expenses) {
     if (r.updatedAt.isAfter(since)) return true;
   }
+
+  final careJson = await SettingsRepository(db).getJson('dailyCareLogs');
+  if (careJson != null) {
+    final prefix = '$petId|';
+    for (final e in careJson.entries) {
+      if (!e.key.startsWith(prefix) || e.value is! Map) continue;
+      final tStr = (e.value as Map)['updatedAt'];
+      final t = tStr is String ? DateTime.tryParse(tStr) : null;
+      if (t != null && t.isAfter(since)) return true;
+    }
+  }
   return false;
 }
 
@@ -691,8 +725,9 @@ SpaceSnapshot collectSnapshotRaw(
   Map<String, dynamic> petJson,
   List<Map<String, dynamic>> recordJsons,
   List<Map<String, dynamic>> momentJsons,
-  List<Map<String, dynamic>> expenseJsons,
-) {
+  List<Map<String, dynamic>> expenseJsons, {
+  Map<String, Map<String, dynamic>> dailyCare = const {},
+}) {
   final images = <String>[];
   String norm(String path) {
     final name = p.basename(path);
@@ -724,6 +759,7 @@ SpaceSnapshot collectSnapshotRaw(
     moments: normList(momentJsons),
     expenses: normList(expenseJsons),
     imageNames: images,
+    dailyCare: dailyCare,
   );
 }
 
@@ -740,18 +776,36 @@ Future<SpaceSnapshot> collectSnapshot(AppDatabase db, String petId) async {
   final expenses = await (db.select(db.expenses)
         ..where((t) => t.petId.equals(petId)))
       .get();
+
+  final careOut = <String, Map<String, dynamic>>{};
+  final careJson = await SettingsRepository(db).getJson('dailyCareLogs');
+  if (careJson != null) {
+    final cutoffDate = DateTime.now().subtract(const Duration(days: 14));
+    final cutoffKey =
+        '${cutoffDate.year}-${cutoffDate.month.toString().padLeft(2, '0')}-${cutoffDate.day.toString().padLeft(2, '0')}';
+    final prefix = '$petId|';
+    for (final e in careJson.entries) {
+      if (!e.key.startsWith(prefix) || e.value is! Map) continue;
+      final dateStr = e.key.substring(prefix.length);
+      if (dateStr.compareTo(cutoffKey) >= 0) {
+        careOut[dateStr] = Map<String, dynamic>.from(e.value as Map);
+      }
+    }
+  }
+
   return collectSnapshotRaw(
     AppDatabase.toPet(petRow).toJson(),
     [for (final r in records) AppDatabase.toHealthRecord(r).toJson()],
     [for (final r in moments) AppDatabase.toMoment(r).toJson()],
     [for (final r in expenses) AppDatabase.toExpense(r).toJson()],
+    dailyCare: careOut,
   );
 }
 
 /// 把快照应用到数据库（LWW：updatedAt 新者胜；墓碑=删除同步）。
 /// 返回宠物 id。
 Future<String> applySnapshot(AppDatabase db, SpaceSnapshot snapshot) async {
-  final dir = await ImageStore.imageDir();
+  final dir = await resolveAppImageDir();
   return applySnapshotIn(db, snapshot, dir.path);
 }
 
@@ -854,6 +908,36 @@ Future<String> applySnapshotIn(
             .isAfter(AppDatabase.toExpense(local.first).updatedAt)) {
       await db.into(db.expenses)
           .insertOnConflictUpdate(AppDatabase.toExpensesCompanion(remote));
+    }
+  }
+
+  // 每日照护打卡（喂食 / 饮水 + 成员留痕）LWW 合并。
+  if (snapshot.dailyCare.isNotEmpty) {
+    final settingsRepo = SettingsRepository(db);
+    final localAll = Map<String, dynamic>.from(
+      await settingsRepo.getJson('dailyCareLogs') ?? const {},
+    );
+    var changed = false;
+    for (final e in snapshot.dailyCare.entries) {
+      final fullKey = '${remotePet.id}|${e.key}';
+      final remoteDay = e.value;
+      final remoteAt = remoteDay['updatedAt'] is String
+          ? DateTime.tryParse(remoteDay['updatedAt'] as String)
+          : null;
+      final existing = localAll[fullKey];
+      DateTime? localAt;
+      if (existing is Map && existing['updatedAt'] is String) {
+        localAt = DateTime.tryParse(existing['updatedAt'] as String);
+      }
+      if (existing == null ||
+          localAt == null ||
+          (remoteAt != null && remoteAt.isAfter(localAt))) {
+        localAll[fullKey] = remoteDay;
+        changed = true;
+      }
+    }
+    if (changed) {
+      await settingsRepo.setJson('dailyCareLogs', localAll);
     }
   }
   return remotePet.id;

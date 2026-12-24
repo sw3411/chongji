@@ -5,7 +5,7 @@ import 'package:cryptography/cryptography.dart';
 import 'package:uuid/uuid.dart';
 import 'dart:math';
 
-import '../../app/image_store.dart';
+import '../utils/image_dir.dart';
 import '../../data/db/app_database.dart';
 import '../../data/repositories/cloud_space_repository.dart';
 import '../../domain/models/cloud_space.dart';
@@ -350,7 +350,7 @@ class CbSpaceSync {
 
   Future<void> _uploadImages(
       String code, SecretKey dataKey, SpaceSnapshot snapshot) async {
-    final dir = await ImageStore.imageDir();
+    final dir = await resolveAppImageDir();
     for (final name in snapshot.imageNames) {
       final local = File('${dir.path}/$name');
       if (!await local.exists()) continue;
@@ -366,7 +366,7 @@ class CbSpaceSync {
 
   Future<void> _downloadImages(
       String code, SecretKey dataKey, SpaceSnapshot snapshot) async {
-    final dir = await ImageStore.imageDir();
+    final dir = await resolveAppImageDir();
     for (final name in snapshot.imageNames) {
       final target = File('${dir.path}/$name');
       if (await target.exists()) continue;

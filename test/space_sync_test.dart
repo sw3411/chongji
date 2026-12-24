@@ -195,5 +195,63 @@ void main() {
     test('不存在的宠物恒为 false', () async {
       expect(await hasLocalChanges(db, 'ghost', DateTime(2000)), isFalse);
     });
+
+    test('dailyCare 每日喂食饮水打卡纳入脏检查、快照收集与双人 LWW 合并', () async {
+      final watermark = DateTime(2026, 8, 25, 08, 00);
+      final pet = newPet();
+      await db
+          .into(db.pets)
+          .insertOnConflictUpdate(AppDatabase.toPetsCompanion(pet));
+
+      final today = DateTime.now();
+      final dayKey =
+          '${today.year}-${today.month.toString().padLeft(2, '0')}-${today.day.toString().padLeft(2, '0')}';
+
+      await db.into(db.settings).insertOnConflictUpdate(
+            SettingsCompanion.insert(
+              key: 'dailyCareLogs',
+              value:
+                  '{"${pet.id}|$dayKey":{"meals":[1],"mealNotes":{"1":"小王 08:15"},"waterMl":120,"updatedBy":"小王","updatedAt":"2026-08-25T09:00:00.000"}}',
+            ),
+          );
+
+      // 晚于水位线的喂食打卡应触发自动同步脏检查。
+      expect(await hasLocalChanges(db, pet.id, watermark), isTrue);
+
+      // collectSnapshot 应携带近期 dailyCare 及成员留痕。
+      final collected = await collectSnapshot(db, pet.id);
+      expect(collected.dailyCare.containsKey(dayKey), isTrue);
+      expect(collected.dailyCare[dayKey]!['updatedBy'], '小王');
+
+      // 另一台设备（db2）收到快照后应合并打卡与喂食人留痕，且忽略更旧快照。
+      await db.close();
+      final db2 = AppDatabase(NativeDatabase.memory());
+      addTearDown(db2.close);
+      final roundTrip = SpaceSnapshot.fromJson(collected.toJson());
+      await applySnapshotIn(db2, roundTrip, '/tmp/images');
+
+      final olderSnap = SpaceSnapshot(
+        pet: pet.toJson(),
+        records: const [],
+        moments: const [],
+        expenses: const [],
+        imageNames: const [],
+        dailyCare: {
+          dayKey: {
+            'meals': <int>[],
+            'waterMl': 0,
+            'updatedBy': '旧设备',
+            'updatedAt': '2026-08-25T07:30:00.000',
+          },
+        },
+      );
+      await applySnapshotIn(db2, olderSnap, '/tmp/images');
+
+      final row = await (db2.select(db2.settings)
+            ..where((t) => t.key.equals('dailyCareLogs')))
+          .getSingle();
+      expect(row.value, contains('小王 08:15'));
+      expect(row.value, isNot(contains('旧设备')));
+    });
   });
 }

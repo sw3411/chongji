@@ -4,7 +4,7 @@ class AppInfo {
 
   static const String appName = '宠迹';
   static const String appTagline = '看见它的每一天';
-  static const String appVersion = '1.0.0';
+  static const String appVersion = '1.1.0';
   static const String backupFormat = 'chongji-backup';
 
   /// 备份格式版本。v2 起补入用药计划/打卡、AI 会话，并且导出会剔除

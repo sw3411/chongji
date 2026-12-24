@@ -261,42 +261,49 @@ class _MomentFormPageState extends ConsumerState<MomentFormPage> {
 
     return FormExitGuard(
       dirty: () => _textSnap() != _snapText || _stateSnap() != _snapState,
-      child: Scaffold(
-        appBar: AppBar(
-          title: Row(
-            children: [
-              Container(
-                width: 30,
-                height: 30,
-                decoration: BoxDecoration(
-                  color: momentTypeColor(_type).withValues(alpha: 0.14),
-                  shape: BoxShape.circle,
-                ),
-                child: Icon(
-                  momentTypeIcon(_type),
-                  size: 16,
-                  color: momentTypeColor(_type),
-                ),
+      child: PageScaffold(
+        title: _isEdit ? '编辑时刻' : '记录时刻',
+        showBack: true,
+        titleWidget: Row(
+          children: [
+            Container(
+              width: 30,
+              height: 30,
+              decoration: BoxDecoration(
+                color: momentTypeColor(_type, p).withValues(alpha: 0.14),
+                shape: BoxShape.circle,
               ),
-              const SizedBox(width: 10),
-              Text(_isEdit ? '编辑时刻' : '记录时刻'),
-            ],
-          ),
-          actions: [
-            if (_isEdit)
-              IconButton(
-                icon: Icon(
-                  PhosphorIconsDuotone.trashSimple,
-                  color: p.danger,
-                ),
-                tooltip: '删除时刻',
-                onPressed: () {
-                  HapticFeedback.heavyImpact();
-                  _delete();
-                },
+              child: Icon(
+                momentTypeIcon(_type),
+                size: 16,
+                color: momentTypeColor(_type, p),
               ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                _isEdit ? '编辑时刻' : '记录时刻',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: AppTheme.largeTitle(p.textPrimary, size: 19),
+              ),
+            ),
           ],
         ),
+        actions: [
+          if (_isEdit)
+            IconButton(
+              icon: Icon(
+                PhosphorIconsDuotone.trashSimple,
+                color: p.danger,
+              ),
+              tooltip: '删除时刻',
+              onPressed: () {
+                HapticFeedback.heavyImpact();
+                _delete();
+              },
+            ),
+        ],
         bottomNavigationBar: FormSaveBar(
           loading: _saving,
           onPressed: _saving ? null : _save,
@@ -304,7 +311,7 @@ class _MomentFormPageState extends ConsumerState<MomentFormPage> {
         body: Form(
           key: _formKey,
           child: ListView(
-            padding: const EdgeInsets.all(16),
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 20),
             children: [
               if (pets.length > 1) ...[
                 FormSection(

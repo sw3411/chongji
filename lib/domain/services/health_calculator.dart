@@ -227,7 +227,95 @@ class HealthCalculator {
     final days = today.difference(start).inDays;
     return days >= 1 ? days : null;
   }
+
+  /// 目标导向型体重变化语义色调（告别固定「红涨绿跌」）：
+  /// - 幼宠生长期、偏瘦宠（BCS ≤3 / 低于目标或品种下限）适度增重 → [DeltaSemanticTone.positive]
+  /// - 超重宠（BCS ≥6 / 高于目标或品种上限）温和减重 → [DeltaSemanticTone.positive]
+  /// - 正常成年宠 ±3% 以内日常生理波动 → [DeltaSemanticTone.neutral]
+  /// - 触发短期骤降 ≥5% 或骤增 ≥8% → [DeltaSemanticTone.alert]
+  static DeltaSemanticTone weightDeltaTone(
+    Pet pet,
+    List<HealthRecord> records,
+    double delta, {
+    DateTime? now,
+  }) {
+    if (delta.abs() < 0.03) return DeltaSemanticTone.neutral;
+    final latest = latestWeight(records)?.value;
+    if (latest == null) return DeltaSemanticTone.neutral;
+    final prev = latest - delta;
+    final pct = prev > 0 ? delta / prev : 0.0;
+
+    // 1) 短期剧烈掉秤（≥5%）在任何阶段都属于高优关注信号。
+    if (pct <= -0.05) return DeltaSemanticTone.alert;
+
+    // 2) 若设定了明确目标体重：按距离目标的收敛方向判定。
+    final target = pet.targetWeight;
+    if (target != null && target > 0 && prev > 0) {
+      final distNow = (latest - target).abs();
+      final distPrev = (prev - target).abs();
+      if (distNow <= math.max(0.1, target * 0.03)) {
+        return DeltaSemanticTone.positive;
+      }
+      if (distNow < distPrev - 0.02) {
+        return pct >= 0.12
+            ? DeltaSemanticTone.caution
+            : DeltaSemanticTone.positive;
+      }
+      return pct >= 0.08
+          ? DeltaSemanticTone.alert
+          : DeltaSemanticTone.caution;
+    }
+
+    // 3) 幼年成长期（<12 个月）：稳步长肉为积极信号，掉秤需警惕。
+    final isGrowing =
+        pet.birthday != null && ageInMonths(pet.birthday, now: now) < 12;
+    if (isGrowing) {
+      return delta > 0
+          ? DeltaSemanticTone.positive
+          : DeltaSemanticTone.caution;
+    }
+
+    // 4) 结合最新 BCS 或品种参考区间判断偏瘦 / 偏胖。
+    final bcsScore = latestBcs(records)?.value?.toInt();
+    final breed = findBreed(pet.breed, pet.species);
+    final isUnderweight =
+        (bcsScore != null && bcsScore <= 3) ||
+        (bcsScore == null && breed != null && prev < breed.minKg);
+    final isOverweight =
+        (bcsScore != null && bcsScore >= 6) ||
+        (bcsScore == null && breed != null && prev > breed.maxKg);
+
+    if (isUnderweight) {
+      return delta > 0
+          ? DeltaSemanticTone.positive
+          : DeltaSemanticTone.caution;
+    }
+    if (isOverweight) {
+      if (delta < 0) return DeltaSemanticTone.positive;
+      return pct >= 0.08
+          ? DeltaSemanticTone.alert
+          : DeltaSemanticTone.caution;
+    }
+
+    // 5) 理想区间内的成年宠物：±3% 内温和中性，超 8% 警示，其余轻提示。
+    if (pct.abs() <= 0.03) return DeltaSemanticTone.neutral;
+    if (pct >= 0.08) return DeltaSemanticTone.alert;
+    return DeltaSemanticTone.caution;
+  }
+
+  /// 体型评分（BCS 1–9，理想区间 4–5）变化语义：
+  /// 向 4.5 理想中心收敛为 [DeltaSemanticTone.positive]，偏离为 caution/alert。
+  static DeltaSemanticTone bcsDeltaTone(int currentScore, int previousScore) {
+    if (currentScore == previousScore) return DeltaSemanticTone.neutral;
+    final distNow = (currentScore - 4.5).abs();
+    final distPrev = (previousScore - 4.5).abs();
+    if (distNow < distPrev) return DeltaSemanticTone.positive;
+    if (currentScore <= 2 || currentScore >= 8) return DeltaSemanticTone.alert;
+    return DeltaSemanticTone.caution;
+  }
 }
+
+enum DeltaSemanticTone { positive, neutral, caution, alert }
 
 enum WeightStatusTone { ok, warn, info }
 

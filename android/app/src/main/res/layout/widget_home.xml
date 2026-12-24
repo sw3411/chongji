@@ -4,7 +4,7 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:orientation="vertical"
-    android:padding="12dp"
+    android:padding="14dp"
     android:background="@drawable/widget_bg">
     <LinearLayout
         android:layout_width="match_parent"
@@ -12,48 +12,57 @@
         android:orientation="horizontal"
         android:gravity="center_vertical">
         <ImageView
-            android:layout_width="16dp"
-            android:layout_height="16dp"
+            android:layout_width="18dp"
+            android:layout_height="18dp"
             android:src="@mipmap/ic_launcher"
             android:scaleType="fitCenter" />
         <TextView
             android:id="@+id/widget_title"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:layout_marginStart="7dp"
+            android:maxLines="1"
+            android:ellipsize="end"
+            android:text="宠迹 · 今日照护"
+            android:textSize="12.5sp"
+            android:textStyle="bold"
+            android:textColor="@color/widget_title_color" />
+        <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginLeft="6dp"
-            android:text="宠迹 · 今日提醒"
-            android:textSize="12sp"
-            android:textStyle="bold"
-            android:textColor="#1F2420" />
+            android:text="●"
+            android:textSize="9sp"
+            android:textColor="@color/widget_accent_color" />
     </LinearLayout>
     <TextView
         android:id="@+id/widget_line1"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="6dp"
+        android:layout_marginTop="8dp"
         android:maxLines="1"
         android:ellipsize="end"
         android:textSize="12sp"
-        android:textColor="#5D6772"
-        android:text="打开宠迹查看今天" />
+        android:textColor="@color/widget_body_color"
+        android:text="打开宠迹查看今日照护与提醒" />
     <TextView
         android:id="@+id/widget_line2"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="2dp"
+        android:layout_marginTop="3dp"
         android:maxLines="1"
         android:ellipsize="end"
         android:textSize="12sp"
-        android:textColor="#5D6772"
+        android:textColor="@color/widget_body_color"
         android:text="" />
     <TextView
         android:id="@+id/widget_line3"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="2dp"
+        android:layout_marginTop="3dp"
         android:maxLines="1"
         android:ellipsize="end"
         android:textSize="12sp"
-        android:textColor="#5D6772"
+        android:textColor="@color/widget_body_color"
         android:text="" />
 </LinearLayout>

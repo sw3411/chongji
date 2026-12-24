@@ -240,8 +240,9 @@ class _PetFormPageState extends ConsumerState<PetFormPage> {
     return FormExitGuard(
       dirty: () =>
           _controllersSnapshot() != _snap || _stateSnapshot() != _snapState,
-      child: Scaffold(
-        appBar: AppBar(title: Text(_isEdit ? '编辑档案' : '添加宠物')),
+      child: PageScaffold(
+        title: _isEdit ? '编辑档案' : '添加宠物',
+        showBack: true,
         bottomNavigationBar: FormSaveBar(
           label: _isEdit ? '保存修改' : '完成添加',
           loading: _saving,
@@ -250,7 +251,7 @@ class _PetFormPageState extends ConsumerState<PetFormPage> {
         body: Form(
           key: _formKey,
           child: ListView(
-            padding: const EdgeInsets.all(16),
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 20),
             children: [
               Center(
                 child: GestureDetector(

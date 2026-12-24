@@ -2,9 +2,14 @@ import 'dart:ui';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:phosphor_flutter/phosphor_flutter.dart';
 
+import '../domain/models/pet.dart';
+import '../features/health/quick_metric_sheet.dart';
+import '../shared/widgets/common.dart';
+import 'providers.dart';
 import 'theme.dart';
 
 /// 中央爪印钮：暖阳陶釉渐变 + 按压呼吸光晕反馈，弹出 2×2 触感快捷记一笔 Bento。
@@ -24,49 +29,74 @@ class _CenterButtonState extends State<_CenterButton> {
       context: context,
       isScrollControlled: true,
       builder: (sheetCtx) {
-        final p = sheetCtx.palette;
-        return SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
+        return Consumer(
+          builder: (sheetCtx, ref, _) {
+            final p = sheetCtx.palette;
+            final pets = ref.watch(petsProvider).valueOrNull ?? const <Pet>[];
+            final currentPet = ref.watch(currentPetProvider);
+            return SafeArea(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Container(
-                      width: 30,
-                      height: 30,
-                      decoration: const BoxDecoration(
-                        gradient: LinearGradient(
-                          colors: AppTheme.primaryGradient,
-                          begin: Alignment.topLeft,
-                          end: Alignment.bottomRight,
+                    Row(
+                      children: [
+                        Container(
+                          width: 30,
+                          height: 30,
+                          decoration: const BoxDecoration(
+                            gradient: LinearGradient(
+                              colors: AppTheme.primaryGradient,
+                              begin: Alignment.topLeft,
+                              end: Alignment.bottomRight,
+                            ),
+                            shape: BoxShape.circle,
+                          ),
+                          child: const Icon(
+                            PhosphorIconsBold.pawPrint,
+                            size: 15,
+                            color: Colors.white,
+                          ),
                         ),
-                        shape: BoxShape.circle,
-                      ),
-                      child: const Icon(
-                        PhosphorIconsBold.pawPrint,
-                        size: 15,
-                        color: Colors.white,
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text('记一笔', style: AppTheme.title(p.textPrimary)),
-                          Text(
-                            '选一项开始记录，或直接说一句话',
-                            style: AppTheme.caption(p.textSecondary),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                '记一笔',
+                                style: AppTheme.title(p.textPrimary),
+                              ),
+                              Text(
+                                currentPet == null
+                                    ? '选一项开始记录，或直接说一句话'
+                                    : '正在为 ${currentPet.name} 记录 · 可点右侧换宠',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: AppTheme.caption(p.textSecondary),
+                              ),
+                            ],
+                          ),
+                        ),
+                        if (currentPet != null && pets.isNotEmpty) ...[
+                          const SizedBox(width: 8),
+                          PetSwitcherChip(
+                            pet: currentPet,
+                            pets: pets,
+                            onSelect: (id) => ref
+                                .read(currentPetIdProvider.notifier)
+                                .select(id),
+                            onAddPet: () {
+                              Navigator.pop(sheetCtx);
+                              sheetCtx.push('/pet/new');
+                            },
                           ),
                         ],
-                      ),
+                      ],
                     ),
-                  ],
-                ),
-                const SizedBox(height: 16),
+                    const SizedBox(height: 16),
                 Row(
                   children: [
                     Expanded(
@@ -140,7 +170,15 @@ class _CenterButtonState extends State<_CenterButton> {
                       label: '快速记体重',
                       onTap: () {
                         Navigator.pop(sheetCtx);
-                        sheetCtx.push('/health/record/new', extra: 'weight');
+                        showQuickMetricSheet(context);
+                      },
+                    ),
+                    _QuickPill(
+                      icon: PhosphorIconsDuotone.personArmsSpread,
+                      label: '评估体型',
+                      onTap: () {
+                        Navigator.pop(sheetCtx);
+                        showQuickMetricSheet(context, initialBcs: true);
                       },
                     ),
                     _QuickPill(
@@ -164,6 +202,8 @@ class _CenterButtonState extends State<_CenterButton> {
               ],
             ),
           ),
+        );
+          },
         );
       },
     );

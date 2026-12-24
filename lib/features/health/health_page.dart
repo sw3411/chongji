@@ -16,8 +16,9 @@ import '../../domain/services/health_calculator.dart';
 import '../../shared/widgets/common.dart';
 import '../../shared/widgets/sync_button.dart';
 import '../health/medication_section.dart';
+import '../health/quick_metric_sheet.dart';
 
-/// 健康页：宠物切换 + 体重/体型状态大卡 + 趋势图 + 疫苗/驱虫一键完成 + 用药计划 + 搜索筛选记录。
+/// 健康页：宠物切换 + 体重/体型状态大卡（极速游标抽屉）+ 趋势图 + 疫苗/驱虫一键完成 + 用药计划 + 搜索筛选记录。
 class HealthPage extends ConsumerStatefulWidget {
   const HealthPage({super.key});
 
@@ -79,17 +80,29 @@ class _HealthPageState extends ConsumerState<HealthPage> {
     final latestBcs = HealthCalculator.latestBcs(records);
     final weightChange = HealthCalculator.weightChange(records, 30);
     final weightStatus = HealthCalculator.weightStatus(pet, records);
+    final weightDeltaTone = weightChange == null
+        ? DeltaSemanticTone.neutral
+        : HealthCalculator.weightDeltaTone(pet, records, weightChange.$1);
+
+    Color toneColorOf(DeltaSemanticTone tone) => switch (tone) {
+          DeltaSemanticTone.positive => p.success,
+          DeltaSemanticTone.caution => p.warning,
+          DeltaSemanticTone.alert => p.danger,
+          DeltaSemanticTone.neutral => p.textSecondary,
+        };
 
     (String, Color?)? bcsTrend;
     if (bcsRecords.length >= 2 &&
         bcsRecords.last.value != null &&
         bcsRecords[bcsRecords.length - 2].value != null) {
-      final d = bcsRecords.last.value!.toInt() -
-          bcsRecords[bcsRecords.length - 2].value!.toInt();
+      final curScore = bcsRecords.last.value!.toInt();
+      final prevScore = bcsRecords[bcsRecords.length - 2].value!.toInt();
+      final d = curScore - prevScore;
+      final tone = HealthCalculator.bcsDeltaTone(curScore, prevScore);
       bcsTrend = d > 0
-          ? ('变胖', p.danger)
+          ? ('变丰满', toneColorOf(tone))
           : d < 0
-              ? ('变瘦', p.success)
+              ? ('变紧致', toneColorOf(tone))
               : ('维持', null);
     }
 
@@ -182,6 +195,7 @@ class _HealthPageState extends ConsumerState<HealthPage> {
                   _DataHeader(
                     latestWeight: latestWeight?.value,
                     weightChange: weightChange?.$1,
+                    weightDeltaColor: toneColorOf(weightDeltaTone),
                     weightStatus: weightStatus,
                     bcs: latestBcs?.value?.toInt(),
                     bcsBandText: latestBcs == null
@@ -189,10 +203,9 @@ class _HealthPageState extends ConsumerState<HealthPage> {
                         : bcsBand(latestBcs.value!.toInt()),
                     bcsTrend: bcsTrend,
                     recordCount: sorted.length,
-                    onBcsTap: () => context.push(
-                      '/health/record/new',
-                      extra: HealthRecordType.bcs.name,
-                    ),
+                    onWeightTap: () => showQuickMetricSheet(context),
+                    onBcsTap: () =>
+                        showQuickMetricSheet(context, initialBcs: true),
                     onAddTap: () => context.push('/health/record/new'),
                   ),
                   const SizedBox(height: 14),
@@ -321,7 +334,7 @@ class _HealthPageState extends ConsumerState<HealthPage> {
                             SelectChip(
                               '${t.label} ${typeCounts[t]}',
                               selected: _filter == t,
-                              color: recordTypeColor(t),
+                              color: recordTypeColor(t, p),
                               onSelected: (_) => setState(
                                 () => _filter = _filter == t ? null : t,
                               ),
@@ -348,7 +361,7 @@ class _HealthPageState extends ConsumerState<HealthPage> {
                       ),
                     )
                   else
-                    ..._groupedByMonth(filtered, prevById),
+                    ..._groupedByMonth(pet, records, filtered, prevById),
                 ],
               ),
             ),
@@ -356,6 +369,8 @@ class _HealthPageState extends ConsumerState<HealthPage> {
   }
 
   List<Widget> _groupedByMonth(
+    Pet pet,
+    List<HealthRecord> allRecords,
     List<HealthRecord> records,
     Map<String, HealthRecord> prevById,
   ) {
@@ -379,7 +394,44 @@ class _HealthPageState extends ConsumerState<HealthPage> {
           dividerIndent: 58,
           children: [
             for (final r in entry.value)
-              _RecordRow(record: r, previous: prevById[r.id]),
+              Dismissible(
+                key: ValueKey('hr-${r.id}'),
+                direction: DismissDirection.endToStart,
+                confirmDismiss: (_) => ensureWritable(ref, context, r.petId),
+                background: Container(
+                  alignment: Alignment.centerRight,
+                  padding: const EdgeInsets.only(right: 20),
+                  color: p.danger,
+                  child: const Icon(
+                    PhosphorIconsDuotone.trashSimple,
+                    color: Colors.white,
+                    size: 20,
+                  ),
+                ),
+                onDismissed: (_) async {
+                  final backup = r;
+                  HapticFeedback.mediumImpact();
+                  await ref.read(healthRepoProvider).delete(backup.id);
+                  autoPushIfNeeded(ref, backup.petId);
+                  if (mounted) {
+                    showAutoToast(
+                      context,
+                      '已删除一条${backup.type.label}记录',
+                      actionLabel: '撤销',
+                      onAction: () async {
+                        await ref.read(healthRepoProvider).upsert(backup);
+                        autoPushIfNeeded(ref, backup.petId);
+                      },
+                    );
+                  }
+                },
+                child: _RecordRow(
+                  pet: pet,
+                  allRecords: allRecords,
+                  record: r,
+                  previous: prevById[r.id],
+                ),
+              ),
           ],
         ),
       );
@@ -400,39 +452,33 @@ class _DataHeader extends StatelessWidget {
   const _DataHeader({
     required this.latestWeight,
     required this.weightChange,
+    this.weightDeltaColor,
     required this.weightStatus,
     required this.bcs,
     required this.bcsBandText,
     required this.bcsTrend,
     required this.recordCount,
+    this.onWeightTap,
     this.onBcsTap,
     this.onAddTap,
   });
 
   final double? latestWeight;
   final double? weightChange;
+  final Color? weightDeltaColor;
   final WeightStatus? weightStatus;
   final int? bcs;
   final String? bcsBandText;
   final (String, Color?)? bcsTrend;
   final int recordCount;
+  final VoidCallback? onWeightTap;
   final VoidCallback? onBcsTap;
   final VoidCallback? onAddTap;
 
   @override
   Widget build(BuildContext context) {
     final p = context.palette;
-    final deltaColor = weightChange == null || weightChange == 0
-        ? p.textSecondary
-        : weightChange! > 0
-            ? p.danger
-            : p.success;
-
-    Color bcsScoreColor(int score) {
-      if (score <= 2 || score >= 8) return p.danger;
-      if (score == 5) return p.success;
-      return p.warning;
-    }
+    final deltaColor = weightDeltaColor ?? p.textSecondary;
 
     final statusToneColor = switch (weightStatus?.tone) {
       WeightStatusTone.ok => p.success,
@@ -451,62 +497,76 @@ class _DataHeader extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        '当前体重',
-                        style: AppTheme.label(p.textSecondary),
-                      ),
-                      const SizedBox(height: 6),
-                      Row(
-                        crossAxisAlignment: CrossAxisAlignment.baseline,
-                        textBaseline: TextBaseline.alphabetic,
-                        children: [
-                          Text(
-                            latestWeight == null
-                                ? '—'
-                                : latestWeight!.toStringAsFixed(1),
-                            style: AppTheme.displayNumber(
-                              p.textPrimary,
-                              size: 40,
+                  child: GestureDetector(
+                    onTap: onWeightTap,
+                    behavior: HitTestBehavior.opaque,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Text(
+                              '当前体重',
+                              style: AppTheme.label(p.textSecondary),
                             ),
-                          ),
-                          const SizedBox(width: 4),
-                          Text(
-                            'kg',
-                            style: AppTheme.subhead(p.textSecondary).copyWith(
-                              fontWeight: FontWeight.w500,
-                            ),
-                          ),
-                          if (weightChange != null &&
-                              weightChange!.abs() >= 0.01) ...[
-                            const SizedBox(width: 10),
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 7,
-                                vertical: 2,
-                              ),
-                              decoration: BoxDecoration(
-                                color: deltaColor.withValues(alpha: 0.12),
-                                borderRadius: BorderRadius.circular(8),
-                              ),
-                              child: Text(
-                                '30天 ${weightChange! >= 0 ? "+" : ""}${weightChange!.toStringAsFixed(2)}',
-                                style: TextStyle(
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w700,
-                                  color: deltaColor,
-                                  fontFeatures: const [
-                                    FontFeature.tabularFigures(),
-                                  ],
-                                ),
-                              ),
+                            const SizedBox(width: 4),
+                            Icon(
+                              PhosphorIconsDuotone.slidersHorizontal,
+                              size: 12,
+                              color: p.accentText,
                             ),
                           ],
-                        ],
-                      ),
-                    ],
+                        ),
+                        const SizedBox(height: 6),
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.baseline,
+                          textBaseline: TextBaseline.alphabetic,
+                          children: [
+                            Text(
+                              latestWeight == null
+                                  ? '—'
+                                  : latestWeight!.toStringAsFixed(1),
+                              style: AppTheme.displayNumber(
+                                p.textPrimary,
+                                size: 40,
+                              ),
+                            ),
+                            const SizedBox(width: 4),
+                            Text(
+                              'kg',
+                              style: AppTheme.subhead(p.textSecondary).copyWith(
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
+                            if (weightChange != null &&
+                                weightChange!.abs() >= 0.01) ...[
+                              const SizedBox(width: 10),
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 7,
+                                  vertical: 2,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: deltaColor.withValues(alpha: 0.12),
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                                child: Text(
+                                  '30天 ${weightChange! >= 0 ? "+" : ""}${weightChange!.toStringAsFixed(2)}',
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w700,
+                                    color: deltaColor,
+                                    fontFeatures: const [
+                                      FontFeature.tabularFigures(),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ],
+                    ),
                   ),
                 ),
                 PressScale(
@@ -616,18 +676,27 @@ class _DataHeader extends StatelessWidget {
                     Text('1', style: AppTheme.captionSm(p.textTertiary)),
                     const SizedBox(width: 6),
                     for (var i = 1; i <= 9; i++) ...[
-                      AnimatedContainer(
-                        duration: Motion.fast,
-                        width: i == bcs ? 24 : 9,
-                        height: i == bcs ? 7 : 5,
-                        decoration: BoxDecoration(
-                          color: i == bcs
-                              ? bcsScoreColor(i)
-                              : bcsScoreColor(i).withValues(
-                                  alpha: i == 5 ? 0.40 : 0.20,
-                                ),
-                          borderRadius: BorderRadius.circular(4),
-                        ),
+                      Builder(
+                        builder: (_) {
+                          final segColor = (i <= 2 || i >= 8)
+                              ? p.danger
+                              : (i == 4 || i == 5)
+                                  ? p.success
+                                  : p.warning;
+                          return AnimatedContainer(
+                            duration: Motion.fast,
+                            width: i == bcs ? 24 : 9,
+                            height: i == bcs ? 7 : 5,
+                            decoration: BoxDecoration(
+                              color: i == bcs
+                                  ? segColor
+                                  : segColor.withValues(
+                                      alpha: i == 5 ? 0.40 : 0.20,
+                                    ),
+                              borderRadius: BorderRadius.circular(4),
+                            ),
+                          );
+                        },
                       ),
                       if (i < 9) const SizedBox(width: 4),
                     ],
@@ -1083,7 +1152,7 @@ class _DueRow extends ConsumerWidget {
             : days <= 7
                 ? p.warning
                 : p.success;
-    final typeColor = recordTypeColor(type);
+    final typeColor = recordTypeColor(type, p);
 
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
@@ -1182,35 +1251,73 @@ class _DueRow extends ConsumerWidget {
 }
 
 class _RecordRow extends StatelessWidget {
-  const _RecordRow({required this.record, this.previous});
+  const _RecordRow({
+    required this.pet,
+    required this.allRecords,
+    required this.record,
+    this.previous,
+  });
 
+  final Pet pet;
+  final List<HealthRecord> allRecords;
   final HealthRecord record;
   final HealthRecord? previous;
+
+  Color _resolveToneColor(ChongjiPalette p, DeltaSemanticTone tone) =>
+      switch (tone) {
+        DeltaSemanticTone.positive => p.success,
+        DeltaSemanticTone.caution => p.warning,
+        DeltaSemanticTone.alert => p.danger,
+        DeltaSemanticTone.neutral => p.textSecondary,
+      };
 
   @override
   Widget build(BuildContext context) {
     final p = context.palette;
-    final color = recordTypeColor(record.type);
+    final color = recordTypeColor(record.type, p);
     Widget? subtitle;
     if (record.type == HealthRecordType.weight) {
+      Color? overrideColor;
+      if (record.value != null && previous?.value != null) {
+        final historyUpTo = allRecords
+            .where((r) => !r.date.isAfter(record.date))
+            .toList();
+        final tone = HealthCalculator.weightDeltaTone(
+          pet,
+          historyUpTo,
+          record.value! - previous!.value!,
+          now: record.date,
+        );
+        overrideColor = _resolveToneColor(p, tone);
+      }
       subtitle = _DeltaText(
         current: record.value,
         previous: previous?.value,
         unit: 'kg',
-        upLabel: '涨',
-        downLabel: '跌',
+        upLabel: '上升',
+        downLabel: '下降',
         fixed: 2,
+        deltaColor: overrideColor,
       );
     } else if (record.type == HealthRecordType.bcs) {
+      Color? overrideColor;
+      if (record.value != null && previous?.value != null) {
+        final tone = HealthCalculator.bcsDeltaTone(
+          record.value!.toInt(),
+          previous!.value!.toInt(),
+        );
+        overrideColor = _resolveToneColor(p, tone);
+      }
       subtitle = _DeltaText(
         current: record.value,
         previous: previous?.value,
         unit: '分',
-        upLabel: '变胖',
-        downLabel: '变瘦',
+        upLabel: '上调',
+        downLabel: '下调',
         flatLabel: '维持',
         fixed: 0,
         prefix: bcsBand(record.value?.toInt() ?? 5),
+        deltaColor: overrideColor,
       );
     } else {
       final text = [
@@ -1284,6 +1391,7 @@ class _DeltaText extends StatelessWidget {
     this.flatLabel = '持平',
     this.fixed = 2,
     this.prefix = '',
+    this.deltaColor,
   });
 
   final double? current;
@@ -1294,6 +1402,7 @@ class _DeltaText extends StatelessWidget {
   final String flatLabel;
   final int fixed;
   final String prefix;
+  final Color? deltaColor;
 
   @override
   Widget build(BuildContext context) {
@@ -1318,10 +1427,10 @@ class _DeltaText extends StatelessWidget {
     final Color color;
     final String label;
     if (d > 0) {
-      color = p.danger;
+      color = deltaColor ?? p.textSecondary;
       label = '+${d.toStringAsFixed(fixed)}$unit $upLabel';
     } else if (d < 0) {
-      color = p.success;
+      color = deltaColor ?? p.textSecondary;
       label = '${d.toStringAsFixed(fixed)}$unit $downLabel';
     } else {
       color = p.textSecondary;

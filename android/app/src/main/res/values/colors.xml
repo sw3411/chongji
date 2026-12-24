@@ -1,6 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="launch_bg_light">#FFF7F5F2</color>
-    <!-- 深色底色声明（实际值在 values-night 覆盖；此处兜底防 lint MissingDefaultResource） -->
-    <color name="launch_bg_dark">#FF171B18</color>
+    <!-- 暖阳肉垫浅色画布 (#FAF7F2)，与 Flutter AppTheme.lightBg 严格对齐防冷暖闪屏 -->
+    <color name="launch_bg_light">#FFFAF7F2</color>
+    <!-- 深焙暖炭底色 (#141210)，与 Flutter AppTheme.darkBg 严格对齐 -->
+    <color name="launch_bg_dark">#FF141210</color>
+
+    <!-- 桌面小组件浅色语义色 -->
+    <color name="widget_bg_color">#FFFAF7F2</color>
+    <color name="widget_stroke_color">#FFE9E1D6</color>
+    <color name="widget_title_color">#FF231E1A</color>
+    <color name="widget_body_color">#FF645A52</color>
+    <color name="widget_accent_color">#FFD96B43</color>
+    <color name="widget_accent_soft">#1FD96B43</color>
 </resources>

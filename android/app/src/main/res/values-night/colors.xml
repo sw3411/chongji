@@ -1,4 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="launch_bg_dark">#FF171B18</color>
+    <!-- 深焙暖炭画布 (#141210)，与 Flutter AppTheme.darkBg 严格对齐 -->
+    <color name="launch_bg_dark">#FF141210</color>
+
+    <!-- 桌面小组件深色模式自适应语义色 -->
+    <color name="widget_bg_color">#FF1E1B18</color>
+    <color name="widget_stroke_color">#FF342F2A</color>
+    <color name="widget_title_color">#FFF6F1EA</color>
+    <color name="widget_body_color">#FFB8AEA3</color>
+    <color name="widget_accent_color">#FFEE8B64</color>
+    <color name="widget_accent_soft">#33EE8B64</color>
 </resources>

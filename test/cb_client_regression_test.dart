@@ -592,4 +592,267 @@ void main() {
       }
     });
   });
+
+  group('手机号登录故障修复回归（INVALID_ENV / Auth v1 OAuth2 / is_user / 匿名转正 / 风控验证码）', () {
+    tearDown(() {
+      CloudBaseConfig.debugSetCustomEnvId(null);
+    });
+
+    test('404 INVALID_ENV 识别为 env_invalid（serviceUnavailable）且支持动态切换环境 ID', () async {
+      final requestedHosts = <String>[];
+      final client = CbClient(
+        inner: MockClient((req) async {
+          requestedHosts.add(req.url.host);
+          if (req.url.host.startsWith('chongji-d7gfdrarq2e6f3220.')) {
+            return http.Response(
+              jsonEncode({
+                'code': 'INVALID_ENV',
+                'message': 'Env invalid.',
+              }),
+              404,
+            );
+          }
+          return http.Response(
+            jsonEncode({
+              'verification_id': 'vid-new-env',
+              'expires_in': 600,
+              'is_user': false,
+            }),
+            200,
+          );
+        }),
+      );
+
+      try {
+        await client.sendSmsCode('13800138000');
+        fail('旧失效环境应抛出 env_invalid');
+      } on CbException catch (e) {
+        expect(e.code, CbClient.envInvalidCode);
+        expect(e.envInvalid, isTrue);
+        expect(e.serviceUnavailable, isTrue);
+        expect(e.message, contains('环境'));
+      }
+
+      // 支持粘贴完整网关 URL 或裸 envId 切换新环境。
+      await client.switchEnvId(
+        'https://chongji-fresh2027.api.tcloudbasegateway.com/auth/v1',
+      );
+      expect(CloudBaseConfig.envId, 'chongji-fresh2027');
+      final vid = await client.sendSmsCode('+8613800138000');
+      expect(vid, 'vid-new-env');
+      expect(
+        requestedHosts.last,
+        'chongji-fresh2027.api.tcloudbasegateway.com',
+      );
+    });
+
+    test('is_user=false 新手机号直达 /auth/v1/signup（避免先撞 signin 消耗单次 verification_token）', () async {
+      final paths = <String>[];
+      Map<String, dynamic>? signupBody;
+      final client = CbClient(
+        inner: MockClient((req) async {
+          paths.add(req.url.path);
+          if (req.url.path == '/auth/v1/verification') {
+            return http.Response(
+              jsonEncode({
+                'verification_id': 'vid-new-1',
+                'expires_in': 600,
+                'is_user': false,
+              }),
+              200,
+            );
+          }
+          if (req.url.path == '/auth/v1/verification/verify') {
+            return http.Response(
+              jsonEncode({'verification_token': 'vt-once'}),
+              200,
+            );
+          }
+          if (req.url.path == '/auth/v1/signup') {
+            signupBody = jsonDecode(req.body) as Map<String, dynamic>;
+            // 返回无顶层 sub 的 JWT access_token，顺带验证 JWT sub 兜底解码。
+            final jwtPayload = base64Url
+                .encode(utf8.encode(jsonEncode({'sub': 'jwt-user-88'})))
+                .replaceAll('=', '');
+            return http.Response(
+              jsonEncode({
+                'access_token': 'eyJhbGciOiJIUzI1NiJ9.$jwtPayload.sig',
+                'refresh_token': 'rt-88',
+                'expires_in': 7200,
+              }),
+              200,
+            );
+          }
+          fail('未注册用户不应先请求 ${req.url.path}');
+        }),
+      );
+
+      final vid = await client.sendSmsCode('+86139-1234-5678');
+      await client.signInWithPhoneCode(vid, ' 654321 ', '0086 139 1234 5678');
+      expect(paths, [
+        '/auth/v1/verification',
+        '/auth/v1/verification/verify',
+        '/auth/v1/signup',
+      ]);
+      expect(signupBody?['phone_number'], '+86 13912345678');
+      expect(signupBody?['verification_token'], 'vt-once');
+      expect(client.sub, 'jwt-user-88');
+    });
+
+    test('Auth v1 OAuth2 错误结构（error/error_code/error_description）与 401 不误判登录过期', () async {
+      var sessionExpiredCalled = false;
+      final client = CbClient(
+        inner: MockClient((req) async {
+          if (req.url.path == '/auth/v1/verification/verify') {
+            // 认证接口返回 401 + OAuth2 error 结构：不应误报「登录已过期」
+            return http.Response(
+              jsonEncode({
+                'error': 'invalid_code',
+                'error_code': 4001,
+                'error_description': 'verification code does not match',
+              }),
+              401,
+            );
+          }
+          return http.Response('{}', 200);
+        }),
+      )..onSessionExpired = () => sessionExpiredCalled = true;
+
+      try {
+        await client.signInWithPhoneCode('vid-keep', '111111', '13800138000');
+        fail('应抛出验证码错误');
+      } on CbException catch (e) {
+        expect(sessionExpiredCalled, isFalse);
+        expect(e.message, contains('验证码不正确'));
+        // 输错数字不应标为 verification_stale，以便用户保留原 vid 直接重输
+        expect(e.code, isNot('verification_stale'));
+      }
+    });
+
+    test('匿名账号绑定新手机号时携带 anonymous_token 完成转正', () async {
+      Map<String, dynamic>? signupBody;
+      final client = CbClient(
+        inner: MockClient((req) async {
+          if (req.url.path == '/auth/v1/signin/anonymously') {
+            return http.Response(
+              jsonEncode({
+                'access_token': 'anon-at-1',
+                'refresh_token': 'anon-rt-1',
+                'expires_in': 7200,
+                'sub': 'anon-sub-1',
+              }),
+              200,
+            );
+          }
+          if (req.url.path == '/auth/v1/verification') {
+            return http.Response(
+              jsonEncode({
+                'verification_id': 'vid-bind',
+                'expires_in': 600,
+                'is_user': false,
+              }),
+              200,
+            );
+          }
+          if (req.url.path == '/auth/v1/verification/verify') {
+            return http.Response(
+              jsonEncode({'verification_token': 'vt-bind'}),
+              200,
+            );
+          }
+          if (req.url.path == '/auth/v1/signup') {
+            signupBody = jsonDecode(req.body) as Map<String, dynamic>;
+            return http.Response(
+              jsonEncode({
+                'access_token': 'phone-at-1',
+                'refresh_token': 'phone-rt-1',
+                'expires_in': 7200,
+                'sub': 'anon-sub-1',
+              }),
+              200,
+            );
+          }
+          return http.Response('{}', 200);
+        }),
+      );
+
+      await client.signInAnonymously();
+      final vid = await client.sendSmsCode('13800138000');
+      await client.signInWithPhoneCode(
+        vid,
+        '888888',
+        '13800138000',
+        upgradeAnonymous: true,
+      );
+      expect(signupBody?['anonymous_token'], 'anon-at-1');
+      expect(client.sub, 'anon-sub-1');
+    });
+
+    test('短信风控 captcha_required（OAuth2 error=captcha_required）拉取并透传 x-captcha-token', () async {
+      String? sentCaptchaHeader;
+      final client = CbClient(
+        inner: MockClient((req) async {
+          if (req.url.path == '/auth/v1/verification') {
+            sentCaptchaHeader = req.headers['x-captcha-token'];
+            if (sentCaptchaHeader == null) {
+              return http.Response(
+                jsonEncode({
+                  'error': 'captcha_required',
+                  'error_code': 4028,
+                  'error_description':
+                      'Need to complete image verification code verification',
+                }),
+                400,
+              );
+            }
+            return http.Response(
+              jsonEncode({'verification_id': 'vid-after-cap', 'expires_in': 600}),
+              200,
+            );
+          }
+          if (req.url.path == '/auth/v1/captcha/data') {
+            return http.Response(
+              jsonEncode({
+                'data': 'data:image/gif;base64,R0lGODlhAQABAAAAACw=',
+                'type': 'image',
+                'token': 'cap-tok-1',
+                'expires_in': 300,
+              }),
+              200,
+            );
+          }
+          if (req.url.path == '/auth/v1/captcha/data/verify') {
+            final b = jsonDecode(req.body) as Map<String, dynamic>;
+            expect(b['token'], 'cap-tok-1');
+            expect(b['key'], 'AB12');
+            return http.Response(
+              jsonEncode({'captcha_token': 'verified-cap-99', 'expires_in': 300}),
+              200,
+            );
+          }
+          return http.Response('{}', 200);
+        }),
+      );
+
+      try {
+        await client.sendSmsCode('13800138000');
+        fail('首次无图形验证码应抛 captcha_required');
+      } on CbException catch (e) {
+        expect(e.captchaRequired, isTrue);
+      }
+
+      final cap = await client.fetchImageCaptcha();
+      expect(cap.token, 'cap-tok-1');
+      final verified = await client.verifyImageCaptcha(
+        token: cap.token,
+        key: ' AB12 ',
+      );
+      final vid = await client.sendSmsCode(
+        '13800138000',
+        captchaToken: verified,
+      );
+      expect(vid, 'vid-after-cap');
+      expect(sentCaptchaHeader, 'verified-cap-99');
+    });
+  });
 }

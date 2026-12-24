@@ -43,8 +43,8 @@
 
 ## 云端环境
 
-- 腾讯云 CloudBase，环境 ID `chongji-d7gfdrarq2e6f3220`
-- PostgREST 网关：`https://chongji-d7gfdrarq2e6f3220.api.tcloudbasegateway.com/v1/rdb/rest/`
+- 腾讯云 CloudBase，环境 ID `chongji-sw-d8gaeo8f4362b6efc`（ap-shanghai，体验版，2026-12-24 重建，到期 2027-06-24；旧环境 `chongji-d7gfdrarq2e6f3220` 到期已销毁）
+- PostgREST 网关：`https://chongji-sw-d8gaeo8f4362b6efc.api.tcloudbasegateway.com/v1/rdb/rest/`
 - 认证：匿名 signIn（sub 即身份）；手机号验证码用于跨设备找回
 - 蛇形列名（REST 层）↔ 驼峰键（App 层），转换在 `_pgFromDb/_pgToDb`
 - 迁移后 schema cache 有 2-3 分钟延迟，新表/新列立刻查会 400——等一会再验

@@ -17,7 +17,7 @@ class CloudBaseConfig {
   /// 默认环境 ID（可通过 `--dart-define=CHONGJI_ENV_ID=xxx` 覆盖）。
   static const String defaultEnvId = String.fromEnvironment(
     'CHONGJI_ENV_ID',
-    defaultValue: 'chongji-d7gfdrarq2e6f3220',
+    defaultValue: 'chongji-sw-d8gaeo8f4362b6efc',
   );
 
   static const _storage = FlutterSecureStorage(

@@ -95,8 +95,8 @@ class _PhotoViewerState extends State<PhotoViewer> {
               duration: _dragging ? Duration.zero : Motion.fast,
               curve: Motion.curve,
               transform: Matrix4.identity()
-                ..translateByDouble(0.0, _dragOffsetY, 0.0, 1.0)
-                ..scaleByDouble(scale, scale, 1.0, 1.0),
+                ..translate(0.0, _dragOffsetY, 0.0)
+                ..scale(scale, scale, 1.0),
               transformAlignment: Alignment.center,
               child: PageView.builder(
                 controller: _controller,

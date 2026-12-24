@@ -599,6 +599,8 @@ void main() {
     });
 
     test('404 INVALID_ENV 识别为 env_invalid（serviceUnavailable）且支持动态切换环境 ID', () async {
+      // 显式固定一个已销毁的旧环境，避免依赖 defaultEnvId 的取值。
+      CloudBaseConfig.debugSetCustomEnvId('chongji-d7gfdrarq2e6f3220');
       final requestedHosts = <String>[];
       final client = CbClient(
         inner: MockClient((req) async {

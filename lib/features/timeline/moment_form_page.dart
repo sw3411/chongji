@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:phosphor_flutter/phosphor_flutter.dart';
 
+import '../../app/features.dart';
 import '../../app/image_store.dart';
 import '../../app/providers.dart';
 import '../../app/theme.dart';
@@ -454,10 +455,13 @@ class _MomentFormPageState extends ConsumerState<MomentFormPage> {
                       spacing: 8,
                       runSpacing: 8,
                       children: [
-                        for (final (v, label) in const [
+                        for (final (v, label) in [
                           ('family', '家庭'),
-                          ('friends', '朋友'),
-                          ('public', '全网公开'),
+                          // 社交隐藏期间不提供新发布；已发布的仍显示，方便改回家庭或撤下。
+                          if (kSocialEnabled || _visibility == 'friends')
+                            ('friends', '朋友'),
+                          if (kSocialEnabled || _visibility == 'public')
+                            ('public', '全网公开'),
                           ('private', '仅自己'),
                         ])
                           SelectChip(
@@ -473,7 +477,7 @@ class _MomentFormPageState extends ConsumerState<MomentFormPage> {
                     const SizedBox(height: 10),
                     Text(
                       _visibility == 'family'
-                          ? '仅家庭内可见（家人同步查看），不会出现在动态圈'
+                          ? '家人同步后可以看到'
                           : _visibility == 'private'
                               ? '只保存在本机，任何人都看不到'
                               : _visibility == 'friends'

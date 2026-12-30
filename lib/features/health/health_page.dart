@@ -1,4 +1,3 @@
-import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -17,6 +16,7 @@ import '../../shared/widgets/common.dart';
 import '../../shared/widgets/sync_button.dart';
 import '../health/medication_section.dart';
 import '../health/quick_metric_sheet.dart';
+import 'weight_chart.dart';
 
 /// 健康页：宠物切换 + 体重/体型状态大卡（极速游标抽屉）+ 趋势图 + 疫苗/驱虫一键完成 + 用药计划 + 搜索筛选记录。
 class HealthPage extends ConsumerStatefulWidget {
@@ -249,7 +249,7 @@ class _HealthPageState extends ConsumerState<HealthPage> {
                                 ),
                               ],
                             ),
-                            _TrendChart(
+                            WeightChart(
                               weights: chartWeights,
                               targetWeight: pet.targetWeight,
                             ),
@@ -737,234 +737,6 @@ class _DataHeader extends StatelessWidget {
               ),
             ),
           ],
-        ),
-      ),
-    );
-  }
-}
-
-class _TrendChart extends StatelessWidget {
-  const _TrendChart({required this.weights, this.targetWeight});
-
-  final List<HealthRecord> weights;
-  final double? targetWeight;
-
-  @override
-  Widget build(BuildContext context) {
-    final p = context.palette;
-    final weightColor = p.accent;
-
-    final first = weights.first.date;
-    final lastDate = weights.last.date;
-    double xOf(DateTime d) => d.difference(first).inDays.toDouble();
-    final maxX = xOf(lastDate).clamp(1.0, double.infinity);
-
-    final wValues = weights.map((r) => r.value!).toList();
-    var minW = wValues.reduce((a, b) => a < b ? a : b);
-    var maxW = wValues.reduce((a, b) => a > b ? a : b);
-    if (targetWeight != null) {
-      if (targetWeight! < minW) minW = targetWeight!;
-      if (targetWeight! > maxW) maxW = targetWeight!;
-    }
-    final pad = (maxW - minW).clamp(0.2, 10.0) * 0.25;
-    final minY = minW - pad;
-    final maxY = maxW + pad;
-    final range = maxY - minY;
-
-    bool atFraction(double v, double f) =>
-        ((v - minY) / range - f).abs() < 0.03;
-
-    final spots = [
-      for (final r in weights) FlSpot(xOf(r.date), r.value!),
-    ];
-
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(2, 16, 4, 0),
-      child: SizedBox(
-        height: 196,
-        child: LineChart(
-          LineChartData(
-            minX: 0,
-            maxX: maxX,
-            minY: minY,
-            maxY: maxY,
-            gridData: FlGridData(
-              show: true,
-              drawVerticalLine: false,
-              horizontalInterval: range / 2,
-              getDrawingHorizontalLine: (_) => FlLine(
-                color: p.divider.withValues(alpha: 0.7),
-                strokeWidth: 0.8,
-                dashArray: [4, 4],
-              ),
-            ),
-            borderData: FlBorderData(
-              show: true,
-              border: Border(
-                bottom: BorderSide(color: p.divider, width: 1),
-              ),
-            ),
-            titlesData: FlTitlesData(
-              topTitles: const AxisTitles(),
-              rightTitles: const AxisTitles(),
-              bottomTitles: AxisTitles(
-                sideTitles: SideTitles(
-                  showTitles: true,
-                  reservedSize: 22,
-                  interval: (maxX / 2).clamp(1.0, double.infinity),
-                  getTitlesWidget: (v, _) {
-                    final d = first.add(Duration(days: v.toInt()));
-                    return SideTitleWidget(
-                      axisSide: AxisSide.bottom,
-                      child: Text(
-                        '${d.month}/${d.day}',
-                        style: AppTheme.captionSm(p.textSecondary),
-                      ),
-                    );
-                  },
-                ),
-              ),
-              leftTitles: AxisTitles(
-                sideTitles: SideTitles(
-                  showTitles: true,
-                  reservedSize: 38,
-                  interval: range / 2,
-                  getTitlesWidget: (v, _) {
-                    if (!atFraction(v, 0.5) &&
-                        !atFraction(v, 1) &&
-                        !atFraction(v, 0)) {
-                      return const SizedBox.shrink();
-                    }
-                    return SideTitleWidget(
-                      axisSide: AxisSide.left,
-                      child: FittedBox(
-                        fit: BoxFit.scaleDown,
-                        child: Text(
-                          v.toStringAsFixed(1),
-                          maxLines: 1,
-                          style: AppTheme.captionSm(p.textSecondary),
-                        ),
-                      ),
-                    );
-                  },
-                ),
-              ),
-            ),
-            lineTouchData: LineTouchData(
-              enabled: true,
-              touchSpotThreshold: 32,
-              getTouchedSpotIndicator: (bar, spotIndexes) => [
-                for (final _ in spotIndexes)
-                  TouchedSpotIndicatorData(
-                    FlLine(
-                      color: weightColor.withValues(alpha: 0.40),
-                      strokeWidth: 1.2,
-                    ),
-                    FlDotData(
-                      show: true,
-                      getDotPainter: (spot, x, b, i) => FlDotCirclePainter(
-                        radius: 4.5,
-                        color: weightColor,
-                        strokeWidth: 2.5,
-                        strokeColor: p.surface,
-                      ),
-                    ),
-                  ),
-              ],
-              touchTooltipData: LineTouchTooltipData(
-                getTooltipColor: (_) => p.surface,
-                tooltipRoundedRadius: 12,
-                tooltipPadding:
-                    const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-                tooltipBorder: BorderSide(color: p.divider),
-                getTooltipItems: (spots) => [
-                  for (final s in spots)
-                    () {
-                      final d = first.add(Duration(days: s.x.toInt()));
-                      return LineTooltipItem(
-                        '${d.month}/${d.day}  ${s.y.toStringAsFixed(1)} kg',
-                        TextStyle(
-                          fontSize: 11.5,
-                          fontWeight: FontWeight.w700,
-                          color: p.textPrimary,
-                          fontFeatures: const [FontFeature.tabularFigures()],
-                        ),
-                      );
-                    }(),
-                ],
-              ),
-            ),
-            extraLinesData: targetWeight == null
-                ? null
-                : ExtraLinesData(
-                    horizontalLines: [
-                      HorizontalLine(
-                        y: targetWeight!,
-                        color: p.gold.withValues(alpha: 0.85),
-                        strokeWidth: 1.3,
-                        dashArray: [5, 4],
-                        label: HorizontalLineLabel(
-                          show: true,
-                          alignment: Alignment.topRight,
-                          style: TextStyle(
-                            fontSize: 10.5,
-                            fontWeight: FontWeight.w700,
-                            color: p.goldText,
-                            fontFeatures: const [FontFeature.tabularFigures()],
-                          ),
-                          labelResolver: (_) =>
-                              '目标 ${targetWeight!.toStringAsFixed(1)}kg',
-                        ),
-                      ),
-                    ],
-                  ),
-            lineBarsData: [
-              LineChartBarData(
-                spots: spots,
-                isCurved: false,
-                color: weightColor,
-                barWidth: 2.5,
-                dotData: FlDotData(
-                  show: true,
-                  getDotPainter: (spot, percent, bar, index) {
-                    if (index == spots.length - 1) {
-                      return FlDotCirclePainter(
-                        radius: 5,
-                        color: weightColor,
-                        strokeWidth: 3.5,
-                        strokeColor: p.surface,
-                      );
-                    }
-                    if (weights.length > 12) {
-                      return FlDotCirclePainter(
-                        radius: 0.1,
-                        color: Colors.transparent,
-                        strokeWidth: 0,
-                        strokeColor: Colors.transparent,
-                      );
-                    }
-                    return FlDotCirclePainter(
-                      radius: 3.5,
-                      color: weightColor,
-                      strokeWidth: 2,
-                      strokeColor: p.surface,
-                    );
-                  },
-                ),
-                belowBarData: BarAreaData(
-                  show: true,
-                  gradient: LinearGradient(
-                    colors: [
-                      weightColor.withValues(alpha: 0.16),
-                      weightColor.withValues(alpha: 0.0),
-                    ],
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                  ),
-                ),
-              ),
-            ],
-          ),
         ),
       ),
     );

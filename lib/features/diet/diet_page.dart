@@ -591,14 +591,12 @@ class _NutritionOverviewCard extends StatelessWidget {
                 ],
               ),
               const SizedBox(height: 8),
-              ClipRRect(
-                borderRadius: BorderRadius.circular(4),
-                child: LinearProgressIndicator(
-                  value: progress,
-                  minHeight: 7,
-                  backgroundColor: p.surfaceAlt,
-                  color: progress >= 1.0 ? p.success : p.info,
-                ),
+              LiquidBar(
+                value: progress,
+                background: p.surfaceAlt,
+                colors: progress >= 1.0
+                    ? [p.success.withValues(alpha: 0.7), p.success]
+                    : [p.info.withValues(alpha: 0.6), p.info],
               ),
             ] else ...[
               const SizedBox(height: 6),

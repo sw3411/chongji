@@ -1,11 +1,13 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_staggered_grid_view/flutter_staggered_grid_view.dart';
 import 'package:go_router/go_router.dart';
 import 'package:phosphor_flutter/phosphor_flutter.dart';
 
+import '../../app/features.dart';
 import '../../app/image_store.dart';
 import '../../app/providers.dart';
 import '../../app/theme.dart';
@@ -16,6 +18,7 @@ import '../../domain/models/pet.dart';
 import '../../shared/widgets/common.dart';
 import '../../shared/widgets/sync_button.dart';
 import 'memory_flashback.dart';
+import 'moment_hero.dart';
 
 /// 时刻：单列杂志 / 双列画廊切换 + 粘性月份头 + 宠物/类型/关键词筛选 + 回忆横幅 + 动态圈。
 class TimelinePage extends ConsumerStatefulWidget {
@@ -30,6 +33,7 @@ class _TimelinePageState extends ConsumerState<TimelinePage> {
 
   final _scrollController = ScrollController();
   final _searchCtl = TextEditingController();
+  final _flip = GlobalKey<FlipScopeState>();
   int _limit = _pageSize;
   bool _loadingMore = false;
   bool _twoColumn = false;
@@ -50,6 +54,13 @@ class _TimelinePageState extends ConsumerState<TimelinePage> {
     _scrollController.dispose();
     _searchCtl.dispose();
     super.dispose();
+  }
+
+  /// 改排布或筛选：每张卡从旧位置走到新位置。
+  void _relayout(VoidCallback change) {
+    HapticFeedback.selectionClick();
+    _flip.currentState?.capture();
+    setState(change);
   }
 
   void _onScroll() {
@@ -142,7 +153,7 @@ class _TimelinePageState extends ConsumerState<TimelinePage> {
                 : PhosphorIconsDuotone.squaresFour,
             color: p.textSecondary,
           ),
-          onPressed: () => setState(() => _twoColumn = !_twoColumn),
+          onPressed: () => _relayout(() => _twoColumn = !_twoColumn),
         ),
         const SizedBox(width: 4),
       ],
@@ -166,7 +177,9 @@ class _TimelinePageState extends ConsumerState<TimelinePage> {
             )
           : RefreshIndicator.adaptive(
               onRefresh: () => manualSyncCurrentPet(ref, context),
-              child: CustomScrollView(
+              child: FlipScope(
+                key: _flip,
+                child: CustomScrollView(
                 controller: _scrollController,
                 physics: const AlwaysScrollableScrollPhysics(),
                 slivers: [
@@ -205,6 +218,7 @@ class _TimelinePageState extends ConsumerState<TimelinePage> {
                         ),
                       ),
                     ),
+                  if (kSocialEnabled)
                   const SliverToBoxAdapter(
                     child: Padding(
                       padding: EdgeInsets.fromLTRB(16, 6, 16, 8),
@@ -232,7 +246,7 @@ class _TimelinePageState extends ConsumerState<TimelinePage> {
                             SelectChip(
                               '全部宠物',
                               selected: _petFilter == null,
-                              onSelected: (_) => setState(() {
+                              onSelected: (_) => _relayout(() {
                                 _petFilter = null;
                                 _limit = _pageSize;
                               }),
@@ -242,7 +256,7 @@ class _TimelinePageState extends ConsumerState<TimelinePage> {
                               SelectChip(
                                 pet.name,
                                 selected: _petFilter == pet.id,
-                                onSelected: (_) => setState(() {
+                                onSelected: (_) => _relayout(() {
                                   _petFilter =
                                       _petFilter == pet.id ? null : pet.id;
                                   _limit = _pageSize;
@@ -265,7 +279,7 @@ class _TimelinePageState extends ConsumerState<TimelinePage> {
                             SelectChip(
                               '全部',
                               selected: _filter == null,
-                              onSelected: (_) => setState(() {
+                              onSelected: (_) => _relayout(() {
                                 _filter = null;
                                 _limit = _pageSize;
                               }),
@@ -278,7 +292,7 @@ class _TimelinePageState extends ConsumerState<TimelinePage> {
                                   icon: momentTypeIcon(t),
                                   selected: _filter == t,
                                   color: momentTypeColor(t, p),
-                                  onSelected: (_) => setState(() {
+                                  onSelected: (_) => _relayout(() {
                                     _filter = _filter == t ? null : t;
                                     _limit = _pageSize;
                                   }),
@@ -311,11 +325,14 @@ class _TimelinePageState extends ConsumerState<TimelinePage> {
                           crossAxisSpacing: 10,
                           mainAxisSpacing: 12,
                           childCount: items.length,
-                          itemBuilder: (context, i) => _MomentCell(
-                            entranceIndex: i,
-                            moment: items[i],
-                            petName: petName(items[i].petId),
-                            compact: _twoColumn,
+                          itemBuilder: (context, i) => FlipItem(
+                            id: items[i].id,
+                            child: _MomentCell(
+                              entranceIndex: i,
+                              moment: items[i],
+                              petName: petName(items[i].petId),
+                              compact: _twoColumn,
+                            ),
                           ),
                         ),
                       ),
@@ -332,6 +349,7 @@ class _TimelinePageState extends ConsumerState<TimelinePage> {
                     ),
                   const SliverPadding(padding: EdgeInsets.only(bottom: 104)),
                 ],
+                ),
               ),
             ),
     );
@@ -552,7 +570,9 @@ class _MomentCellState extends State<_MomentCell> {
           child: child,
         ),
       ),
-      child: Card(
+      child: PressScale(
+        scale: 0.97,
+        child: Card(
         clipBehavior: Clip.antiAlias,
         child: InkWell(
           onTap: () => context.push('/moment/${moment.id}/detail'),
@@ -562,8 +582,9 @@ class _MomentCellState extends State<_MomentCell> {
               if (photos.isNotEmpty)
                 Stack(
                   children: [
-                    Hero(
-                      tag: 'moment-cover-${moment.id}',
+                    MomentHero(
+                      id: moment.id,
+                      radius: AppTheme.cardRadius,
                       child: _CoverImage(
                         path: photos.first,
                         compact: widget.compact,
@@ -692,6 +713,7 @@ class _MomentCellState extends State<_MomentCell> {
           ),
         ),
       ),
+      ),
     );
   }
 }
@@ -722,7 +744,8 @@ class _CoverImage extends StatelessWidget {
         File(path),
         width: double.infinity,
         fit: BoxFit.cover,
-        cacheWidth: (w * MediaQuery.devicePixelRatioOf(context) / (compact ? 2 : 1))
+        // 单列双列用同一尺寸解码，切换排布时照片不会闪白。
+        cacheWidth: (w * MediaQuery.devicePixelRatioOf(context))
             .round()
             .clamp(64, 1200),
         errorBuilder: (_, __, ___) => placeholder,

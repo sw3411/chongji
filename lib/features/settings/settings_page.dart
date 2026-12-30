@@ -328,7 +328,7 @@ class SettingsPage extends ConsumerWidget {
                 ),
                 title: Text('云服务账号', style: AppTheme.cardTitle(p.textPrimary)),
                 subtitle: Text(
-                  CloudBaseConfig.configured ? '腾讯云 · 数据同步与社交用' : '未配置',
+                  CloudBaseConfig.configured ? '腾讯云，家庭同步用' : '未配置',
                   style: AppTheme.footnote(p.textSecondary),
                 ),
                 trailing: Icon(

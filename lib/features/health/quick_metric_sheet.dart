@@ -7,6 +7,7 @@ import 'package:go_router/go_router.dart';
 import 'package:phosphor_flutter/phosphor_flutter.dart';
 import 'package:uuid/uuid.dart';
 
+import '../../app/paw_sheet.dart';
 import '../../app/providers.dart';
 import '../../app/theme.dart';
 import '../../core/constants/bcs.dart';
@@ -25,23 +26,23 @@ Future<void> showQuickMetricSheet(
   bool initialBcs = false,
 }) {
   HapticFeedback.lightImpact();
-  return showModalBottomSheet<void>(
-    context: context,
-    isScrollControlled: true,
-    builder: (_) => _QuickMetricSheet(initialBcs: initialBcs),
+  return showPawSheet<void>(
+    context,
+    builder: (_) => QuickMetricPanel(initialBcs: initialBcs),
   );
 }
 
-class _QuickMetricSheet extends ConsumerStatefulWidget {
-  const _QuickMetricSheet({this.initialBcs = false});
+/// 体重 / 体型刻度盘，可单独弹出，也可嵌在「记一笔」面板里。
+class QuickMetricPanel extends ConsumerStatefulWidget {
+  const QuickMetricPanel({super.key, this.initialBcs = false});
 
   final bool initialBcs;
 
   @override
-  ConsumerState<_QuickMetricSheet> createState() => _QuickMetricSheetState();
+  ConsumerState<QuickMetricPanel> createState() => _QuickMetricPanelState();
 }
 
-class _QuickMetricSheetState extends ConsumerState<_QuickMetricSheet> {
+class _QuickMetricPanelState extends ConsumerState<QuickMetricPanel> {
   static const _uuid = Uuid();
   static const double _minKg = 0.2;
   static const double _maxKg = 80.0;
@@ -354,16 +355,17 @@ class _QuickMetricSheetState extends ConsumerState<_QuickMetricSheet> {
                           crossAxisAlignment: CrossAxisAlignment.baseline,
                           textBaseline: TextBaseline.alphabetic,
                           children: [
-                            Text(
+                            RollingNumber(
                               _weightKg.toStringAsFixed(
-                                (_weightKg * 10) ==
-                                        (_weightKg * 10).roundToDouble()
+                                (_weightKg * 10 - (_weightKg * 10).round())
+                                            .abs() <
+                                        0.001
                                     ? 1
                                     : 2,
                               ),
                               style: AppTheme.displayNumber(
                                 p.textPrimary,
-                                size: 46,
+                                size: 54,
                               ),
                             ),
                             const SizedBox(width: 4),
@@ -541,8 +543,8 @@ class _StepCircleBtn extends StatelessWidget {
   }
 }
 
-/// 拟物水平游标刻度尺：每格 0.1kg，左右拖拽丝滑跟手并带刻度触感反馈。
-class _TactileWeightRuler extends StatelessWidget {
+/// 拟物水平游标刻度尺：每格 0.1kg，跟手、带惯性，停下时吸附到整格。
+class _TactileWeightRuler extends StatefulWidget {
   const _TactileWeightRuler({
     required this.value,
     required this.min,
@@ -555,23 +557,75 @@ class _TactileWeightRuler extends StatelessWidget {
   final double max;
   final ValueChanged<double> onChanged;
 
+  @override
+  State<_TactileWeightRuler> createState() => _TactileWeightRulerState();
+}
+
+class _TactileWeightRulerState extends State<_TactileWeightRuler>
+    with SingleTickerProviderStateMixin {
   static const double _pxPerTenth = 10.0;
+
+  /// 指针所在位置，单位 0.1kg。保留小数，慢慢拖也不会丢位移。
+  late final SpringValue _pos = SpringValue(
+    vsync: this,
+    value: widget.value * 10,
+    spring: SpringDescription.withDampingRatio(
+      mass: 1,
+      stiffness: 110,
+      ratio: 1,
+    ),
+  )..addListener(_emit);
+
+  /// 由手势（含惯性）驱动时才向外报数；手输或加减按钮只移动刻度。
+  bool _byHand = false;
+  late int _last = (widget.value * 10).round();
+
+  void _emit() {
+    if (!_byHand) return;
+    final lo = (widget.min * 10).round();
+    final hi = (widget.max * 10).round();
+    final n = _pos.value.round().clamp(lo, hi);
+    if (n == _last) return;
+    _last = n;
+    HapticFeedback.selectionClick();
+    widget.onChanged(n / 10);
+  }
+
+  @override
+  void didUpdateWidget(_TactileWeightRuler old) {
+    super.didUpdateWidget(old);
+    if (old.value == widget.value) return;
+    if (_byHand && (widget.value * 10).round() == _last) return;
+    _byHand = false;
+    _last = (widget.value * 10).round();
+    _pos.to(widget.value * 10, jump: reduceMotion(context));
+  }
+
+  @override
+  void dispose() {
+    _pos.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
     final p = context.palette;
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
-      onHorizontalDragUpdate: (d) {
-        // 向左拖 = 刻度往大数值滚；向右拖 = 往小数值滚。
-        final deltaKg = -d.delta.dx / _pxPerTenth * 0.1;
-        final rawNext = (value + deltaKg).clamp(min, max);
-        final prevTenth = (value * 10).round();
-        final nextTenth = (rawNext * 10).round();
-        if (nextTenth != prevTenth) {
-          HapticFeedback.selectionClick();
-        }
-        onChanged((rawNext * 10).round() / 10.0);
+      onHorizontalDragStart: (_) => _byHand = true,
+      onHorizontalDragUpdate: (d) => _pos.follow(
+        (_pos.value - d.delta.dx / _pxPerTenth)
+            .clamp(widget.min * 10 - 4, widget.max * 10 + 4),
+      ),
+      onHorizontalDragEnd: (d) {
+        final v = -(d.primaryVelocity ?? 0) / _pxPerTenth;
+        _pos.to(
+          (_pos.value + v * 0.19)
+              .roundToDouble()
+              .clamp(widget.min * 10, widget.max * 10),
+          velocity: v,
+          jump: reduceMotion(context),
+        );
       },
       child: Container(
         height: 68,
@@ -588,9 +642,9 @@ class _TactileWeightRuler extends StatelessWidget {
             CustomPaint(
               size: const Size(double.infinity, 68),
               painter: _RulerPainter(
-                value: value,
-                min: min,
-                max: max,
+                position: _pos,
+                min: widget.min,
+                max: widget.max,
                 tickColor: p.textTertiary.withValues(alpha: 0.45),
                 majorColor: p.textSecondary,
                 labelStyle: AppTheme.captionSm(p.textSecondary).copyWith(
@@ -621,15 +675,15 @@ class _TactileWeightRuler extends StatelessWidget {
 
 class _RulerPainter extends CustomPainter {
   _RulerPainter({
-    required this.value,
+    required this.position,
     required this.min,
     required this.max,
     required this.tickColor,
     required this.majorColor,
     required this.labelStyle,
-  });
+  }) : super(repaint: position);
 
-  final double value;
+  final Animation<double> position;
   final double min;
   final double max;
   final Color tickColor;
@@ -641,7 +695,7 @@ class _RulerPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final centerX = size.width / 2;
-    final centerTenth = value * 10.0;
+    final centerTenth = position.value;
     final halfVisibleTenths = (centerX / _pxPerTenth).ceil() + 2;
     final minTenth = math.max((min * 10).round(), (centerTenth - halfVisibleTenths).floor());
     final maxTenth = math.min((max * 10).round(), (centerTenth + halfVisibleTenths).ceil());
@@ -677,5 +731,5 @@ class _RulerPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _RulerPainter old) =>
-      old.value != value || old.majorColor != majorColor;
+      old.position != position || old.majorColor != majorColor;
 }

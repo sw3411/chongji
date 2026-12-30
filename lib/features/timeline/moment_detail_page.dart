@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:ui';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -10,11 +11,10 @@ import '../../app/providers.dart';
 import '../../app/theme.dart';
 import '../../domain/models/moment.dart';
 import '../../domain/models/pet.dart';
-import '../../shared/widgets/collar_widgets.dart';
 import '../../shared/widgets/common.dart';
 import '../../shared/widgets/photo_viewer.dart';
 
-/// 时刻详情：上图下文，上下滑切换前后的时刻，多图左右滑。
+/// 时刻详情：全屏图文流，上下滑切换上一条/下一条，多图带毛玻璃页码胶囊。
 class MomentDetailPage extends ConsumerStatefulWidget {
   const MomentDetailPage({super.key, required this.momentId});
 
@@ -44,7 +44,7 @@ class _MomentDetailPageState extends ConsumerState<MomentDetailPage> {
     final initialIndex = sorted.indexWhere((m) => m.id == widget.momentId);
     if (initialIndex < 0) {
       return const PageScaffold(
-        title: '时刻',
+        title: '时刻详情',
         showBack: true,
         body: EmptyView(
           icon: PhosphorIconsDuotone.camera,
@@ -53,10 +53,8 @@ class _MomentDetailPageState extends ConsumerState<MomentDetailPage> {
         ),
       );
     }
-    if (_controller == null) {
-      _controller = PageController(initialPage: initialIndex);
-      _current = initialIndex;
-    }
+    _controller ??= PageController(initialPage: initialIndex);
+    if (_current == 0) _current = initialIndex;
 
     String petName(String id) {
       for (final p in pets) {
@@ -66,12 +64,14 @@ class _MomentDetailPageState extends ConsumerState<MomentDetailPage> {
     }
 
     return PageScaffold(
-      title: _dateText(sorted[_current.clamp(0, sorted.length - 1)].date),
-      subtitle: sorted.length > 1 ? '上下滑看前后的时刻' : null,
+      title: '时刻详情',
+      subtitle: sorted.length > 1
+          ? '第 ${_current + 1}/${sorted.length} 条 · 上下滑切换'
+          : null,
       showBack: true,
       actions: [
         IconButton(
-          icon: const Icon(PhosphorIconsRegular.pencilSimple),
+          icon: const Icon(PhosphorIconsDuotone.pencilSimple),
           tooltip: '编辑这条时刻',
           onPressed: _current >= 0 && _current < sorted.length
               ? () => context.push('/moment/${sorted[_current].id}/edit')
@@ -92,9 +92,6 @@ class _MomentDetailPageState extends ConsumerState<MomentDetailPage> {
   }
 }
 
-String _dateText(DateTime d) =>
-    '${d.year == DateTime.now().year ? '' : '${d.year}年'}${d.month}月${d.day}日';
-
 class _DetailPage extends StatefulWidget {
   const _DetailPage({required this.moment, required this.petName});
 
@@ -112,82 +109,102 @@ class _DetailPageState extends State<_DetailPage> {
   Widget build(BuildContext context) {
     final p = context.palette;
     final moment = widget.moment;
+    final color = momentTypeColor(moment.type, p);
     final photos = moment.imagePaths;
-    final seen = switch (moment.visibility) {
-      'friends' => '好友可见',
-      'public' => '所有人可见',
-      'private' => '只有自己可见',
-      _ => '家人可见',
+    final (visLabel, visIcon) = switch (moment.visibility) {
+      'friends' => ('好友可见', PhosphorIconsDuotone.users),
+      'public' => ('全网公开', PhosphorIconsDuotone.globeHemisphereWest),
+      'private' => ('仅自己', PhosphorIconsDuotone.lockSimple),
+      _ => ('家庭', PhosphorIconsDuotone.house),
     };
-    final facts = [
-      if (widget.petName.isNotEmpty) ('主角', widget.petName),
-      ('类型', moment.type.label),
-      if (moment.location?.trim().isNotEmpty ?? false)
-        ('地点', moment.location!.trim()),
-      ('谁能看', seen),
-    ];
 
     return Column(
       children: [
-        if (photos.isNotEmpty)
-          Expanded(
-            flex: 6,
-            child: photos.length == 1
-                ? GestureDetector(
-                    onTap: () => Navigator.of(context).push(
-                      MaterialPageRoute(
-                        builder: (_) => PhotoViewer(paths: photos),
+        Expanded(
+          flex: 5,
+          child: photos.isEmpty
+              ? Container(
+                  width: double.infinity,
+                  color: color.withValues(alpha: 0.12),
+                  child: Icon(
+                    momentTypeIcon(moment.type),
+                    size: 72,
+                    color: color.withValues(alpha: 0.6),
+                  ),
+                )
+              : photos.length == 1
+                  ? GestureDetector(
+                      onTap: () => Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) => PhotoViewer(paths: photos),
+                        ),
                       ),
-                    ),
-                    child: Hero(
-                      tag: 'moment-cover-${moment.id}',
-                      child: _BigImage(path: photos.first),
-                    ),
-                  )
-                : Stack(
-                    children: [
-                      PageView.builder(
-                        itemCount: photos.length,
-                        onPageChanged: (i) => setState(() => _photoPage = i),
-                        itemBuilder: (context, i) => GestureDetector(
-                          onTap: () => Navigator.of(context).push(
-                            MaterialPageRoute(
-                              builder: (_) =>
-                                  PhotoViewer(paths: photos, initialIndex: i),
+                      child: Hero(
+                        tag: 'moment-cover-${moment.id}',
+                        child: _BigImage(path: photos.first),
+                      ),
+                    )
+                  : Stack(
+                      children: [
+                        PageView.builder(
+                          itemCount: photos.length,
+                          onPageChanged: (i) => setState(() => _photoPage = i),
+                          itemBuilder: (context, i) => GestureDetector(
+                            onTap: () => Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (_) => PhotoViewer(
+                                  paths: photos,
+                                  initialIndex: i,
+                                ),
+                              ),
+                            ),
+                            child: Padding(
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 2),
+                              child: i == 0
+                                  ? Hero(
+                                      tag: 'moment-cover-${moment.id}',
+                                      child: _BigImage(path: photos[i]),
+                                    )
+                                  : _BigImage(path: photos[i]),
                             ),
                           ),
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 2),
-                            child: i == 0
-                                ? Hero(
-                                    tag: 'moment-cover-${moment.id}',
-                                    child: _BigImage(path: photos[i]),
-                                  )
-                                : _BigImage(path: photos[i]),
+                        ),
+                        Positioned(
+                          right: 14,
+                          bottom: 14,
+                          child: ClipRRect(
+                            borderRadius: BorderRadius.circular(14),
+                            child: BackdropFilter(
+                              filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 4,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: Colors.black.withValues(alpha: 0.45),
+                                  borderRadius: BorderRadius.circular(14),
+                                  border: Border.all(
+                                    color: Colors.white.withValues(alpha: 0.16),
+                                  ),
+                                ),
+                                child: Text(
+                                  '${_photoPage + 1} / ${photos.length}',
+                                  style: const TextStyle(
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w600,
+                                    color: Colors.white,
+                                    fontFeatures: [FontFeature.tabularFigures()],
+                                  ),
+                                ),
+                              ),
+                            ),
                           ),
                         ),
-                      ),
-                      Positioned(
-                        right: 12,
-                        bottom: 12,
-                        child: Container(
-                          decoration: const ShapeDecoration(
-                            color: Colors.black45,
-                            shape: StadiumBorder(),
-                          ),
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 5,
-                          ),
-                          child: Text(
-                            '${_photoPage + 1} / ${photos.length}',
-                            style: AppTheme.bigNumber(Colors.white, size: 15),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-          ),
+                      ],
+                    ),
+        ),
         Expanded(
           flex: 4,
           child: SingleChildScrollView(
@@ -195,44 +212,94 @@ class _DetailPageState extends State<_DetailPage> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  moment.title,
-                  style: AppTheme.largeTitle(p.textPrimary, size: 24),
-                ),
-                if (moment.notes?.trim().isNotEmpty ?? false) ...[
-                  const SizedBox(height: 8),
-                  Text(
-                    moment.notes!.trim(),
-                    style: AppTheme.body(
-                      p.textPrimary,
-                    ).copyWith(fontSize: 16, height: 1.6),
-                  ),
-                ],
-                const SizedBox(height: 16),
-                SoftCard(
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
-                    for (final (label, text) in facts)
-                      Container(
-                        padding: const EdgeInsets.symmetric(vertical: 10),
-                        child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            ConstrainedBox(
-                              constraints: const BoxConstraints(minWidth: 72),
-                              child: Text(
-                                label,
-                                style: AppTheme.subhead(p.textSecondary),
-                              ),
-                            ),
-                            Expanded(
-                              child: Text(
-                                text,
-                                style: AppTheme.subhead(p.textPrimary),
-                              ),
-                            ),
-                          ],
+                    TypeChip(
+                      moment.type.label,
+                      icon: momentTypeIcon(moment.type),
+                      color: color,
+                    ),
+                    DatePill(
+                      '${moment.date.year}/${moment.date.month}/${moment.date.day}',
+                      color: color,
+                      compact: true,
+                    ),
+                    TypeChip(
+                      visLabel,
+                      icon: visIcon,
+                      color: p.textSecondary,
+                      compact: true,
+                    ),
+                    if (widget.petName.isNotEmpty)
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            PhosphorIconsDuotone.pawPrint,
+                            size: 13,
+                            color: p.textSecondary,
+                          ),
+                          const SizedBox(width: 3),
+                          Text(
+                            widget.petName,
+                            style: AppTheme.footnote(p.textSecondary),
+                          ),
+                        ],
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                Text(moment.title, style: AppTheme.title(p.textPrimary)),
+                if (moment.location != null &&
+                    moment.location!.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Icon(
+                        PhosphorIconsDuotone.mapPin,
+                        size: 16,
+                        color: p.textSecondary,
+                      ),
+                      const SizedBox(width: 4),
+                      Expanded(
+                        child: Text(
+                          moment.location!,
+                          style: AppTheme.subhead(p.textSecondary),
                         ),
                       ),
+                    ],
+                  ),
+                ],
+                if (moment.notes != null && moment.notes!.isNotEmpty) ...[
+                  const SizedBox(height: 12),
+                  Text(
+                    moment.notes!,
+                    style: AppTheme.body(p.textPrimary).copyWith(height: 1.7),
+                  ),
+                ],
+                const SizedBox(height: 18),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(
+                      PhosphorIconsBold.caretUp,
+                      size: 14,
+                      color: p.textTertiary,
+                    ),
+                    const SizedBox(width: 4),
+                    Text(
+                      '上滑看更早 · 下滑看更新',
+                      style: AppTheme.captionSm(p.textTertiary),
+                    ),
+                    const SizedBox(width: 4),
+                    Icon(
+                      PhosphorIconsBold.caretDown,
+                      size: 14,
+                      color: p.textTertiary,
+                    ),
                   ],
                 ),
               ],
@@ -268,11 +335,10 @@ class _BigImage extends StatelessWidget {
       child: Image.file(
         File(path),
         fit: BoxFit.cover,
-        cacheWidth:
-            (MediaQuery.sizeOf(context).width *
-                    MediaQuery.devicePixelRatioOf(context))
-                .round()
-                .clamp(64, 1600),
+        cacheWidth: (MediaQuery.sizeOf(context).width *
+                MediaQuery.devicePixelRatioOf(context))
+            .round()
+            .clamp(64, 1600),
         errorBuilder: (_, __, ___) => Container(
           color: p.surfaceAlt,
           child: Center(

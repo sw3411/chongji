@@ -17,20 +17,12 @@ import '../../shared/widgets/common.dart';
 
 /// 添加 / 编辑时刻。
 class MomentFormPage extends ConsumerStatefulWidget {
-  const MomentFormPage({
-    super.key,
-    this.existingId,
-    this.initialDate,
-    this.initialImages = const [],
-  });
+  const MomentFormPage({super.key, this.existingId, this.initialDate});
 
   final String? existingId;
 
   /// 新建时预填的日期（日历页带入）。
   final DateTime? initialDate;
-
-  /// 「记一笔」里已经选好的照片。
-  final List<String> initialImages;
 
   @override
   ConsumerState<MomentFormPage> createState() => _MomentFormPageState();
@@ -101,8 +93,6 @@ class _MomentFormPageState extends ConsumerState<MomentFormPage> {
     if (mounted) {
       _snapText = _textSnap();
       _snapState = _stateSnap();
-      // 在快照之后放入：直接返回时会提醒还没保存。
-      if (!_isEdit) _imagePaths = [...widget.initialImages];
       setState(() => _loading = false);
     }
   }
@@ -418,6 +408,7 @@ class _MomentFormPageState extends ConsumerState<MomentFormPage> {
                               t.label,
                               icon: momentTypeIcon(t),
                               selected: _type == t,
+                              color: momentTypeColor(t, p),
                               onSelected: (_) => setState(() => _type = t),
                             ),
                           )
@@ -472,6 +463,9 @@ class _MomentFormPageState extends ConsumerState<MomentFormPage> {
                           SelectChip(
                             label,
                             selected: _visibility == v,
+                            color: (v == 'friends' || v == 'public')
+                                ? p.goldText
+                                : null,
                             onSelected: (_) => setState(() => _visibility = v),
                           ),
                       ],

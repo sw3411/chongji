@@ -5,7 +5,6 @@ import 'package:go_router/go_router.dart';
 import 'package:phosphor_flutter/phosphor_flutter.dart';
 import 'package:uuid/uuid.dart';
 
-import '../../app/collar.dart';
 import '../../app/image_store.dart';
 import '../../app/providers.dart';
 import '../../app/theme.dart';
@@ -44,7 +43,6 @@ class _PetFormPageState extends ConsumerState<PetFormPage> {
   DateTime? _birthday;
   DateTime? _adoptionDate;
   String? _avatarPath;
-  CollarColor? _collar;
   bool _saving = false;
   bool _loaded = false;
 
@@ -79,7 +77,6 @@ class _PetFormPageState extends ConsumerState<PetFormPage> {
         _birthday = pet.birthday;
         _adoptionDate = pet.adoptionDate;
         _avatarPath = pet.avatarPath;
-        _collar = ref.read(petCollarProvider(pet.id));
         _loaded = true;
       });
       _snap = _controllersSnapshot();
@@ -96,14 +93,7 @@ class _PetFormPageState extends ConsumerState<PetFormPage> {
       ]);
 
   String _stateSnapshot() =>
-      '$_species|$_gender|$_neutered|$_birthday|$_adoptionDate|$_avatarPath|$_collar';
-
-  /// 新宠物没手动选时会自动分到的颜色。
-  CollarColor _suggestedCollar() {
-    final count =
-        (ref.watch(petsProvider).valueOrNull ?? const <Pet>[]).length;
-    return CollarColor.values[count % CollarColor.values.length];
-  }
+      '$_species|$_gender|$_neutered|$_birthday|$_adoptionDate|$_avatarPath';
 
   @override
   void dispose() {
@@ -195,10 +185,6 @@ class _PetFormPageState extends ConsumerState<PetFormPage> {
         deletedAt: existing?.deletedAt,
       );
       await repo.upsert(pet);
-      final collar = _collar;
-      if (collar != null) {
-        await ref.read(collarChoicesProvider.notifier).choose(pet.id, collar);
-      }
 
       if (!_isEdit) {
         final weight = double.tryParse(_weightController.text.trim());
@@ -291,7 +277,7 @@ class _PetFormPageState extends ConsumerState<PetFormPage> {
                           child: const Icon(
                             PhosphorIconsDuotone.pencilSimple,
                             size: 16,
-                            color: AppTheme.onFill,
+                            color: Colors.white,
                           ),
                         ),
                       ),
@@ -328,16 +314,19 @@ class _PetFormPageState extends ConsumerState<PetFormPage> {
                         (
                           PetSpecies.dog,
                           '狗',
+                          p.success,
                           PhosphorIconsDuotone.pawPrint,
                         ),
                         (
                           PetSpecies.cat,
                           '猫',
+                          p.goldText,
                           PhosphorIconsDuotone.cat,
                         ),
                         (
                           PetSpecies.other,
                           '其他',
+                          p.info,
                           PhosphorIconsDuotone.question,
                         ),
                       ]
@@ -345,7 +334,8 @@ class _PetFormPageState extends ConsumerState<PetFormPage> {
                             (e) => SelectChip(
                               e.$2,
                               selected: _species == e.$1,
-                              icon: e.$3,
+                              color: e.$3,
+                              icon: e.$4,
                               onSelected: (_) {
                                 setState(() {
                                   _species = e.$1;
@@ -368,14 +358,15 @@ class _PetFormPageState extends ConsumerState<PetFormPage> {
                       spacing: 8,
                       runSpacing: 8,
                       children: [
-                        (PetGender.male, '男孩'),
-                        (PetGender.female, '女孩'),
-                        (PetGender.unknown, '不填'),
+                        (PetGender.male, '男孩', p.info),
+                        (PetGender.female, '女孩', AppTheme.rose),
+                        (PetGender.unknown, '不填', p.textSecondary),
                       ]
                           .map(
                             (e) => SelectChip(
                               e.$2,
                               selected: _gender == e.$1,
+                              color: e.$3,
                               onSelected: (_) => setState(() => _gender = e.$1),
                             ),
                           )
@@ -393,15 +384,6 @@ class _PetFormPageState extends ConsumerState<PetFormPage> {
                       onChanged: (v) => setState(() => _neutered = v),
                     ),
                   ],
-                ),
-              ),
-              const SizedBox(height: 12),
-              FormSection(
-                label: '项圈颜色',
-                subtitle: '切到它时，界面就换成这个颜色',
-                child: _CollarPicker(
-                  value: _collar ?? _suggestedCollar(),
-                  onChanged: (c) => setState(() => _collar = c),
                 ),
               ),
               const SizedBox(height: 12),
@@ -477,62 +459,6 @@ class _PetFormPageState extends ConsumerState<PetFormPage> {
           ),
         ),
       ),
-    );
-  }
-}
-
-class _CollarPicker extends StatelessWidget {
-  const _CollarPicker({required this.value, required this.onChanged});
-
-  final CollarColor value;
-  final ValueChanged<CollarColor> onChanged;
-
-  @override
-  Widget build(BuildContext context) {
-    final p = context.palette;
-    return Wrap(
-      spacing: 8,
-      runSpacing: 8,
-      children: [
-        for (final c in CollarColor.values)
-          Semantics(
-            button: true,
-            selected: c == value,
-            label: c.label,
-            onTap: () => onChanged(c),
-            excludeSemantics: true,
-            child: InkResponse(
-              radius: 26,
-              onTap: () {
-                HapticFeedback.selectionClick();
-                onChanged(c);
-              },
-              child: Container(
-                width: 48,
-                height: 48,
-                padding: const EdgeInsets.all(3),
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  border: Border.all(
-                    width: 2.5,
-                    color: c == value ? p.textPrimary : Colors.transparent,
-                  ),
-                ),
-                child: DecoratedBox(
-                  decoration:
-                      BoxDecoration(shape: BoxShape.circle, color: c.fill),
-                  child: c == value
-                      ? const Icon(
-                          PhosphorIconsBold.check,
-                          size: 20,
-                          color: AppTheme.onFill,
-                        )
-                      : null,
-                ),
-              ),
-            ),
-          ),
-      ],
     );
   }
 }

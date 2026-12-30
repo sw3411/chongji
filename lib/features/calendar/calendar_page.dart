@@ -12,24 +12,23 @@ import '../../domain/models/expense.dart';
 import '../../domain/models/moment.dart';
 import '../../domain/models/pet.dart';
 import '../../domain/services/health_calculator.dart';
-import '../../shared/widgets/collar_widgets.dart';
 import '../../shared/widgets/common.dart';
 import '../../shared/widgets/sync_button.dart';
-import '../health/weight_curve.dart';
 
 enum _CalFilter {
-  all('全部'),
-  health('健康'),
-  moment('时刻'),
-  expense('花销'),
-  due('到期');
+  all('全部', null),
+  health('健康', PhosphorIconsDuotone.heartbeat),
+  moment('时刻', PhosphorIconsDuotone.camera),
+  expense('消费', PhosphorIconsDuotone.wallet),
+  due('待办', PhosphorIconsDuotone.bellRinging);
 
-  const _CalFilter(this.label);
+  const _CalFilter(this.label, this.icon);
   final String label;
+  final IconData? icon;
 }
 
-/// 日历页：有记录的日子留一枚脚印，要到期的日子标黄；
-/// 可按类别筛选、回到今天、给某一天补记。
+/// 日历页：按月展示健康、时刻、消费与未来 12 个月到期计划，
+/// 支持分类筛选、跳转到今天以及快捷记一笔。
 class CalendarPage extends ConsumerStatefulWidget {
   const CalendarPage({super.key});
 
@@ -92,16 +91,18 @@ class _CalendarPageState extends ConsumerState<CalendarPage> {
         r.date,
         _CalEntry(
           kind: _CalFilter.health,
+          icon: recordTypeIcon(r.type),
+          color: recordTypeColor(r.type, p),
           title: r.type == HealthRecordType.weight
-              ? '体重 ${weightText(r.value ?? 0)} 公斤'
+              ? '体重 ${r.value} kg'
               : r.type == HealthRecordType.bcs
-              ? '体型 ${r.value?.toInt()}/9'
-              : r.type.label,
+                  ? '体型 ${r.value?.toInt()}/9'
+                  : r.type.label,
           subtitle: [
             if (r.textValue != null && r.textValue!.isNotEmpty) r.textValue!,
             if (r.diagnosis != null && r.diagnosis!.isNotEmpty) r.diagnosis!,
             if (r.notes != null && r.notes!.isNotEmpty) r.notes!,
-          ].join('，'),
+          ].join(' · '),
           route: '/health/record/${r.id}/edit',
         ),
       );
@@ -111,11 +112,13 @@ class _CalendarPageState extends ConsumerState<CalendarPage> {
         m.date,
         _CalEntry(
           kind: _CalFilter.moment,
+          icon: momentTypeIcon(m.type),
+          color: momentTypeColor(m.type, p),
           title: m.title,
           subtitle: [
             m.type.label,
             if (m.location != null && m.location!.isNotEmpty) m.location!,
-          ].join('，'),
+          ].join(' · '),
           route: '/moment/${m.id}/detail',
         ),
       );
@@ -125,9 +128,11 @@ class _CalendarPageState extends ConsumerState<CalendarPage> {
         e.date,
         _CalEntry(
           kind: _CalFilter.expense,
+          icon: expenseCategoryIcon(e.category),
+          color: expenseCategoryColor(e.category, p),
           title: e.title,
           subtitle:
-              '${e.category.label}${e.petId == null ? '，全家共用' : ''}，${Money.format(e.amount)}',
+              '${e.category.label}${e.petId == null ? " · 全体" : ""} · ${Money.format(e.amount)}',
           route: '/expense/${e.id}/edit',
         ),
       );
@@ -139,10 +144,20 @@ class _CalendarPageState extends ConsumerState<CalendarPage> {
         due.date,
         _CalEntry(
           kind: _CalFilter.due,
+          icon: due.kind == 'birthday'
+              ? PhosphorIconsDuotone.cake
+              : due.kind == 'vaccine'
+                  ? PhosphorIconsDuotone.syringe
+                  : PhosphorIconsDuotone.pill,
+          color: due.daysLeft < 0
+              ? p.danger
+              : due.kind == 'birthday'
+                  ? p.gold
+                  : p.accent,
           title: due.daysLeft < 0
-              ? '${due.title}，过了 ${-due.daysLeft} 天'
-              : '${due.title}，${due.daysLeft == 0 ? '就是今天' : '还有 ${due.daysLeft} 天'}',
-          subtitle: '',
+              ? '${due.title}（已过期${-due.daysLeft}天）'
+              : '${due.title} · ${due.daysLeft == 0 ? '今天' : '${due.daysLeft}天后'}到期',
+          subtitle: '计划事项 · 点击查看健康档案',
           route: '/health',
           isTabRoute: true,
         ),
@@ -161,8 +176,7 @@ class _CalendarPageState extends ConsumerState<CalendarPage> {
     final isThisMonth =
         _month.year == today.year && _month.month == today.month;
     final maxMonth = DateTime(today.year, today.month + 12);
-    final canNext =
-        _month.year < maxMonth.year ||
+    final canNext = _month.year < maxMonth.year ||
         (_month.year == maxMonth.year && _month.month < maxMonth.month);
 
     DateTime? selected = _selected;
@@ -178,22 +192,27 @@ class _CalendarPageState extends ConsumerState<CalendarPage> {
         : (entriesByDay[selected] ?? const <_CalEntry>[]);
 
     return PageScaffold(
-      title: '日历',
+      title: '${pet.name} · 日历',
       showBack: true,
-      actions: [
-        if (pets.length > 1)
-          PetSwitcherChip(
-            pet: pet,
-            pets: pets,
-            onSelect: (id) =>
-                ref.read(currentPetIdProvider.notifier).select(id),
-            onAddPet: () => context.push('/pet/new'),
-          ),
-        const SyncButton(),
-      ],
+      actions: [const SyncButton()],
       body: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
+        padding: const EdgeInsets.fromLTRB(16, 10, 16, 28),
         children: [
+          if (pets.length > 1) ...[
+            Row(
+              children: [
+                PetSwitcherChip(
+                  pet: pet,
+                  pets: pets,
+                  onSelect: (id) =>
+                      ref.read(currentPetIdProvider.notifier).select(id),
+                  onAddPet: () => context.push('/pet/new'),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+          ],
+
           // 分类筛选条。
           SingleChildScrollView(
             scrollDirection: Axis.horizontal,
@@ -203,6 +222,7 @@ class _CalendarPageState extends ConsumerState<CalendarPage> {
                   if (i > 0) const SizedBox(width: 8),
                   SelectChip(
                     _CalFilter.values[i].label,
+                    icon: _CalFilter.values[i].icon,
                     selected: _filter == _CalFilter.values[i],
                     onSelected: (_) =>
                         setState(() => _filter = _CalFilter.values[i]),
@@ -213,182 +233,286 @@ class _CalendarPageState extends ConsumerState<CalendarPage> {
           ),
           const SizedBox(height: 12),
 
-          Row(
-            children: [
-              Expanded(
-                child: Text.rich(
-                  TextSpan(
+          // 月份网格卡片。
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(12, 10, 12, 14),
+              child: Column(
+                children: [
+                  Row(
                     children: [
-                      TextSpan(
-                        text: '${_month.month}',
-                        style: AppTheme.displayNumber(p.textPrimary, size: 40),
+                      IconButton(
+                        icon: const Icon(PhosphorIconsBold.caretLeft),
+                        tooltip: '上个月',
+                        onPressed: () => setState(() {
+                          _month = DateTime(_month.year, _month.month - 1);
+                          _selected = null;
+                        }),
                       ),
-                      TextSpan(
-                        text: ' 月  ${_month.year}',
-                        style: AppTheme.body(p.textSecondary),
+                      Expanded(
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Text(
+                              '${_month.year}年${_month.month}月',
+                              style: AppTheme.title(p.textPrimary),
+                            ),
+                            if (showTodayJump) ...[
+                              const SizedBox(width: 8),
+                              InkWell(
+                                borderRadius: BorderRadius.circular(10),
+                                onTap: () {
+                                  HapticFeedback.selectionClick();
+                                  setState(() {
+                                    _month = DateTime(today.year, today.month);
+                                    _selected = today;
+                                  });
+                                },
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 9,
+                                    vertical: 3,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: p.accentSoft,
+                                    borderRadius: BorderRadius.circular(10),
+                                  ),
+                                  child: Text(
+                                    '今天',
+                                    style: AppTheme.captionSm(p.accentText)
+                                        .copyWith(fontWeight: FontWeight.w700),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                        ),
+                      ),
+                      IconButton(
+                        icon: const Icon(PhosphorIconsBold.caretRight),
+                        tooltip: '下个月',
+                        onPressed: canNext
+                            ? () => setState(() {
+                                  _month =
+                                      DateTime(_month.year, _month.month + 1);
+                                  _selected = null;
+                                })
+                            : null,
                       ),
                     ],
                   ),
-                  maxLines: 1,
-                ),
-              ),
-              if (showTodayJump)
-                TextButton(
-                  onPressed: () {
-                    HapticFeedback.selectionClick();
-                    setState(() {
-                      _month = DateTime(today.year, today.month);
-                      _selected = today;
-                    });
-                  },
-                  child: const Text('今天'),
-                ),
-              IconButton(
-                icon: const Icon(PhosphorIconsBold.caretLeft, size: 20),
-                tooltip: '上个月',
-                onPressed: () => _turn(-1),
-              ),
-              IconButton(
-                icon: const Icon(PhosphorIconsBold.caretRight, size: 20),
-                tooltip: '下个月',
-                onPressed: canNext ? () => _turn(1) : null,
-              ),
-            ],
-          ),
-          const SizedBox(height: 6),
-          SoftCard(
-            padding: const EdgeInsets.fromLTRB(8, 14, 8, 8),
-            children: [
-              Row(
-                children: [
-                  for (final w in const ['一', '二', '三', '四', '五', '六', '日'])
-                    Expanded(
-                      child: Text(
-                        w,
-                        textAlign: TextAlign.center,
-                        style: AppTheme.caption(p.textSecondary),
-                      ),
+                  const SizedBox(height: 6),
+                  Row(
+                    children: const ['一', '二', '三', '四', '五', '六', '日']
+                        .map(
+                          (w) => Expanded(
+                            child: Center(
+                              child: Padding(
+                                padding: EdgeInsets.symmetric(vertical: 4),
+                                child: _WeekdayLabel(w),
+                              ),
+                            ),
+                          ),
+                        )
+                        .toList(),
+                  ),
+                  const SizedBox(height: 4),
+                  GestureDetector(
+                    // 左右滑动翻月。
+                    onHorizontalDragEnd: (d) {
+                      final v = d.primaryVelocity ?? 0;
+                      if (v.abs() < 200 || (v < 0 && !canNext)) return;
+                      HapticFeedback.selectionClick();
+                      setState(() {
+                        _month = DateTime(
+                          _month.year,
+                          _month.month + (v < 0 ? 1 : -1),
+                        );
+                        _selected = null;
+                      });
+                    },
+                    child: GridView.builder(
+                    shrinkWrap: true,
+                    // 不清零会吃进状态栏高度，在第一行上方留一截空白。
+                    padding: EdgeInsets.zero,
+                    physics: const NeverScrollableScrollPhysics(),
+                    gridDelegate:
+                        const SliverGridDelegateWithFixedCrossAxisCount(
+                      crossAxisCount: 7,
+                      mainAxisExtent: 54,
+                      mainAxisSpacing: 3,
+                      crossAxisSpacing: 2,
                     ),
+                    itemCount: rows * 7,
+                    itemBuilder: (context, index) {
+                      final day = index - leading + 1;
+                      if (day < 1 || day > daysInMonth) {
+                        return const SizedBox.shrink();
+                      }
+                      final date = DateTime(_month.year, _month.month, day);
+                      final entries =
+                          entriesByDay[date] ?? const <_CalEntry>[];
+                      final isSelected = selected == date;
+                      final isToday = date == today;
+                      return GestureDetector(
+                        onTap: () {
+                          HapticFeedback.selectionClick();
+                          setState(() => _selected = date);
+                        },
+                        child: AnimatedContainer(
+                          duration: const Duration(milliseconds: 140),
+                          decoration: BoxDecoration(
+                            color: isSelected
+                                ? p.accentSoft
+                                : null,
+                            borderRadius: BorderRadius.circular(11),
+                            border: isSelected
+                                ? Border.all(
+                                    color: p.accent.withValues(alpha: 0.4),
+                                  )
+                                : null,
+                          ),
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Container(
+                                width: 26,
+                                height: 26,
+                                alignment: Alignment.center,
+                                decoration: isToday
+                                    ? BoxDecoration(
+                                        color: p.accent,
+                                        shape: BoxShape.circle,
+                                      )
+                                    : null,
+                                child: Text(
+                                  '$day',
+                                  style: TextStyle(
+                                    fontSize: 13.5,
+                                    fontWeight: isToday || isSelected
+                                        ? FontWeight.w700
+                                        : FontWeight.w400,
+                                    color: isToday
+                                        ? Colors.white
+                                        : isSelected
+                                            ? p.accentText
+                                            : p.textPrimary,
+                                    fontFeatures: const [
+                                      FontFeature.tabularFigures(),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              if (entries.isNotEmpty)
+                                FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  child: Row(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  children: [
+                                    for (final e in entries.take(3))
+                                      Padding(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 1,
+                                        ),
+                                        child: Icon(
+                                          e.icon,
+                                          size: 10,
+                                          color: e.color,
+                                        ),
+                                      ),
+                                    if (entries.length > 3)
+                                      Text(
+                                        '+${entries.length - 3}',
+                                        style:
+                                            AppTheme.captionSm(p.textTertiary),
+                                      ),
+                                  ],
+                                ),
+                                ),
+                            ],
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                  ),
                 ],
               ),
-              const SizedBox(height: 4),
-              GestureDetector(
-                // 左右滑动翻月。
-                onHorizontalDragEnd: (d) {
-                  final v = d.primaryVelocity ?? 0;
-                  if (v.abs() < 200 || (v < 0 && !canNext)) return;
-                  HapticFeedback.selectionClick();
-                  _turn(v < 0 ? 1 : -1);
-                },
-                child: Column(
-                  children: [
-                    for (var row = 0; row < rows; row++)
-                      Row(
-                        children: [
-                          for (var col = 0; col < 7; col++)
-                            Expanded(
-                              child: () {
-                                final day = row * 7 + col - leading + 1;
-                                if (day < 1 || day > daysInMonth) {
-                                  return const SizedBox.shrink();
-                                }
-                                final date = DateTime(
-                                  _month.year,
-                                  _month.month,
-                                  day,
-                                );
-                                return _DayCell(
-                                  date: date,
-                                  entries: entriesByDay[date] ?? const [],
-                                  selected: selected == date,
-                                  today: date == today,
-                                  onTap: () {
-                                    HapticFeedback.selectionClick();
-                                    setState(() => _selected = date);
-                                  },
-                                );
-                              }(),
-                            ),
-                        ],
-                      ),
-                  ],
-                ),
-              ),
-            ],
+            ),
           ),
-          const SizedBox(height: 18),
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  selected == null
-                      ? '选一天看看'
-                      : '${selected.month}月${selected.day}日',
-                  style: AppTheme.title(p.textPrimary),
+
+          // 当日详情标题 + 快捷记一笔。
+          AppSectionHeader(
+            title: selected == null
+                ? '选择日期查看记录'
+                : '${selected.month}月${selected.day}日 · ${dayEntries.length} 条',
+            icon: PhosphorIconsDuotone.calendarCheck,
+            trailing: PressScale(
+              child: TextButton.icon(
+                style: TextButton.styleFrom(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  minimumSize: Size.zero,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                 ),
+                onPressed: _openQuickAddSheet,
+                icon: const Icon(PhosphorIconsDuotone.plusCircle, size: 16),
+                label: const Text('记一笔'),
               ),
-              if (selected == null || !selected.isAfter(today))
-                SectionLink(
-                  selected == null || selected == today ? '记一笔' : '补记',
-                  icon: PhosphorIconsBold.plus,
-                  onTap: _openQuickAddSheet,
-                ),
-            ],
+            ),
           ),
-          const SizedBox(height: 4),
+
           if (dayEntries.isEmpty)
-            Text(
-              selected == null ? '点上面任意一天' : '这一天没有记录',
-              style: AppTheme.body(p.textSecondary),
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Center(
+                  child: Text(
+                    '这一天还没有相关记录',
+                    style: AppTheme.subhead(p.textSecondary),
+                  ),
+                ),
+              ),
             )
           else
-            SoftCard(
+            GroupedCard(
+              dividerIndent: 66,
               children: [
                 for (final e in dayEntries)
-                  InkWell(
+                  ListTile(
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 2,
+                    ),
                     onTap: () => e.isTabRoute
                         ? context.go(e.route)
                         : context.push(e.route),
-                    child: Container(
-                      constraints: const BoxConstraints(minHeight: 54),
-                      padding: const EdgeInsets.symmetric(vertical: 9),
-                      child: Row(
-                        children: [
-                          ConstrainedBox(
-                            constraints: const BoxConstraints(minWidth: 52),
-                            child: Text(
-                              e.kind.label,
-                              style: AppTheme.subhead(p.textSecondary),
-                            ),
-                          ),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  e.title,
-                                  style: AppTheme.body(
-                                    p.textPrimary,
-                                  ).copyWith(fontSize: 16),
-                                ),
-                                if (e.subtitle.isNotEmpty)
-                                  Text(
-                                    e.subtitle,
-                                    maxLines: 2,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: AppTheme.footnote(p.textSecondary),
-                                  ),
-                              ],
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Icon(
-                            PhosphorIconsBold.caretRight,
-                            size: 15,
-                            color: p.textSecondary,
-                          ),
-                        ],
+                    leading: Container(
+                      width: 38,
+                      height: 38,
+                      decoration: BoxDecoration(
+                        color: e.color.withValues(alpha: 0.13),
+                        borderRadius: BorderRadius.circular(10),
                       ),
+                      child: Icon(e.icon, size: 20, color: e.color),
+                    ),
+                    title: Text(e.title, style: AppTheme.cardTitle(p.textPrimary)),
+                    subtitle: e.subtitle.isEmpty
+                        ? null
+                        : Text(
+                            e.subtitle,
+                            style: AppTheme.footnote(p.textSecondary),
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                    trailing: Icon(
+                      PhosphorIconsBold.caretRight,
+                      size: 16,
+                      color: p.textTertiary,
                     ),
                   ),
               ],
@@ -397,11 +521,6 @@ class _CalendarPageState extends ConsumerState<CalendarPage> {
       ),
     );
   }
-
-  void _turn(int by) => setState(() {
-    _month = DateTime(_month.year, _month.month + by);
-    _selected = null;
-  });
 
   Future<void> _openQuickAddSheet() async {
     final p = context.palette;
@@ -418,24 +537,100 @@ class _CalendarPageState extends ConsumerState<CalendarPage> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(
-              d == null ? '记什么' : '记在 ${d.month}月${d.day}日',
-              style: AppTheme.title(p.textPrimary),
+            Text('记一笔', style: AppTheme.title(p.textPrimary)),
+            const SizedBox(height: 14),
+            GroupedCard(
+              dividerIndent: 62,
+              children: [
+                ListTile(
+                  leading: Container(
+                    width: 36,
+                    height: 36,
+                    decoration: BoxDecoration(
+                      color: p.successSoft,
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Icon(
+                      PhosphorIconsDuotone.heartbeat,
+                      size: 18,
+                      color: p.success,
+                    ),
+                  ),
+                  title: Text('健康记录', style: AppTheme.cardTitle(p.textPrimary)),
+                  subtitle: Text(
+                    '体重、疫苗、驱虫、体检与就诊',
+                    style: AppTheme.footnote(p.textSecondary),
+                  ),
+                  trailing: Icon(
+                    PhosphorIconsBold.caretRight,
+                    size: 16,
+                    color: p.textTertiary,
+                  ),
+                  onTap: () {
+                    Navigator.pop(sheetCtx);
+                    context.push('/health/record/new$dateQuery');
+                  },
+                ),
+                ListTile(
+                  leading: Container(
+                    width: 36,
+                    height: 36,
+                    decoration: BoxDecoration(
+                      color: p.accentSoft,
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Icon(
+                      PhosphorIconsDuotone.camera,
+                      size: 18,
+                      color: p.accentText,
+                    ),
+                  ),
+                  title: Text('美好时刻', style: AppTheme.cardTitle(p.textPrimary)),
+                  subtitle: Text(
+                    '日常趣事、里程碑与照片',
+                    style: AppTheme.footnote(p.textSecondary),
+                  ),
+                  trailing: Icon(
+                    PhosphorIconsBold.caretRight,
+                    size: 16,
+                    color: p.textTertiary,
+                  ),
+                  onTap: () {
+                    Navigator.pop(sheetCtx);
+                    context.push('/moment/new$dateQuery');
+                  },
+                ),
+                ListTile(
+                  leading: Container(
+                    width: 36,
+                    height: 36,
+                    decoration: BoxDecoration(
+                      color: p.goldSoft,
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Icon(
+                      PhosphorIconsDuotone.wallet,
+                      size: 18,
+                      color: p.goldText,
+                    ),
+                  ),
+                  title: Text('记一笔花销', style: AppTheme.cardTitle(p.textPrimary)),
+                  subtitle: Text(
+                    '主粮、零食、医疗、美容等消费',
+                    style: AppTheme.footnote(p.textSecondary),
+                  ),
+                  trailing: Icon(
+                    PhosphorIconsBold.caretRight,
+                    size: 16,
+                    color: p.textTertiary,
+                  ),
+                  onTap: () {
+                    Navigator.pop(sheetCtx);
+                    context.push('/expense/new$dateQuery');
+                  },
+                ),
+              ],
             ),
-            const SizedBox(height: 10),
-            for (final (label, detail, route) in const [
-              ('健康记录', '体重、疫苗、驱虫、就诊', '/health/record/new'),
-              ('时刻', '照片和小事', '/moment/new'),
-              ('花销', '粮、零食、看病、洗护', '/expense/new'),
-            ])
-              LineRow(
-                label,
-                detail: detail,
-                onTap: () {
-                  Navigator.pop(sheetCtx);
-                  context.push('$route$dateQuery');
-                },
-              ),
           ],
         ),
       ),
@@ -443,98 +638,16 @@ class _CalendarPageState extends ConsumerState<CalendarPage> {
   }
 }
 
-/// 日期格：数字下面一枚脚印代表那天有记录；到期的日子数字下是黄点。
-class _DayCell extends StatelessWidget {
-  const _DayCell({
-    required this.date,
-    required this.entries,
-    required this.selected,
-    required this.today,
-    required this.onTap,
-  });
+class _WeekdayLabel extends StatelessWidget {
+  const _WeekdayLabel(this.text);
 
-  final DateTime date;
-  final List<_CalEntry> entries;
-  final bool selected;
-  final bool today;
-  final VoidCallback onTap;
+  final String text;
 
   @override
   Widget build(BuildContext context) {
-    final p = context.palette;
-    final due = entries.any((e) => e.kind == _CalFilter.due);
-    final done = entries.where((e) => e.kind != _CalFilter.due).length;
-    final ink = selected ? AppTheme.onFill : p.textPrimary;
-    return Semantics(
-      button: true,
-      selected: selected,
-      label:
-          '${date.month}月${date.day}日'
-          '${today ? '，今天' : ''}'
-          '${done > 0 ? '，$done 条记录' : ''}${due ? '，有到期' : ''}',
-      onTap: onTap,
-      excludeSemantics: true,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.all(1.5),
-          child: AnimatedContainer(
-            duration: Motion.fast,
-            height: 52,
-            decoration: BoxDecoration(
-              color: selected ? p.buttonBg : p.buttonBg.withValues(alpha: 0),
-              borderRadius: BorderRadius.circular(18),
-              border: today && !selected
-                  ? Border.all(color: p.buttonBg, width: 2)
-                  : null,
-            ),
-            child: FittedBox(
-              fit: BoxFit.scaleDown,
-              child: Column(
-                children: [
-                  Text(
-                    '${date.day}',
-                    style: AppTheme.bigNumber(
-                      ink,
-                      size: 19,
-                    ).copyWith(height: 1.2),
-                  ),
-                  SizedBox(
-                    height: 16,
-                    child: Row(
-                      children: [
-                        if (done > 0)
-                          Icon(
-                            PhosphorIconsFill.pawPrint,
-                            size: 14,
-                            color: selected ? AppTheme.onFill : p.buttonBg,
-                          ),
-                        if (done > 0 && due) const SizedBox(width: 3),
-                        if (due)
-                          Container(
-                            width: 10,
-                            height: 10,
-                            decoration: BoxDecoration(
-                              color: p.due,
-                              shape: BoxShape.circle,
-                              border: Border.all(
-                                color: selected
-                                    ? AppTheme.onFill
-                                    : AppTheme.ink,
-                                width: 1.5,
-                              ),
-                            ),
-                          ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ),
+    return Text(
+      text,
+      style: AppTheme.caption(context.palette.textSecondary),
     );
   }
 }
@@ -543,6 +656,8 @@ class _DayCell extends StatelessWidget {
 class _CalEntry {
   const _CalEntry({
     required this.kind,
+    required this.icon,
+    required this.color,
     required this.title,
     required this.subtitle,
     required this.route,
@@ -550,6 +665,8 @@ class _CalEntry {
   });
 
   final _CalFilter kind;
+  final IconData icon;
+  final Color color;
   final String title;
   final String subtitle;
   final String route;

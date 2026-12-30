@@ -59,7 +59,7 @@ class _InteractionsPageState extends ConsumerState<InteractionsPage> {
           const SizedBox(height: 110),
           EmptyView(
             icon: PhosphorIconsDuotone.wifiSlash,
-            title: '互动没加载出来',
+            title: '互动通知加载失败',
             subtitle: _error,
             action: FilledButton(
               onPressed: _load,
@@ -77,7 +77,7 @@ class _InteractionsPageState extends ConsumerState<InteractionsPage> {
           EmptyView(
             icon: PhosphorIconsDuotone.bellSlash,
             title: '近 7 天没有新互动',
-            subtitle: '别人的点赞和评论会出现在这里',
+            subtitle: '发布「朋友/全网」可见的动态后\n点赞和评论会出现在这里',
           ),
         ],
       );
@@ -100,13 +100,13 @@ class _InteractionsPageState extends ConsumerState<InteractionsPage> {
                     leading: CircleAvatar(
                       radius: 18,
                       backgroundColor:
-                          p.accentSoft,
+                          isLike ? p.dangerSoft : p.accentSoft,
                       child: Icon(
                         isLike
                             ? PhosphorIconsFill.heart
-                            : PhosphorIconsFill.chatCircle,
+                            : PhosphorIconsDuotone.chatsCircle,
                         size: 17,
-                        color: p.accentText,
+                        color: isLike ? p.danger : p.accentText,
                       ),
                     ),
                     title: Text(
@@ -118,7 +118,7 @@ class _InteractionsPageState extends ConsumerState<InteractionsPage> {
                       style: AppTheme.cardTitle(p.textPrimary),
                     ),
                     subtitle: Text(
-                      '「${it['momentText']}」$timeText',
+                      '「${it['momentText']}」· $timeText',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: AppTheme.captionSm(p.textTertiary),
@@ -132,7 +132,7 @@ class _InteractionsPageState extends ConsumerState<InteractionsPage> {
     }
 
     return PageScaffold(
-      title: '互动',
+      title: '互动通知',
       showBack: true,
       body: RefreshIndicator.adaptive(onRefresh: _load, child: body),
     );

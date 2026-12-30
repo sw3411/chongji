@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -15,7 +17,6 @@ import '../../domain/models/health_record.dart';
 import '../../domain/models/pet.dart';
 import '../../domain/services/health_calculator.dart';
 import '../../shared/widgets/common.dart';
-import '../../shared/widgets/tick_ruler.dart';
 
 /// 2 秒极速微记录半屏抽屉：支持游标刻度尺记体重（kg）与九档触诊评体型（BCS），
 /// 单手拇指拨动即可完成，支持切宠、选日期、键盘精输与保存后一键撤销。
@@ -271,7 +272,7 @@ class _QuickMetricSheetState extends ConsumerState<_QuickMetricSheet> {
                 const Spacer(),
                 InkWell(
                   onTap: _pickDate,
-                  borderRadius: BorderRadius.circular(16),
+                  borderRadius: BorderRadius.circular(12),
                   child: Container(
                     padding: const EdgeInsets.symmetric(
                       horizontal: 10,
@@ -279,7 +280,7 @@ class _QuickMetricSheetState extends ConsumerState<_QuickMetricSheet> {
                     ),
                     decoration: BoxDecoration(
                       color: p.surfaceAlt,
-                      borderRadius: BorderRadius.circular(16),
+                      borderRadius: BorderRadius.circular(12),
                       border: Border.all(color: p.divider, width: 0.8),
                     ),
                     child: Row(
@@ -396,7 +397,7 @@ class _QuickMetricSheetState extends ConsumerState<_QuickMetricSheet> {
                   ),
                   decoration: BoxDecoration(
                     color: deltaColor.withValues(alpha: 0.12),
-                    borderRadius: BorderRadius.circular(16),
+                    borderRadius: BorderRadius.circular(10),
                   ),
                   child: Text(
                     weightDiff!.abs() < 0.01
@@ -410,13 +411,10 @@ class _QuickMetricSheetState extends ConsumerState<_QuickMetricSheet> {
                   ),
                 ),
               const SizedBox(height: 14),
-              TickRuler(
+              _TactileWeightRuler(
                 value: _weightKg,
                 min: _minKg,
                 max: _maxKg,
-                step: 0.1,
-                unit: 'kg',
-                semanticLabel: '体重',
                 onChanged: (v) => setState(() => _weightKg = v),
               ),
             ] else ...[
@@ -476,7 +474,7 @@ class _QuickMetricSheetState extends ConsumerState<_QuickMetricSheet> {
                                         ? p.danger
                                         : p.accent)
                                 : p.surfaceAlt,
-                            borderRadius: BorderRadius.circular(16),
+                            borderRadius: BorderRadius.circular(11),
                             border: Border.all(
                               color: _bcsScore == s
                                   ? Colors.transparent
@@ -541,4 +539,143 @@ class _StepCircleBtn extends StatelessWidget {
       ),
     );
   }
+}
+
+/// 拟物水平游标刻度尺：每格 0.1kg，左右拖拽丝滑跟手并带刻度触感反馈。
+class _TactileWeightRuler extends StatelessWidget {
+  const _TactileWeightRuler({
+    required this.value,
+    required this.min,
+    required this.max,
+    required this.onChanged,
+  });
+
+  final double value;
+  final double min;
+  final double max;
+  final ValueChanged<double> onChanged;
+
+  static const double _pxPerTenth = 10.0;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onHorizontalDragUpdate: (d) {
+        // 向左拖 = 刻度往大数值滚；向右拖 = 往小数值滚。
+        final deltaKg = -d.delta.dx / _pxPerTenth * 0.1;
+        final rawNext = (value + deltaKg).clamp(min, max);
+        final prevTenth = (value * 10).round();
+        final nextTenth = (rawNext * 10).round();
+        if (nextTenth != prevTenth) {
+          HapticFeedback.selectionClick();
+        }
+        onChanged((rawNext * 10).round() / 10.0);
+      },
+      child: Container(
+        height: 68,
+        width: double.infinity,
+        decoration: BoxDecoration(
+          color: p.surfaceAlt,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: p.divider, width: 0.9),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: Stack(
+          alignment: Alignment.center,
+          children: [
+            CustomPaint(
+              size: const Size(double.infinity, 68),
+              painter: _RulerPainter(
+                value: value,
+                min: min,
+                max: max,
+                tickColor: p.textTertiary.withValues(alpha: 0.45),
+                majorColor: p.textSecondary,
+                labelStyle: AppTheme.captionSm(p.textSecondary).copyWith(
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+            ),
+            // 中央陶釉橙读数指针。
+            IgnorePointer(
+              child: Align(
+                alignment: Alignment.topCenter,
+                child: Container(
+                  width: 3,
+                  height: 36,
+                  decoration: BoxDecoration(
+                    color: p.accent,
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _RulerPainter extends CustomPainter {
+  _RulerPainter({
+    required this.value,
+    required this.min,
+    required this.max,
+    required this.tickColor,
+    required this.majorColor,
+    required this.labelStyle,
+  });
+
+  final double value;
+  final double min;
+  final double max;
+  final Color tickColor;
+  final Color majorColor;
+  final TextStyle labelStyle;
+
+  static const double _pxPerTenth = 10.0;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final centerX = size.width / 2;
+    final centerTenth = value * 10.0;
+    final halfVisibleTenths = (centerX / _pxPerTenth).ceil() + 2;
+    final minTenth = math.max((min * 10).round(), (centerTenth - halfVisibleTenths).floor());
+    final maxTenth = math.min((max * 10).round(), (centerTenth + halfVisibleTenths).ceil());
+
+    final minorPaint = Paint()
+      ..color = tickColor
+      ..strokeWidth = 1.2
+      ..strokeCap = StrokeCap.round;
+    final majorPaint = Paint()
+      ..color = majorColor
+      ..strokeWidth = 1.8
+      ..strokeCap = StrokeCap.round;
+
+    for (var t = minTenth; t <= maxTenth; t++) {
+      final x = centerX + (t - centerTenth) * _pxPerTenth;
+      final isWhole = t % 10 == 0;
+      final isHalf = t % 5 == 0 && !isWhole;
+      final h = isWhole ? 26.0 : (isHalf ? 18.0 : 11.0);
+      canvas.drawLine(
+        Offset(x, 0),
+        Offset(x, h),
+        isWhole ? majorPaint : minorPaint,
+      );
+      if (isWhole) {
+        final tp = TextPainter(
+          text: TextSpan(text: '${t ~/ 10}', style: labelStyle),
+          textDirection: TextDirection.ltr,
+        )..layout();
+        tp.paint(canvas, Offset(x - tp.width / 2, 42));
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _RulerPainter old) =>
+      old.value != value || old.majorColor != majorColor;
 }

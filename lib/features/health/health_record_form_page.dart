@@ -18,22 +18,9 @@ import '../../shared/widgets/common.dart';
 
 /// 添加 / 编辑健康记录。按类型动态展示字段。
 class HealthRecordFormPage extends ConsumerStatefulWidget {
-  const HealthRecordFormPage({
-    super.key,
-    this.existingId,
-    this.initialType,
-    this.initialDate,
-    this.initialValue,
-    this.initialSymptoms,
-    this.initialSeverity,
-  });
+  const HealthRecordFormPage({super.key, this.existingId, this.initialType, this.initialDate});
 
   final String? existingId;
-
-  /// 「记一笔」里已经填好的内容。
-  final String? initialValue;
-  final String? initialSymptoms;
-  final String? initialSeverity;
 
   /// 新建时预填的日期（日历页带入）。
   final DateTime? initialDate;
@@ -128,11 +115,6 @@ class _HealthRecordFormPageState extends ConsumerState<HealthRecordFormPage> {
   Future<void> _load() async {
     final pet = ref.read(currentPetProvider);
     _petId = pet?.id ?? '';
-    if (!_isEdit) {
-      _valueController.text = widget.initialValue ?? '';
-      _diagnosisController.text = widget.initialSymptoms ?? '';
-      _symptomSeverity = widget.initialSeverity ?? '';
-    }
     if (widget.existingId != null) {
       final record =
           await ref.read(healthRepoProvider).getById(widget.existingId!);
@@ -429,7 +411,7 @@ class _HealthRecordFormPageState extends ConsumerState<HealthRecordFormPage> {
                             height: 28,
                             decoration: BoxDecoration(
                               color: typeColor.withValues(alpha: 0.14),
-                              borderRadius: BorderRadius.circular(16),
+                              borderRadius: BorderRadius.circular(9),
                             ),
                             child: Icon(
                               recordTypeIcon(_type),
@@ -487,6 +469,7 @@ class _HealthRecordFormPageState extends ConsumerState<HealthRecordFormPage> {
                             t.label,
                             icon: recordTypeIcon(t),
                             selected: _type == t,
+                            color: recordTypeColor(t, p),
                             onSelected: (_) => setState(() {
                               _type = t;
                               if (widget.initialType != null) {
@@ -649,9 +632,15 @@ class _HealthRecordFormPageState extends ConsumerState<HealthRecordFormPage> {
                         spacing: 8,
                         runSpacing: 8,
                         children: _kSeverityPresets.map((sev) {
+                          final sevColor = sev == '持续加重'
+                              ? p.danger
+                              : sev == '明显异常'
+                                  ? p.warning
+                                  : p.info;
                           return SelectChip(
                             sev,
                             selected: _symptomSeverity == sev,
+                            color: sevColor,
                             onSelected: (_) {
                               HapticFeedback.selectionClick();
                               setState(() {
@@ -676,6 +665,7 @@ class _HealthRecordFormPageState extends ConsumerState<HealthRecordFormPage> {
                               (tag) => SelectChip(
                                 tag,
                                 selected: activeSymptomTokens.contains(tag),
+                                color: p.catOchre,
                                 onSelected: (_) => _toggleSymptomTag(tag),
                               ),
                             )
@@ -785,7 +775,7 @@ class _BcsSelector extends StatelessWidget {
                         color: initial == score
                             ? _bandColor(p, score)
                             : p.surfaceAlt,
-                        borderRadius: BorderRadius.circular(16),
+                        borderRadius: BorderRadius.circular(10),
                         border: initial == score
                             ? null
                             : Border.all(
@@ -834,7 +824,7 @@ class _BcsSelector extends StatelessWidget {
                 padding: const EdgeInsets.all(12),
                 decoration: BoxDecoration(
                   color: _bandColor(p, level.score).withValues(alpha: 0.10),
-                  borderRadius: BorderRadius.circular(16),
+                  borderRadius: BorderRadius.circular(12),
                   border: Border(
                     left: BorderSide(
                       color: _bandColor(p, level.score),

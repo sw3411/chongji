@@ -379,7 +379,7 @@ class _FamilyPageState extends ConsumerState<FamilyPage> {
                       height: 40,
                       decoration: BoxDecoration(
                         color: p.accentSoft,
-                        borderRadius: BorderRadius.circular(16),
+                        borderRadius: BorderRadius.circular(12),
                       ),
                       child: Icon(
                         PhosphorIconsDuotone.userCirclePlus,
@@ -601,7 +601,7 @@ class _FamilyCard extends StatelessWidget {
                               color: space!.role == 'manage'
                                   ? p.accentSoft
                                   : p.textTertiary.withValues(alpha: 0.12),
-                              borderRadius: BorderRadius.circular(16),
+                              borderRadius: BorderRadius.circular(10),
                             ),
                             child: Text(
                               space!.familyRoleLabel,
@@ -874,7 +874,7 @@ class _FamilySheetState extends ConsumerState<_FamilySheet> {
                 color: isOwner
                     ? p.accentSoft
                     : p.textTertiary.withValues(alpha: 0.12),
-                borderRadius: BorderRadius.circular(16),
+                borderRadius: BorderRadius.circular(10),
               ),
               child: Text(
                 space.familyRoleLabel,

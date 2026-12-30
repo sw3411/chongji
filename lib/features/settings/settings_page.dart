@@ -452,7 +452,7 @@ class _SettingIconBadge extends StatelessWidget {
       height: 34,
       decoration: BoxDecoration(
         color: bgColor,
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(10),
       ),
       child: Icon(icon, size: 18, color: color),
     );

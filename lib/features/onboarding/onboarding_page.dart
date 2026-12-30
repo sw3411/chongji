@@ -15,9 +15,20 @@ class OnboardingHost extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final p = context.palette;
+    final dark = Theme.of(context).brightness == Brightness.dark;
     return Scaffold(
       backgroundColor: p.canvas,
-      body: SizedBox.expand(
+      body: Container(
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            colors: dark
+                ? AppTheme.headerGradientDark
+                : AppTheme.headerGradientLight,
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            stops: const [0, 0.38],
+          ),
+        ),
         child: SafeArea(
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 24),
@@ -28,12 +39,23 @@ class OnboardingHost extends ConsumerWidget {
                   width: 96,
                   height: 96,
                   decoration: BoxDecoration(
-                    color: p.buttonBg,
+                    gradient: const LinearGradient(
+                      colors: AppTheme.primaryGradient,
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                    ),
                     shape: BoxShape.circle,
+                    boxShadow: [
+                      BoxShadow(
+                        color: p.accent.withValues(alpha: 0.28),
+                        blurRadius: 24,
+                        offset: const Offset(0, 10),
+                      ),
+                    ],
                   ),
                   child: const Icon(
                     PhosphorIconsDuotone.pawPrint,
-                    color: AppTheme.onFill,
+                    color: Colors.white,
                     size: 46,
                   ),
                 ),

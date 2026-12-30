@@ -15,22 +15,12 @@ import '../../shared/widgets/common.dart';
 
 /// 添加 / 编辑消费。
 class ExpenseFormPage extends ConsumerStatefulWidget {
-  const ExpenseFormPage({
-    super.key,
-    this.existingId,
-    this.initialDate,
-    this.initialAmount,
-    this.initialCategory,
-  });
+  const ExpenseFormPage({super.key, this.existingId, this.initialDate});
 
   final String? existingId;
 
   /// 新建时预填的日期（日历页带入）。
   final DateTime? initialDate;
-
-  /// 「记一笔」里已经填好的金额与分类。
-  final String? initialAmount;
-  final String? initialCategory;
 
   @override
   ConsumerState<ExpenseFormPage> createState() => _ExpenseFormPageState();
@@ -83,10 +73,6 @@ class _ExpenseFormPageState extends ConsumerState<ExpenseFormPage> {
       }
     } else {
       _petId = ref.read(currentPetProvider)?.id;
-      _amountController.text = widget.initialAmount ?? '';
-      if (widget.initialCategory != null) {
-        _category = ExpenseCategory.fromName(widget.initialCategory);
-      }
     }
     if (mounted) {
       _snapText = _textSnap();
@@ -284,6 +270,7 @@ class _ExpenseFormPageState extends ConsumerState<ExpenseFormPage> {
                           c.label,
                           icon: expenseCategoryIcon(c),
                           selected: _category == c,
+                          color: expenseCategoryColor(c, p),
                           onSelected: (_) => setState(() => _category = c),
                         ),
                       )
@@ -303,6 +290,7 @@ class _ExpenseFormPageState extends ConsumerState<ExpenseFormPage> {
                         SelectChip(
                           '全体',
                           selected: _petId == null,
+                          color: p.textSecondary,
                           onSelected: (_) => setState(() => _petId = null),
                         ),
                         ...pets.map(

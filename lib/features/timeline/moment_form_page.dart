@@ -17,9 +17,20 @@ import '../../shared/widgets/common.dart';
 
 /// 添加 / 编辑时刻。
 class MomentFormPage extends ConsumerStatefulWidget {
-  const MomentFormPage({super.key, this.existingId});
+  const MomentFormPage({
+    super.key,
+    this.existingId,
+    this.initialDate,
+    this.initialImages = const [],
+  });
 
   final String? existingId;
+
+  /// 新建时预填的日期（日历页带入）。
+  final DateTime? initialDate;
+
+  /// 「记一笔」里已经选好的照片。
+  final List<String> initialImages;
 
   @override
   ConsumerState<MomentFormPage> createState() => _MomentFormPageState();
@@ -52,6 +63,7 @@ class _MomentFormPageState extends ConsumerState<MomentFormPage> {
   @override
   void initState() {
     super.initState();
+    _date = widget.initialDate ?? DateTime.now();
     _load();
   }
 
@@ -89,6 +101,8 @@ class _MomentFormPageState extends ConsumerState<MomentFormPage> {
     if (mounted) {
       _snapText = _textSnap();
       _snapState = _stateSnap();
+      // 在快照之后放入：直接返回时会提醒还没保存。
+      if (!_isEdit) _imagePaths = [...widget.initialImages];
       setState(() => _loading = false);
     }
   }
@@ -167,7 +181,9 @@ class _MomentFormPageState extends ConsumerState<MomentFormPage> {
               petId: _petId,
               type: _type,
               date: DateTime(_date.year, _date.month, _date.day),
-              title: _titleController.text.trim(),
+              title: _titleController.text.trim().isEmpty
+                  ? _type.label
+                  : _titleController.text.trim(),
               notes: _notesController.text.trim().isEmpty
                   ? null
                   : _notesController.text.trim(),
@@ -335,6 +351,90 @@ class _MomentFormPageState extends ConsumerState<MomentFormPage> {
           child: ListView(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 20),
             children: [
+              // 先选照片：拍摄日期与地点会自动带出，后面少填两项。
+              FormSection(
+                label:
+                    '照片（${_imagePaths.length}/9${_wantsSocial && _imagePaths.length > 3 ? ' · 动态圈前 3 张' : ''}）',
+                child: PhotoPickerStrip(
+                  paths: _imagePaths,
+                  maxCount: 9,
+                  onPickGallery: _pickImages,
+                  onPickCamera: _pickCamera,
+                  onRemove: (path) => setState(() => _imagePaths.remove(path)),
+                ),
+              ),
+              const SizedBox(height: 12),
+              FormSection(
+                label: '这一刻',
+                child: Column(
+                  children: [
+                    TextFormField(
+                      controller: _titleController,
+                      maxLength: 100,
+                      decoration: InputDecoration(
+                        labelText: '标题（可选）',
+                        hintText: '不填则记为「${_type.label}」',
+                        counterText: '',
+                      ),
+                      style: AppTheme.body(p.textPrimary),
+                    ),
+                    const SizedBox(height: 16),
+                    TextFormField(
+                      controller: _locationController,
+                      maxLength: 100,
+                      decoration: const InputDecoration(
+                        labelText: '地点（可选）',
+                        hintText: '如 青岛金沙滩',
+                        counterText: '',
+                      ),
+                      style: AppTheme.body(p.textPrimary),
+                    ),
+                    const SizedBox(height: 16),
+                    TextFormField(
+                      controller: _notesController,
+                      maxLength: 2000,
+                      maxLines: 4,
+                      decoration: const InputDecoration(
+                        labelText: '记录（可选）',
+                        hintText: '今天发生了什么？',
+                      ),
+                      style: AppTheme.body(p.textPrimary),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 12),
+              FormSection(
+                label: '类型与日期',
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: MomentType.values
+                          .map(
+                            (t) => SelectChip(
+                              t.label,
+                              icon: momentTypeIcon(t),
+                              selected: _type == t,
+                              onSelected: (_) => setState(() => _type = t),
+                            ),
+                          )
+                          .toList(),
+                    ),
+                    const SizedBox(height: 16),
+                    FormDateField(
+                      label: '日期',
+                      value: _date,
+                      firstDate: DateTime(2000),
+                      lastDate: DateTime.now().add(const Duration(days: 365)),
+                      onChanged: (d) => setState(() => _date = d),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 12),
               if (pets.length > 1) ...[
                 FormSection(
                   label: '属于',
@@ -372,9 +472,6 @@ class _MomentFormPageState extends ConsumerState<MomentFormPage> {
                           SelectChip(
                             label,
                             selected: _visibility == v,
-                            color: (v == 'friends' || v == 'public')
-                                ? p.goldText
-                                : null,
                             onSelected: (_) => setState(() => _visibility = v),
                           ),
                       ],
@@ -403,91 +500,6 @@ class _MomentFormPageState extends ConsumerState<MomentFormPage> {
                       ),
                     ],
                   ],
-                ),
-              ),
-              const SizedBox(height: 12),
-              FormSection(
-                label: '类型与日期',
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: MomentType.values
-                          .map(
-                            (t) => SelectChip(
-                              t.label,
-                              selected: _type == t,
-                              color: momentTypeColor(t),
-                              onSelected: (_) => setState(() => _type = t),
-                            ),
-                          )
-                          .toList(),
-                    ),
-                    const SizedBox(height: 16),
-                    FormDateField(
-                      label: '日期',
-                      value: _date,
-                      firstDate: DateTime(2000),
-                      lastDate: DateTime.now().add(const Duration(days: 365)),
-                      onChanged: (d) => setState(() => _date = d),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 12),
-              FormSection(
-                label: '这一刻',
-                child: Column(
-                  children: [
-                    TextFormField(
-                      controller: _titleController,
-                      maxLength: 100,
-                      decoration: const InputDecoration(
-                        labelText: '标题',
-                        hintText: '如 去海边玩水啦',
-                        counterText: '',
-                      ),
-                      style: AppTheme.body(p.textPrimary),
-                      validator: (v) =>
-                          v == null || v.trim().isEmpty ? '写个标题吧' : null,
-                    ),
-                    const SizedBox(height: 16),
-                    TextFormField(
-                      controller: _locationController,
-                      maxLength: 100,
-                      decoration: const InputDecoration(
-                        labelText: '地点（可选）',
-                        hintText: '如 青岛金沙滩',
-                        counterText: '',
-                      ),
-                      style: AppTheme.body(p.textPrimary),
-                    ),
-                    const SizedBox(height: 16),
-                    TextFormField(
-                      controller: _notesController,
-                      maxLength: 2000,
-                      maxLines: 4,
-                      decoration: const InputDecoration(
-                        labelText: '记录（可选）',
-                        hintText: '今天发生了什么？',
-                      ),
-                      style: AppTheme.body(p.textPrimary),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 12),
-              FormSection(
-                label:
-                    '照片（${_imagePaths.length}/9${_wantsSocial && _imagePaths.length > 3 ? ' · 动态圈前 3 张' : ''}）',
-                child: PhotoPickerStrip(
-                  paths: _imagePaths,
-                  maxCount: 9,
-                  onPickGallery: _pickImages,
-                  onPickCamera: _pickCamera,
-                  onRemove: (path) => setState(() => _imagePaths.remove(path)),
                 ),
               ),
               const SizedBox(height: 12),

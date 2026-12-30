@@ -21,7 +21,10 @@ import '../../shared/widgets/common.dart';
 
 /// AI 一句话记录：自然语言（支持单事或复合多事）→ 可原位微调草稿卡 → 批量确认入库。
 class AiQuickAddPage extends ConsumerStatefulWidget {
-  const AiQuickAddPage({super.key});
+  const AiQuickAddPage({super.key, this.initialText});
+
+  /// 从「记一笔」带来的一句话，打开后直接识别。
+  final String? initialText;
 
   @override
   ConsumerState<AiQuickAddPage> createState() => _AiQuickAddPageState();
@@ -53,6 +56,17 @@ class _AiQuickAddPageState extends ConsumerState<AiQuickAddPage> {
     '上周六带它去海边玩了一下午',
     '体外驱虫了大宠爱',
   ];
+
+  @override
+  void initState() {
+    super.initState();
+    final text = widget.initialText?.trim() ?? '';
+    if (text.isEmpty) return;
+    _inputController.text = text;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _parse();
+    });
+  }
 
   @override
   void dispose() {
@@ -296,7 +310,6 @@ class _AiQuickAddPageState extends ConsumerState<AiQuickAddPage> {
                             SelectChip(
                               t.label,
                               selected: cur.healthType == t,
-                              color: recordTypeColor(t, p),
                               onSelected: (_) {
                                 setState(() {
                                   item.draft = item.draft.copyWith(
@@ -320,7 +333,6 @@ class _AiQuickAddPageState extends ConsumerState<AiQuickAddPage> {
                             SelectChip(
                               c.label,
                               selected: cur.expenseCategory == c,
-                              color: expenseCategoryColor(c, p),
                               onSelected: (_) {
                                 setState(() {
                                   item.draft =
@@ -340,7 +352,6 @@ class _AiQuickAddPageState extends ConsumerState<AiQuickAddPage> {
                             SelectChip(
                               m.label,
                               selected: cur.momentType == m,
-                              color: momentTypeColor(m, p),
                               onSelected: (_) {
                                 setState(() {
                                   item.draft =
@@ -496,7 +507,7 @@ class _AiQuickAddPageState extends ConsumerState<AiQuickAddPage> {
                     height: 18,
                     child: CircularProgressIndicator(
                       strokeWidth: 2,
-                      valueColor: AlwaysStoppedAnimation(Colors.white),
+                      valueColor: AlwaysStoppedAnimation(AppTheme.onFill),
                     ),
                   )
                 : const Icon(PhosphorIconsDuotone.sparkle),
@@ -641,7 +652,7 @@ class _DraftCard extends StatelessWidget {
               children: [
                 InkWell(
                   onTap: onEditType,
-                  borderRadius: BorderRadius.circular(8),
+                  borderRadius: BorderRadius.circular(16),
                   child: TypeChip(
                     '$kindLabel ▾',
                     color: kindColor,
@@ -650,7 +661,7 @@ class _DraftCard extends StatelessWidget {
                 const SizedBox(width: 8),
                 InkWell(
                   onTap: onEditDate,
-                  borderRadius: BorderRadius.circular(8),
+                  borderRadius: BorderRadius.circular(16),
                   child: DatePill(
                     '${Fmt.dateCn(draft.date)} ▾',
                     color: p.accentText,
@@ -683,7 +694,7 @@ class _DraftCard extends StatelessWidget {
             const SizedBox(height: 8),
             InkWell(
               onTap: onEditFields,
-              borderRadius: BorderRadius.circular(8),
+              borderRadius: BorderRadius.circular(16),
               child: Padding(
                 padding: const EdgeInsets.symmetric(vertical: 2),
                 child: Text(

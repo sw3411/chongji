@@ -223,7 +223,7 @@ class _FriendsPageState extends ConsumerState<FriendsPage> {
                         style: AppTheme.captionSm(p.textTertiary),
                       ),
                       trailing: Icon(
-                        PhosphorIconsDuotone.caretRight,
+                        PhosphorIconsBold.caretRight,
                         size: 16,
                         color: p.textTertiary,
                       ),

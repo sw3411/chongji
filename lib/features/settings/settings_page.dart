@@ -53,7 +53,7 @@ class SettingsPage extends ConsumerWidget {
                     style: AppTheme.footnote(p.textSecondary),
                   ),
                   trailing: Icon(
-                    PhosphorIconsDuotone.caretRight,
+                    PhosphorIconsBold.caretRight,
                     size: 16,
                     color: p.textTertiary,
                   ),
@@ -92,7 +92,7 @@ class SettingsPage extends ConsumerWidget {
                   ),
                 ),
                 trailing: Icon(
-                  PhosphorIconsDuotone.caretRight,
+                  PhosphorIconsBold.caretRight,
                   size: 16,
                   color: p.textTertiary,
                 ),
@@ -106,7 +106,7 @@ class SettingsPage extends ConsumerWidget {
                 ),
                 title: Text('AI 对话', style: AppTheme.cardTitle(p.textPrimary)),
                 trailing: Icon(
-                  PhosphorIconsDuotone.caretRight,
+                  PhosphorIconsBold.caretRight,
                   size: 16,
                   color: p.textTertiary,
                 ),
@@ -120,7 +120,7 @@ class SettingsPage extends ConsumerWidget {
                 ),
                 title: Text('健康周报', style: AppTheme.cardTitle(p.textPrimary)),
                 trailing: Icon(
-                  PhosphorIconsDuotone.caretRight,
+                  PhosphorIconsBold.caretRight,
                   size: 16,
                   color: p.textTertiary,
                 ),
@@ -204,7 +204,8 @@ class SettingsPage extends ConsumerWidget {
                       color: p.accentText,
                       bgColor: p.accentSoft,
                     ),
-                    title: Text('推送时间', style: AppTheme.subhead(p.textPrimary)),
+                    title:
+                        Text('推送时间', style: AppTheme.cardTitle(p.textPrimary)),
                     trailing: Text(
                       '${settings.dailyDigestHour.toString().padLeft(2, '0')}:00',
                       style: AppTheme.cardTitle(p.accentText),
@@ -331,7 +332,7 @@ class SettingsPage extends ConsumerWidget {
                   style: AppTheme.footnote(p.textSecondary),
                 ),
                 trailing: Icon(
-                  PhosphorIconsDuotone.caretRight,
+                  PhosphorIconsBold.caretRight,
                   size: 16,
                   color: p.textTertiary,
                 ),
@@ -359,7 +360,7 @@ class SettingsPage extends ConsumerWidget {
                   style: AppTheme.footnote(p.textSecondary),
                 ),
                 trailing: Icon(
-                  PhosphorIconsDuotone.caretRight,
+                  PhosphorIconsBold.caretRight,
                   size: 16,
                   color: p.textTertiary,
                 ),
@@ -377,7 +378,7 @@ class SettingsPage extends ConsumerWidget {
                   style: AppTheme.footnote(p.textSecondary),
                 ),
                 trailing: Icon(
-                  PhosphorIconsDuotone.caretRight,
+                  PhosphorIconsBold.caretRight,
                   size: 16,
                   color: p.textTertiary,
                 ),
@@ -391,7 +392,7 @@ class SettingsPage extends ConsumerWidget {
                 ),
                 title: Text('备份与恢复', style: AppTheme.cardTitle(p.textPrimary)),
                 trailing: Icon(
-                  PhosphorIconsDuotone.caretRight,
+                  PhosphorIconsBold.caretRight,
                   size: 16,
                   color: p.textTertiary,
                 ),
@@ -415,7 +416,7 @@ class SettingsPage extends ConsumerWidget {
                 ),
                 title: Text('关于宠迹', style: AppTheme.cardTitle(p.textPrimary)),
                 trailing: Icon(
-                  PhosphorIconsDuotone.caretRight,
+                  PhosphorIconsBold.caretRight,
                   size: 16,
                   color: p.textTertiary,
                 ),
@@ -451,7 +452,7 @@ class _SettingIconBadge extends StatelessWidget {
       height: 34,
       decoration: BoxDecoration(
         color: bgColor,
-        borderRadius: BorderRadius.circular(10),
+        borderRadius: BorderRadius.circular(16),
       ),
       child: Icon(icon, size: 18, color: color),
     );

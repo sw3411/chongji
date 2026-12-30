@@ -25,23 +25,12 @@ class AboutPage extends StatelessWidget {
                 width: 88,
                 height: 88,
                 decoration: BoxDecoration(
-                  gradient: const LinearGradient(
-                    colors: AppTheme.primaryGradient,
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                  ),
+                  color: p.buttonBg,
                   shape: BoxShape.circle,
-                  boxShadow: [
-                    BoxShadow(
-                      color: p.accent.withValues(alpha: 0.28),
-                      blurRadius: 20,
-                      offset: const Offset(0, 8),
-                    ),
-                  ],
                 ),
                 child: const Icon(
                   PhosphorIconsDuotone.pawPrint,
-                  color: Colors.white,
+                  color: AppTheme.onFill,
                   size: 42,
                 ),
               ),

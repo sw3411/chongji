@@ -371,7 +371,7 @@ class _FamilyPageState extends ConsumerState<FamilyPage> {
               onTap: _busy ? null : _joinDialog,
               child: Container(
                 padding: const EdgeInsets.all(16),
-                color: p.accentSoft.withValues(alpha: 0.42),
+                color: p.accentSoft,
                 child: Row(
                   children: [
                     Container(
@@ -379,7 +379,7 @@ class _FamilyPageState extends ConsumerState<FamilyPage> {
                       height: 40,
                       decoration: BoxDecoration(
                         color: p.accentSoft,
-                        borderRadius: BorderRadius.circular(12),
+                        borderRadius: BorderRadius.circular(16),
                       ),
                       child: Icon(
                         PhosphorIconsDuotone.userCirclePlus,
@@ -404,7 +404,7 @@ class _FamilyPageState extends ConsumerState<FamilyPage> {
                         ],
                       ),
                     ),
-                    Icon(PhosphorIconsDuotone.caretRight, color: p.textTertiary),
+                    Icon(PhosphorIconsBold.caretRight, color: p.textTertiary),
                   ],
                 ),
               ),
@@ -601,7 +601,7 @@ class _FamilyCard extends StatelessWidget {
                               color: space!.role == 'manage'
                                   ? p.accentSoft
                                   : p.textTertiary.withValues(alpha: 0.12),
-                              borderRadius: BorderRadius.circular(10),
+                              borderRadius: BorderRadius.circular(16),
                             ),
                             child: Text(
                               space!.familyRoleLabel,
@@ -626,7 +626,7 @@ class _FamilyCard extends StatelessWidget {
               ),
               Icon(
                 has
-                    ? PhosphorIconsDuotone.caretRight
+                    ? PhosphorIconsBold.caretRight
                     : PhosphorIconsDuotone.plus,
                 color: has ? p.textTertiary : p.accentText,
               ),
@@ -874,7 +874,7 @@ class _FamilySheetState extends ConsumerState<_FamilySheet> {
                 color: isOwner
                     ? p.accentSoft
                     : p.textTertiary.withValues(alpha: 0.12),
-                borderRadius: BorderRadius.circular(10),
+                borderRadius: BorderRadius.circular(16),
               ),
               child: Text(
                 space.familyRoleLabel,
@@ -1063,7 +1063,7 @@ class _FamilySheetState extends ConsumerState<_FamilySheet> {
       child: Container(
         padding: const EdgeInsets.all(13),
         decoration: BoxDecoration(
-          color: context.palette.accentSoft.withValues(alpha: 0.3),
+          color: context.palette.accentSoft,
           borderRadius: BorderRadius.circular(14),
         ),
         child: Row(
@@ -1087,7 +1087,7 @@ class _FamilySheetState extends ConsumerState<_FamilySheet> {
               ),
             ),
             Icon(
-              PhosphorIconsDuotone.caretRight,
+              PhosphorIconsBold.caretRight,
               color: context.palette.textTertiary,
             ),
           ],

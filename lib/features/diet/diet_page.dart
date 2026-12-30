@@ -13,10 +13,11 @@ import '../../domain/models/meal_plan.dart';
 import '../../domain/models/pet.dart';
 import '../../domain/services/diet_calculator.dart';
 import '../../domain/services/health_calculator.dart';
+import '../../shared/widgets/collar_widgets.dart';
 import '../../shared/widgets/common.dart';
 import '../../shared/widgets/sync_button.dart';
 
-/// 饮食页：营养概览 + 今日饮水打卡 + 今日/明日喂食计划（含餐次打卡与手动编辑）+ AI 生成 + 历史计划。
+/// 饮食计划：今天吃什么、喝了多少，明天的安排，每天的参考量，过去的计划。
 class DietPage extends ConsumerStatefulWidget {
   const DietPage({super.key});
 
@@ -36,6 +37,7 @@ class _DietPageState extends ConsumerState<DietPage> {
     if (pets.isEmpty) {
       return PageScaffold(
         title: '饮食',
+        showBack: true,
         body: EmptyView(
           icon: PhosphorIconsDuotone.pawPrint,
           title: '先添加一只宠物吧',
@@ -63,11 +65,10 @@ class _DietPageState extends ConsumerState<DietPage> {
     final careMap = ref.watch(dailyCareProvider);
     final care =
         careMap[DailyCareNotifier.entryKey(pet.id, today)] ??
-            const DailyCareDay();
+        const DailyCareDay();
 
     final breed = findBreed(pet.breed, pet.species);
-    final breedMidKg =
-        breed == null ? null : (breed.minKg + breed.maxKg) / 2;
+    final breedMidKg = breed == null ? null : (breed.minKg + breed.maxKg) / 2;
     final estimateKcal = DietCalculator.dailyKcal(
       pet,
       records,
@@ -78,177 +79,222 @@ class _DietPageState extends ConsumerState<DietPage> {
     final kibbleGrams = estimateKcal == null
         ? null
         : DietCalculator.kibbleGrams(estimateKcal);
-    final waterMl = todayPlan?.waterMl ??
+    final waterMl =
+        todayPlan?.waterMl ??
         (refWeight == null
             ? null
             : DietCalculator.waterMl(refWeight, pet.species));
 
     return PageScaffold(
       title: '饮食',
-      leading: PetSwitcherChip(
-        pet: pet,
-        pets: pets,
-        onSelect: (id) => ref.read(currentPetIdProvider.notifier).select(id),
-        onAddPet: () => context.push('/pet/new'),
-      ),
+      showBack: true,
       actions: [
-        const SyncButton(),
-        IconButton(
-          icon: Icon(
-            PhosphorIconsDuotone.slidersHorizontal,
-            color: p.textSecondary,
+        if (pets.length > 1)
+          PetSwitcherChip(
+            pet: pet,
+            pets: pets,
+            onSelect: (id) =>
+                ref.read(currentPetIdProvider.notifier).select(id),
+            onAddPet: () => context.push('/pet/new'),
           ),
-          tooltip: '饮食偏好',
-          onPressed: () => context.push('/diet/preferences'),
-        ),
-        IconButton(
-          icon: Icon(PhosphorIconsDuotone.plus, color: p.accentText),
-          tooltip: '手动制定计划',
-          onPressed: () => _openManualSheet(pet, today, todayPlan),
-        ),
+        const SyncButton(),
       ],
       body: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 108),
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
         children: [
-          _NutritionOverviewCard(
-            pet: pet,
-            estimateKcal: estimateKcal,
-            kibbleGrams: kibbleGrams,
-            waterGoalMl: waterMl,
-            waterTakenMl: care.waterMl,
-            profileSummary: profile == null
-                ? '还没填饮食偏好（爱吃/过敏源），完善后计划更精准'
-                : '${profile.foodType.label} · 每天${profile.mealsPerDay}餐'
-                    '${profile.brand == null || profile.brand!.isEmpty ? "" : " · ${profile.brand}"}'
-                    '${profile.allergens.isEmpty ? "" : " · 过敏:${profile.allergens.join("、")}"}',
-            onOpenPreferences: () => context.push('/diet/preferences'),
-            onAddWater: (delta) async {
-              HapticFeedback.selectionClick();
-              if (!await ensureWritable(ref, context, pet.id)) return;
-              await ref
-                  .read(dailyCareProvider.notifier)
-                  .addWater(pet.id, delta, today);
-              autoPushIfNeeded(ref, pet.id);
-            },
-            onResetWater: () async {
-              final prevWater = care.waterMl;
-              HapticFeedback.selectionClick();
-              if (!await ensureWritable(ref, context, pet.id)) return;
-              await ref
-                  .read(dailyCareProvider.notifier)
-                  .resetWater(pet.id, today);
-              autoPushIfNeeded(ref, pet.id);
-              if (prevWater > 0 && context.mounted) {
-                showAutoToast(
-                  context,
-                  '已清零今日饮水（原 $prevWater ml）',
-                  actionLabel: '撤销',
-                  onAction: () async {
-                    await ref
-                        .read(dailyCareProvider.notifier)
-                        .addWater(pet.id, prevWater, today);
-                    autoPushIfNeeded(ref, pet.id);
-                  },
-                );
-              }
-            },
-          ),
-          AppSectionHeader(
-            title: '喂食计划',
-            icon: PhosphorIconsDuotone.bowlFood,
-            iconColor: p.accentText,
-            trailing: InkWell(
-              onTap: () => _openManualSheet(pet, today, todayPlan),
-              borderRadius: BorderRadius.circular(10),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
-                child: Text(
-                  '手动制定',
-                  style: AppTheme.footnote(p.accentText).copyWith(
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
+          SoftCard(
+            children: [
+              _PlanCard(
+                label: '今天',
+                date: today,
+                plan: todayPlan,
+                checkedMeals: care.checkedMeals,
+                mealNotes: care.mealNotes,
+                onToggleMeal: (idx) async {
+                  HapticFeedback.selectionClick();
+                  if (!await ensureWritable(ref, context, pet.id)) return;
+                  await ref
+                      .read(dailyCareProvider.notifier)
+                      .toggleMeal(pet.id, idx, today);
+                  autoPushIfNeeded(ref, pet.id);
+                },
+                onEdit: () => _openManualSheet(pet, today, todayPlan),
               ),
-            ),
+            ],
           ),
-          _PlanCard(
-            label: '今天',
-            date: today,
-            plan: todayPlan,
-            checkedMeals: care.checkedMeals,
-            mealNotes: care.mealNotes,
-            onToggleMeal: (idx) async {
-              HapticFeedback.selectionClick();
-              if (!await ensureWritable(ref, context, pet.id)) return;
-              await ref
-                  .read(dailyCareProvider.notifier)
-                  .toggleMeal(pet.id, idx, today);
-              autoPushIfNeeded(ref, pet.id);
-            },
-            onEdit: () => _openManualSheet(pet, today, todayPlan),
+          const SizedBox(height: 12),
+          SoftCard(
+            children: [
+              _WaterRow(
+                goalMl: waterMl?.round() ?? 0,
+                takenMl: care.waterMl,
+                onAddWater: (delta) async {
+                  HapticFeedback.selectionClick();
+                  if (!await ensureWritable(ref, context, pet.id)) return;
+                  await ref
+                      .read(dailyCareProvider.notifier)
+                      .addWater(pet.id, delta, today);
+                  autoPushIfNeeded(ref, pet.id);
+                },
+                onResetWater: () async {
+                  final prevWater = care.waterMl;
+                  HapticFeedback.selectionClick();
+                  if (!await ensureWritable(ref, context, pet.id)) return;
+                  await ref
+                      .read(dailyCareProvider.notifier)
+                      .resetWater(pet.id, today);
+                  autoPushIfNeeded(ref, pet.id);
+                  if (prevWater > 0 && context.mounted) {
+                    showAutoToast(
+                      context,
+                      '已清零今日饮水（原来 $prevWater 毫升）',
+                      actionLabel: '撤销',
+                      onAction: () async {
+                        await ref
+                            .read(dailyCareProvider.notifier)
+                            .addWater(pet.id, prevWater, today);
+                        autoPushIfNeeded(ref, pet.id);
+                      },
+                    );
+                  }
+                },
+              ),
+            ],
           ),
-          const SizedBox(height: 10),
-          _PlanCard(
-            label: '明天',
-            date: tomorrow,
-            plan: tomorrowPlan,
-            onEdit: () => _openManualSheet(pet, tomorrow, tomorrowPlan),
+          const SizedBox(height: 12),
+          SoftCard(
+            children: [
+              _PlanCard(
+                label: '明天',
+                date: tomorrow,
+                plan: tomorrowPlan,
+                onEdit: () => _openManualSheet(pet, tomorrow, tomorrowPlan),
+              ),
+            ],
           ),
           const SizedBox(height: 14),
-          PressScale(
-            child: FilledButton.icon(
-              onPressed:
-                  _generating ? null : () => _chooseAndGenerate(pet, tomorrow),
-              icon: _generating
-                  ? const SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2,
-                        color: Colors.white,
-                      ),
-                    )
-                  : const Icon(PhosphorIconsDuotone.sparkle),
-              label: Text(
-                _generating
-                    ? _progressLabel
-                    : 'AI 生成喂食计划（单日 / 一周 / 月度循环）',
-              ),
-            ),
+          OutlinedButton.icon(
+            onPressed: _generating
+                ? null
+                : () => _chooseAndGenerate(pet, tomorrow),
+            icon: _generating
+                ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(PhosphorIconsBold.sparkle, size: 18),
+            label: Text(_generating ? _progressLabel : '让 AI 排明天或一周'),
           ),
           if (_error != null) ...[
             const SizedBox(height: 12),
             StatusBanner(message: _error!, tone: StatusBannerTone.danger),
           ],
+          const SizedBox(height: 26),
+          Text('每天参考', style: AppTheme.title(p.textPrimary)),
+          const SizedBox(height: 10),
+          SoftCard(
+            children: [
+              const SizedBox(height: 6),
+              if (estimateKcal == null)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: Text(
+                    '记一次体重，就能算出热量和饮水量',
+                    style: AppTheme.body(p.textSecondary),
+                  ),
+                )
+              else
+                for (final (label, value) in [
+                  ('热量', '${estimateKcal.round()} 千卡'),
+                  if (kibbleGrams != null)
+                    ('全吃干粮', '约 ${kibbleGrams.round()} 克'),
+                  if (waterMl != null) ('饮水', '${waterMl.round()} 毫升'),
+                ])
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 5),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            label,
+                            style: AppTheme.body(p.textSecondary),
+                          ),
+                        ),
+                        Text(
+                          value,
+                          style: AppTheme.bigNumber(p.textPrimary, size: 18),
+                        ),
+                      ],
+                    ),
+                  ),
+              const SizedBox(height: 8),
+              LineRow(
+                '口味和过敏',
+                detail: profile == null
+                    ? '填了更准'
+                    : [
+                        profile.foodType.label,
+                        if (profile.allergens.isNotEmpty)
+                          '不能吃${profile.allergens.join('、')}'
+                        else if (profile.brand?.isNotEmpty ?? false)
+                          profile.brand!,
+                      ].join('，'),
+                onTap: () => context.push('/diet/preferences'),
+              ),
+            ],
+          ),
           if (history.isNotEmpty) ...[
-            AppSectionHeader(
-              title: '历史计划',
-              icon: PhosphorIconsDuotone.clockCounterClockwise,
-              iconColor: p.textSecondary,
-              badge: '${history.length}',
-            ),
-            GroupedCard(
-              dividerIndent: 16,
+            const SizedBox(height: 26),
+            Text('以前的计划', style: AppTheme.title(p.textPrimary)),
+            const SizedBox(height: 10),
+            SoftCard(
               children: [
                 for (final plan in history.take(10))
-                  ListTile(
+                  InkWell(
                     onTap: () => _showPlanSheet(context, plan),
-                    title: Text(
-                      '${plan.date.month}/${plan.date.day} · ${plan.meals.length}餐'
-                      '${plan.totalKcal == null ? "" : " · ${plan.totalKcal!.round()}kcal"}',
-                      style: AppTheme.cardTitle(p.textPrimary),
+                    child: Container(
+                      constraints: const BoxConstraints(minHeight: 54),
+                      padding: const EdgeInsets.symmetric(vertical: 9),
+                      child: Row(
+                        children: [
+                          ConstrainedBox(
+                            constraints: const BoxConstraints(minWidth: 56),
+                            child: Text(
+                              '${plan.date.month}.${plan.date.day}',
+                              style: AppTheme.bigNumber(
+                                p.textPrimary,
+                                size: 17,
+                              ),
+                            ),
+                          ),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  plan.meals
+                                      .map((m) => m.name.replaceAll('·', ' '))
+                                      .join('、'),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: AppTheme.body(p.textPrimary),
+                                ),
+                                Text(
+                                  [
+                                    '${plan.meals.length} 餐',
+                                    if (plan.totalKcal != null)
+                                      '${plan.totalKcal!.round()} 千卡',
+                                    _planSource(plan),
+                                  ].join('，'),
+                                  style: AppTheme.footnote(p.textSecondary),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
-                    subtitle: Text(
-                      plan.meals.map((m) => m.name).join(' / '),
-                      style: AppTheme.footnote(p.textSecondary),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    trailing: plan.repeatWeekly
-                        ? TypeChip('周循环', color: p.warning, compact: true)
-                        : plan.source == PlanSource.ai
-                            ? TypeChip('AI', color: p.accentText, compact: true)
-                            : TypeChip('手动', color: p.info, compact: true),
                   ),
               ],
             ),
@@ -282,60 +328,26 @@ class _DietPageState extends ConsumerState<DietPage> {
       builder: (sheetCtx) {
         final p = sheetCtx.palette;
         return SafeArea(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Padding(
-                padding: const EdgeInsets.only(top: 4, bottom: 8),
-                child: Text(
-                  '生成多久的喂食计划？',
-                  style: Theme.of(sheetCtx).textTheme.titleMedium,
-                ),
-              ),
-              ListTile(
-                leading: Icon(PhosphorIconsDuotone.sun, color: p.goldText),
-                title: const Text(
-                  '只生成明天',
-                  style: TextStyle(fontWeight: FontWeight.w600),
-                ),
-                subtitle: const Text(
-                  '单日计划，先试试效果',
-                  style: TextStyle(fontSize: 12),
-                ),
-                onTap: () => Navigator.pop(sheetCtx, 'day'),
-              ),
-              ListTile(
-                leading: Icon(
-                  PhosphorIconsDuotone.calendarBlank,
-                  color: p.info,
-                ),
-                title: const Text(
-                  '未来一周',
-                  style: TextStyle(fontWeight: FontWeight.w600),
-                ),
-                subtitle: const Text(
-                  '连续 7 天，每天一份专属计划',
-                  style: TextStyle(fontSize: 12),
-                ),
-                onTap: () => Navigator.pop(sheetCtx, 'week'),
-              ),
-              ListTile(
-                leading: Icon(
-                  PhosphorIconsDuotone.arrowsClockwise,
-                  color: p.accentText,
-                ),
-                title: const Text(
-                  '一个月（周循环）',
-                  style: TextStyle(fontWeight: FontWeight.w600),
-                ),
-                subtitle: const Text(
-                  '生成一周模板，之后每周自动重复执行',
-                  style: TextStyle(fontSize: 12),
-                ),
-                onTap: () => Navigator.pop(sheetCtx, 'month'),
-              ),
-              const SizedBox(height: 8),
-            ],
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 4, 20, 16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('排多久？', style: AppTheme.title(p.textPrimary)),
+                const SizedBox(height: 10),
+                for (final (value, title, detail) in const [
+                  ('day', '明天', '先试一天'),
+                  ('week', '一周', '七天各不相同'),
+                  ('month', '每周重复', '排好一周，之后照着来'),
+                ])
+                  LineRow(
+                    title,
+                    detail: detail,
+                    onTap: () => Navigator.pop(sheetCtx, value),
+                  ),
+              ],
+            ),
           ),
         );
       },
@@ -351,9 +363,8 @@ class _DietPageState extends ConsumerState<DietPage> {
     }
   }
 
-  String get _progressLabel => _batchTotal > 1
-      ? 'AI 正在生成 $_batchDone/$_batchTotal 天计划…'
-      : 'AI 正在生成…';
+  String get _progressLabel =>
+      _batchTotal > 1 ? 'AI 正在生成 $_batchDone/$_batchTotal 天计划…' : 'AI 正在生成…';
 
   Future<void> _generateBatch(
     Pet pet,
@@ -371,15 +382,18 @@ class _DietPageState extends ConsumerState<DietPage> {
       final records = await ref.read(healthRepoProvider).getByPet(pet.id);
       final profile = await ref.read(dietRepoProvider).getProfile(pet.id);
       final breed = findBreed(pet.breed, pet.species);
-      final plans = await ref.read(aiServiceProvider).generateDietPlanBatch(
+      final plans = await ref
+          .read(aiServiceProvider)
+          .generateDietPlanBatch(
             pet,
             records,
             profile,
             startDate: startDate,
             days: days,
             repeatWeekly: repeat,
-            breedTypicalKg:
-                breed == null ? null : (breed.minKg + breed.maxKg) / 2,
+            breedTypicalKg: breed == null
+                ? null
+                : (breed.minKg + breed.maxKg) / 2,
           );
       setState(() => _batchDone = plans.length);
       for (final plan in plans) {
@@ -390,9 +404,7 @@ class _DietPageState extends ConsumerState<DietPage> {
         HapticFeedback.mediumImpact();
         showAutoToast(
           context,
-          repeat
-              ? '已生成一周模板，之后每周自动循环 ✅'
-              : '已生成 ${plans.length} 天计划 ✅',
+          repeat ? '已生成一周模板，之后每周自动重复' : '已生成 ${plans.length} 天计划',
         );
       }
     } on AiException catch (e) {
@@ -415,19 +427,22 @@ class _DietPageState extends ConsumerState<DietPage> {
       final records = await ref.read(healthRepoProvider).getByPet(pet.id);
       final profile = await ref.read(dietRepoProvider).getProfile(pet.id);
       final breed = findBreed(pet.breed, pet.species);
-      final plan = await ref.read(aiServiceProvider).generateDietPlan(
+      final plan = await ref
+          .read(aiServiceProvider)
+          .generateDietPlan(
             pet,
             records,
             profile,
-            breedTypicalKg:
-                breed == null ? null : (breed.minKg + breed.maxKg) / 2,
+            breedTypicalKg: breed == null
+                ? null
+                : (breed.minKg + breed.maxKg) / 2,
             forDate: date,
           );
       await ref.read(dietRepoProvider).savePlan(plan);
       autoPushIfNeeded(ref, pet.id);
       if (mounted) {
         HapticFeedback.mediumImpact();
-        showAutoToast(context, '计划已生成 ✅');
+        showAutoToast(context, '计划已生成');
       }
     } on AiException catch (e) {
       if (mounted) setState(() => _error = e.message);
@@ -455,209 +470,75 @@ class _DietPageState extends ConsumerState<DietPage> {
   }
 }
 
-class _NutritionOverviewCard extends StatelessWidget {
-  const _NutritionOverviewCard({
-    required this.pet,
-    required this.estimateKcal,
-    required this.kibbleGrams,
-    required this.waterGoalMl,
-    required this.waterTakenMl,
-    required this.profileSummary,
-    required this.onOpenPreferences,
+/// 计划从哪来的。
+String _planSource(MealPlan plan) => plan.repeatWeekly
+    ? '每周重复'
+    : plan.source == PlanSource.ai
+    ? 'AI 排的'
+    : '自己排的';
+
+/// 今天的饮水：一条水位加两个按钮。
+class _WaterRow extends StatelessWidget {
+  const _WaterRow({
+    required this.goalMl,
+    required this.takenMl,
     required this.onAddWater,
     required this.onResetWater,
   });
 
-  final Pet pet;
-  final double? estimateKcal;
-  final double? kibbleGrams;
-  final double? waterGoalMl;
-  final int waterTakenMl;
-  final String profileSummary;
-  final VoidCallback onOpenPreferences;
+  final int goalMl;
+  final int takenMl;
   final ValueChanged<int> onAddWater;
   final VoidCallback onResetWater;
 
   @override
   Widget build(BuildContext context) {
     final p = context.palette;
-    final goal = waterGoalMl?.round() ?? 0;
-    final progress = goal <= 0 ? 0.0 : (waterTakenMl / goal).clamp(0.0, 1.0);
-
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Text(
-                  '营养与饮水参考',
-                  style: AppTheme.cardTitle(p.textPrimary),
+    if (goalMl <= 0) return const SizedBox.shrink();
+    return Container(
+      padding: const EdgeInsets.symmetric(vertical: 10),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  '饮水 $takenMl / $goalMl 毫升',
+                  style: AppTheme.cardTitle(
+                    p.textPrimary,
+                  ).copyWith(fontSize: 17),
                 ),
-                const Spacer(),
-                InkWell(
-                  onTap: onOpenPreferences,
-                  borderRadius: BorderRadius.circular(10),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 6,
-                      vertical: 2,
-                    ),
-                    child: Text(
-                      '编辑偏好 →',
-                      style: AppTheme.footnote(p.accentText)
-                          .copyWith(fontWeight: FontWeight.w600),
-                    ),
+              ),
+              if (takenMl > 0)
+                TextButton(
+                  onPressed: onResetWater,
+                  child: Text('清零', style: AppTheme.subhead(p.textSecondary)),
+                ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          LinearProgressIndicator(
+            value: (takenMl / goalMl).clamp(0.0, 1.0),
+            minHeight: 10,
+            backgroundColor: p.surfaceAlt,
+            color: p.buttonBg,
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              for (final (i, ml) in const [50, 100].indexed) ...[
+                if (i > 0) const SizedBox(width: 10),
+                Expanded(
+                  child: OutlinedButton(
+                    onPressed: () => onAddWater(ml),
+                    child: Text('+$ml'),
                   ),
                 ),
               ],
-            ),
-            const SizedBox(height: 12),
-            Container(
-              padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 8),
-              decoration: BoxDecoration(
-                color: p.surfaceAlt,
-                borderRadius: BorderRadius.circular(14),
-              ),
-              child: Row(
-                children: [
-                  _metricCol(
-                    p,
-                    '每日热量',
-                    estimateKcal == null ? '—' : '${estimateKcal!.round()}',
-                    'kcal',
-                    p.accentText,
-                  ),
-                  _vDiv(p),
-                  _metricCol(
-                    p,
-                    '约合干粮',
-                    kibbleGrams == null ? '—' : '${kibbleGrams!.round()}',
-                    'g / 天',
-                    p.goldText,
-                  ),
-                  _vDiv(p),
-                  _metricCol(
-                    p,
-                    '建议饮水',
-                    waterGoalMl == null ? '—' : '${waterGoalMl!.round()}',
-                    'ml / 天',
-                    p.info,
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 10),
-            Text(
-              profileSummary,
-              style: AppTheme.footnote(p.textSecondary),
-            ),
-            if (goal > 0) ...[
-              const SizedBox(height: 14),
-              Divider(height: 1, color: p.divider),
-              const SizedBox(height: 12),
-              Row(
-                children: [
-                  Icon(PhosphorIconsDuotone.drop, size: 16, color: p.info),
-                  const SizedBox(width: 6),
-                  Expanded(
-                    child: Text(
-                      '今日饮水 $waterTakenMl / $goal ml',
-                      style: AppTheme.footnote(p.textPrimary).copyWith(
-                        fontWeight: FontWeight.w600,
-                        fontFeatures: const [FontFeature.tabularFigures()],
-                      ),
-                    ),
-                  ),
-                  if (waterTakenMl > 0) ...[
-                    InkWell(
-                      onTap: onResetWater,
-                      borderRadius: BorderRadius.circular(8),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 6,
-                          vertical: 3,
-                        ),
-                        child: Text(
-                          '清零',
-                          style: AppTheme.captionSm(p.textTertiary),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 4),
-                  ],
-                  _waterChip(p, '+50ml', () => onAddWater(50)),
-                  const SizedBox(width: 6),
-                  _waterChip(p, '+100ml', () => onAddWater(100)),
-                ],
-              ),
-              const SizedBox(height: 8),
-              ClipRRect(
-                borderRadius: BorderRadius.circular(4),
-                child: LinearProgressIndicator(
-                  value: progress,
-                  minHeight: 7,
-                  backgroundColor: p.surfaceAlt,
-                  color: progress >= 1.0 ? p.success : p.info,
-                ),
-              ),
-            ] else ...[
-              const SizedBox(height: 6),
-              Text(
-                '记录体重后自动推算热量与每日建议饮水量',
-                style: AppTheme.captionSm(p.textTertiary),
-              ),
             ],
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _metricCol(
-    ChongjiPalette p,
-    String label,
-    String value,
-    String unit,
-    Color color,
-  ) {
-    return Expanded(
-      child: Column(
-        children: [
-          Text(label, style: AppTheme.captionSm(p.textSecondary)),
-          const SizedBox(height: 4),
-          FittedBox(
-            fit: BoxFit.scaleDown,
-            child: Text(value, style: AppTheme.bigNumber(color, size: 20)),
           ),
-          Text(unit, style: AppTheme.captionSm(p.textTertiary)),
         ],
-      ),
-    );
-  }
-
-  Widget _vDiv(ChongjiPalette p) =>
-      Container(width: 1, height: 34, color: p.divider);
-
-  Widget _waterChip(ChongjiPalette p, String label, VoidCallback onTap) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(10),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-        decoration: BoxDecoration(
-          color: p.infoSoft,
-          borderRadius: BorderRadius.circular(10),
-        ),
-        child: Text(
-          label,
-          style: AppTheme.captionSm(p.info).copyWith(
-            fontWeight: FontWeight.w700,
-            fontFeatures: const [FontFeature.tabularFigures()],
-          ),
-        ),
       ),
     );
   }
@@ -685,209 +566,110 @@ class _PlanCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = context.palette;
-    if (plan == null) {
-      return Card(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-          child: Row(
-            children: [
-              Text(label, style: AppTheme.cardTitle(p.textPrimary)),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Text(
-                  '暂无计划，可手动制定或让 AI 安排',
-                  style: AppTheme.subhead(p.textSecondary),
-                ),
+    final item = plan;
+    final meals = item?.meals ?? const <PlanMeal>[];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            Text(label, style: AppTheme.title(p.textPrimary)),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                item == null
+                    ? ''
+                    : [
+                        if (item.totalKcal != null)
+                          '${item.totalKcal!.round()} 千卡',
+                        _planSource(item),
+                      ].join('，'),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: AppTheme.subhead(p.textSecondary),
               ),
-              if (onEdit != null)
-                TextButton(
-                  onPressed: onEdit,
-                  child: const Text('去制定'),
-                ),
-            ],
-          ),
-        ),
-      );
-    }
-
-    final item = plan!;
-    final doneCount = checkedMeals == null
-        ? 0
-        : checkedMeals!.where((i) => i < item.meals.length).length;
-
-    return Card(
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        borderRadius: BorderRadius.circular(AppTheme.cardRadius),
-        onTap: () => showModalBottomSheet<void>(
-          context: context,
-          isScrollControlled: true,
-          builder: (context) => DraggableScrollableSheet(
-            expand: false,
-            initialChildSize: 0.65,
-            builder: (context, controller) => ListView(
-              controller: controller,
-              padding: const EdgeInsets.all(16),
-              children: [_PlanDetail(plan: item)],
             ),
+            if (onEdit != null)
+              TextButton(
+                onPressed: onEdit,
+                child: Text(item == null ? '排一下' : '修改'),
+              ),
+          ],
+        ),
+        if (item == null)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: Text('还没有安排', style: AppTheme.body(p.textSecondary)),
+          ),
+        for (final (idx, meal) in meals.indexed)
+          _mealRow(context, item!, idx, meal),
+      ],
+    );
+  }
+
+  Widget _mealRow(BuildContext context, MealPlan item, int idx, PlanMeal meal) {
+    final p = context.palette;
+    final checked = checkedMeals?.contains(idx) ?? false;
+    final fedAt = checked ? mealNotes[idx] : null;
+    final toggle = onToggleMeal;
+    final facts = [
+      if (meal.grams != null) '${meal.grams!.round()} 克',
+      if (meal.kcal != null) '${meal.kcal!.round()} 千卡',
+      if (fedAt?.isNotEmpty ?? false) '$fedAt 喂的',
+    ].join('，');
+    return InkWell(
+      onTap: () => showModalBottomSheet<void>(
+        context: context,
+        isScrollControlled: true,
+        builder: (context) => DraggableScrollableSheet(
+          expand: false,
+          initialChildSize: 0.65,
+          builder: (context, controller) => ListView(
+            controller: controller,
+            padding: const EdgeInsets.fromLTRB(20, 4, 20, 16),
+            children: [_PlanDetail(plan: item)],
           ),
         ),
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
+      ),
+      child: Container(
+        constraints: const BoxConstraints(minHeight: 58),
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        child: Row(
+          children: [
+            ConstrainedBox(
+              constraints: const BoxConstraints(minWidth: 56),
+              child: Text(
+                meal.time,
+                style: AppTheme.bigNumber(p.textPrimary, size: 17),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(label, style: AppTheme.cardTitle(p.textPrimary)),
-                  const SizedBox(width: 8),
-                  if (item.repeatWeekly)
-                    TypeChip(
-                      date.year == item.date.year &&
-                              date.month == item.date.month &&
-                              date.day == item.date.day
-                          ? '周循环'
-                          : '周循环·${item.date.month}/${item.date.day}',
-                      color: p.warning,
-                      compact: true,
-                    )
-                  else if (item.source == PlanSource.ai)
-                    TypeChip('AI', color: p.accentText, compact: true)
-                  else
-                    TypeChip('手动', color: p.info, compact: true),
-                  if (checkedMeals != null && item.meals.isNotEmpty) ...[
-                    const SizedBox(width: 6),
-                    TypeChip(
-                      '$doneCount/${item.meals.length} 餐',
-                      color: doneCount >= item.meals.length
-                          ? p.success
-                          : p.textSecondary,
-                      compact: true,
+                  Text(
+                    meal.name.replaceAll('·', ' '),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: AppTheme.body(p.textPrimary).copyWith(
+                      fontSize: 16,
+                      fontWeight: checked ? FontWeight.w400 : FontWeight.w600,
                     ),
-                  ],
-                  const Spacer(),
-                  if (item.totalKcal != null)
-                    Text(
-                      '${item.totalKcal!.round()} kcal',
-                      style: AppTheme.bigNumber(p.accentText, size: 17),
-                    ),
-                  if (onEdit != null) ...[
-                    const SizedBox(width: 4),
-                    IconButton(
-                      tooltip: '编辑计划',
-                      icon: Icon(
-                        PhosphorIconsDuotone.pencilSimple,
-                        size: 17,
-                        color: p.textTertiary,
-                      ),
-                      constraints: const BoxConstraints(
-                        minWidth: 30,
-                        minHeight: 30,
-                      ),
-                      padding: EdgeInsets.zero,
-                      onPressed: onEdit,
-                    ),
-                  ],
+                  ),
+                  if (facts.isNotEmpty)
+                    Text(facts, style: AppTheme.footnote(p.textSecondary)),
                 ],
               ),
-              const SizedBox(height: 12),
-              for (var idx = 0; idx < item.meals.length; idx++) ...[
-                if (idx > 0) const SizedBox(height: 8),
-                (() {
-                  final meal = item.meals[idx];
-                  final checked = checkedMeals?.contains(idx) ?? false;
-                  return Row(
-                    children: [
-                      if (onToggleMeal != null) ...[
-                        InkWell(
-                          onTap: () => onToggleMeal!(idx),
-                          borderRadius: BorderRadius.circular(12),
-                          child: AnimatedScale(
-                            scale: checked ? 1.08 : 1.0,
-                            duration: Motion.fast,
-                            curve: Curves.easeOutBack,
-                            child: Container(
-                              width: 24,
-                              height: 24,
-                              decoration: BoxDecoration(
-                                shape: BoxShape.circle,
-                                color: checked ? p.success : p.surfaceAlt,
-                                border: Border.all(
-                                  color: checked ? p.success : p.divider,
-                                  width: 0.9,
-                                ),
-                              ),
-                              child: Icon(
-                                PhosphorIconsBold.check,
-                                size: 12,
-                                color: checked ? Colors.white : p.textTertiary,
-                              ),
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-                      ],
-                      SizedBox(
-                        width: 44,
-                        child: Text(
-                          meal.time,
-                          style: AppTheme.caption(p.textSecondary).copyWith(
-                            fontFeatures: const [FontFeature.tabularFigures()],
-                          ),
-                        ),
-                      ),
-                      Expanded(
-                        child: Text(
-                          meal.name +
-                              (meal.grams == null
-                                  ? ''
-                                  : ' · ${meal.grams!.round()}g'),
-                          style: AppTheme.subhead(
-                            checked ? p.textSecondary : p.textPrimary,
-                          ).copyWith(
-                            decoration: checked
-                                ? TextDecoration.lineThrough
-                                : null,
-                          ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                      if (checked && (mealNotes[idx]?.isNotEmpty ?? false)) ...[
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 7,
-                            vertical: 2,
-                          ),
-                          decoration: BoxDecoration(
-                            color: p.successSoft,
-                            borderRadius: BorderRadius.circular(8),
-                          ),
-                          child: Text(
-                            '${mealNotes[idx]} 已喂',
-                            style: AppTheme.captionSm(p.success).copyWith(
-                              fontWeight: FontWeight.w600,
-                              fontFeatures: const [
-                                FontFeature.tabularFigures(),
-                              ],
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 6),
-                      ],
-                      if (meal.kcal != null)
-                        Text(
-                          '${meal.kcal!.round()} kcal',
-                          style: AppTheme.captionSm(p.textSecondary).copyWith(
-                            fontFeatures: const [FontFeature.tabularFigures()],
-                          ),
-                        ),
-                    ],
-                  );
-                })(),
-              ],
-            ],
-          ),
+            ),
+            if (toggle != null)
+              CheckDot(
+                checked: checked,
+                semanticLabel: '${meal.name} 喂食打卡',
+                onTap: () => toggle(idx),
+              ),
+          ],
         ),
       ),
     );
@@ -908,14 +690,14 @@ class _PlanDetail extends StatelessWidget {
         Row(
           children: [
             Text(
-              '${plan.date.month}月${plan.date.day}日 喂食计划',
+              '${plan.date.month}月${plan.date.day}日',
               style: AppTheme.title(p.textPrimary),
             ),
             const Spacer(),
             if (plan.totalKcal != null)
               Text(
-                '${plan.totalKcal!.round()} kcal',
-                style: AppTheme.bigNumber(p.accentText, size: 20),
+                '${plan.totalKcal!.round()} 千卡',
+                style: AppTheme.bigNumber(p.textPrimary, size: 20),
               ),
           ],
         ),
@@ -923,101 +705,71 @@ class _PlanDetail extends StatelessWidget {
           Padding(
             padding: const EdgeInsets.only(top: 4),
             child: Text(
-              '建议饮水 ${plan.waterMl!.round()} ml',
+              '饮水 ${plan.waterMl!.round()} 毫升',
               style: AppTheme.footnote(p.textSecondary),
             ),
           ),
         const SizedBox(height: 14),
-        for (final meal in plan.meals) ...[
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(14),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 8,
-                          vertical: 3,
-                        ),
-                        decoration: BoxDecoration(
-                          color: p.accentSoft,
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        child: Text(
-                          meal.time,
-                          style: AppTheme.caption(p.accentText).copyWith(
-                            fontWeight: FontWeight.w700,
-                            fontFeatures: const [FontFeature.tabularFigures()],
-                          ),
-                        ),
+        for (final meal in plan.meals)
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(vertical: 12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.baseline,
+                  textBaseline: TextBaseline.alphabetic,
+                  children: [
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(minWidth: 56),
+                      child: Text(
+                        meal.time,
+                        style: AppTheme.bigNumber(p.textPrimary, size: 17),
                       ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Text(
-                          meal.name,
-                          style: AppTheme.cardTitle(p.textPrimary),
-                        ),
+                    ),
+                    Expanded(
+                      child: Text(
+                        meal.name.replaceAll('·', ' '),
+                        style: AppTheme.cardTitle(p.textPrimary),
                       ),
-                      if (meal.kcal != null)
-                        Text(
-                          '${meal.kcal!.round()} kcal',
-                          style: AppTheme.footnote(p.textSecondary),
-                        ),
-                    ],
-                  ),
-                  if (meal.grams != null) ...[
-                    const SizedBox(height: 6),
+                    ),
+                    const SizedBox(width: 8),
                     Text(
-                      '总量 ${meal.grams!.round()}g',
-                      style: AppTheme.footnote(p.textPrimary),
+                      [
+                        if (meal.grams != null) '${meal.grams!.round()} 克',
+                        if (meal.kcal != null) '${meal.kcal!.round()} 千卡',
+                      ].join('，'),
+                      style: AppTheme.footnote(p.textSecondary),
                     ),
                   ],
-                  if (meal.items.isNotEmpty) ...[
-                    const SizedBox(height: 6),
-                    ...meal.items.map(
-                      (i) => Text('· $i', style: AppTheme.footnote(p.textPrimary)),
+                ),
+                for (final (title, body) in [
+                  if (meal.items.isNotEmpty) ('', meal.items.join('\n')),
+                  if (meal.ingredients.isNotEmpty)
+                    ('食材', meal.ingredients.join('、')),
+                  if (meal.steps.isNotEmpty)
+                    (
+                      '做法',
+                      [
+                        for (final (i, step) in meal.steps.indexed)
+                          '${i + 1}. $step',
+                      ].join('\n'),
                     ),
-                  ],
-                  if (meal.ingredients.isNotEmpty) ...[
-                    const SizedBox(height: 8),
-                    Text('食材', style: AppTheme.label(p.textSecondary)),
-                    const SizedBox(height: 4),
-                    Wrap(
-                      spacing: 6,
-                      runSpacing: 6,
-                      children: meal.ingredients
-                          .map((i) => TypeChip(i, color: p.success, compact: true))
-                          .toList(),
-                    ),
-                  ],
-                  if (meal.steps.isNotEmpty) ...[
-                    const SizedBox(height: 8),
-                    Text('做法', style: AppTheme.label(p.textSecondary)),
-                    const SizedBox(height: 4),
-                    ...meal.steps.asMap().entries.map(
-                          (e) => Padding(
-                            padding: const EdgeInsets.only(bottom: 2),
-                            child: Text(
-                              '${e.key + 1}. ${e.value}',
-                              style: AppTheme.footnote(p.textPrimary),
-                            ),
-                          ),
-                        ),
-                  ],
+                ]) ...[
+                  const SizedBox(height: 6),
+                  if (title.isNotEmpty)
+                    Text(title, style: AppTheme.label(p.textSecondary)),
+                  Text(body, style: AppTheme.body(p.textPrimary)),
                 ],
-              ),
+              ],
             ),
           ),
-          const SizedBox(height: 10),
-        ],
         if (plan.advice != null && plan.advice!.isNotEmpty) ...[
           const SizedBox(height: 6),
-          Text('营养建议', style: AppTheme.label(p.textSecondary)),
+          Text('建议', style: AppTheme.label(p.textSecondary)),
           const SizedBox(height: 6),
-          Text(plan.advice!, style: AppTheme.footnote(p.textPrimary)),
+          Text(plan.advice!, style: AppTheme.body(p.textPrimary)),
         ],
         if (plan.warnings.isNotEmpty) ...[
           const SizedBox(height: 10),
@@ -1039,10 +791,10 @@ class _MealDraft {
     required this.type,
     String grams = '',
     String kcal = '',
-  })  : timeCtl = TextEditingController(text: time),
-        nameCtl = TextEditingController(text: name),
-        gramsCtl = TextEditingController(text: grams),
-        kcalCtl = TextEditingController(text: kcal);
+  }) : timeCtl = TextEditingController(text: time),
+       nameCtl = TextEditingController(text: name),
+       gramsCtl = TextEditingController(text: grams),
+       kcalCtl = TextEditingController(text: kcal);
 
   final TextEditingController timeCtl;
   final TextEditingController nameCtl;
@@ -1153,12 +905,16 @@ class _ManualMealPlanSheetState extends ConsumerState<_ManualMealPlanSheet> {
     try {
       parsedMeals.sort((a, b) => a.time.compareTo(b.time));
       final now = DateTime.now();
-      final records = await ref.read(healthRepoProvider).getByPet(widget.pet.id);
+      final records = await ref
+          .read(healthRepoProvider)
+          .getByPet(widget.pet.id);
       final latestW = HealthCalculator.latestWeight(records)?.value;
       final waterMl = latestW == null
           ? widget.existing?.waterMl
           : DietCalculator.waterMl(latestW, widget.pet.species);
-      await ref.read(dietRepoProvider).savePlan(
+      await ref
+          .read(dietRepoProvider)
+          .savePlan(
             MealPlan(
               id: '',
               petId: widget.pet.id,
@@ -1205,10 +961,7 @@ class _ManualMealPlanSheetState extends ConsumerState<_ManualMealPlanSheet> {
               child: Row(
                 children: [
                   Expanded(
-                    child: Text(
-                      '制定喂食计划',
-                      style: AppTheme.title(p.textPrimary),
-                    ),
+                    child: Text('安排喂食', style: AppTheme.title(p.textPrimary)),
                   ),
                   FilledButton(
                     onPressed: _saving ? null : _save,
@@ -1221,9 +974,9 @@ class _ManualMealPlanSheetState extends ConsumerState<_ManualMealPlanSheet> {
               child: ListView(
                 controller: scroll,
                 padding: EdgeInsets.fromLTRB(
-                  16,
+                  20,
                   4,
-                  16,
+                  20,
                   MediaQuery.of(ctx).viewInsets.bottom + 24,
                 ),
                 children: [
@@ -1242,7 +995,7 @@ class _ManualMealPlanSheetState extends ConsumerState<_ManualMealPlanSheet> {
                       Row(
                         children: [
                           Text(
-                            '每周循环',
+                            '每周重复',
                             style: AppTheme.footnote(p.textSecondary),
                           ),
                           const SizedBox(width: 6),
@@ -1256,9 +1009,13 @@ class _ManualMealPlanSheetState extends ConsumerState<_ManualMealPlanSheet> {
                   ),
                   const SizedBox(height: 12),
                   for (var i = 0; i < _meals.length; i++) ...[
-                    Card(
+                    DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: p.surfaceAlt,
+                        borderRadius: BorderRadius.circular(20),
+                      ),
                       child: Padding(
-                        padding: const EdgeInsets.all(14),
+                        padding: const EdgeInsets.all(12),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
@@ -1343,7 +1100,7 @@ class _ManualMealPlanSheetState extends ConsumerState<_ManualMealPlanSheet> {
                                     controller: _meals[i].gramsCtl,
                                     label: '克数',
                                     hint: '100',
-                                    unit: 'g',
+                                    unit: '克',
                                     textInputAction: TextInputAction.next,
                                   ),
                                 ),
@@ -1353,7 +1110,7 @@ class _ManualMealPlanSheetState extends ConsumerState<_ManualMealPlanSheet> {
                                     controller: _meals[i].kcalCtl,
                                     label: '热量（可选）',
                                     hint: '350',
-                                    unit: 'kcal',
+                                    unit: '千卡',
                                   ),
                                 ),
                               ],
@@ -1368,11 +1125,7 @@ class _ManualMealPlanSheetState extends ConsumerState<_ManualMealPlanSheet> {
                     onPressed: () {
                       setState(() {
                         _meals.add(
-                          _MealDraft(
-                            time: '12:00',
-                            name: '加餐',
-                            type: 'mixed',
-                          ),
+                          _MealDraft(time: '12:00', name: '加餐', type: 'mixed'),
                         );
                       });
                     },
@@ -1399,7 +1152,9 @@ class _ManualMealPlanSheetState extends ConsumerState<_ManualMealPlanSheet> {
 }
 
 /// 某宠物的全部计划。
-final dietPlansProvider =
-    StreamProvider.family<List<MealPlan>, String>((ref, petId) {
+final dietPlansProvider = StreamProvider.family<List<MealPlan>, String>((
+  ref,
+  petId,
+) {
   return ref.watch(dietRepoProvider).watchPlansByPet(petId);
 });

@@ -160,12 +160,12 @@ class _SocialFeedPageState extends ConsumerState<SocialFeedPage> {
     }
 
     return PageScaffold(
-      title: '动态圈',
+      title: '朋友动态',
       showBack: true,
       actions: [
         IconButton(
           tooltip: '互动通知',
-          icon: const Icon(PhosphorIconsDuotone.bell),
+          icon: const Icon(PhosphorIconsRegular.bell),
           onPressed: () => context.push('/social/interactions'),
         ),
         Stack(
@@ -173,7 +173,7 @@ class _SocialFeedPageState extends ConsumerState<SocialFeedPage> {
           children: [
             IconButton(
               tooltip: '好友',
-              icon: const Icon(PhosphorIconsDuotone.usersThree),
+              icon: const Icon(PhosphorIconsRegular.usersThree),
               onPressed: () async {
                 await context.push('/social/friends');
                 _loadPending();
@@ -186,7 +186,7 @@ class _SocialFeedPageState extends ConsumerState<SocialFeedPage> {
                 child: Container(
                   padding: const EdgeInsets.all(3.5),
                   decoration: BoxDecoration(
-                    color: p.danger,
+                    color: p.due,
                     shape: BoxShape.circle,
                   ),
                   constraints: const BoxConstraints(
@@ -197,8 +197,8 @@ class _SocialFeedPageState extends ConsumerState<SocialFeedPage> {
                     '$_pendingCount',
                     textAlign: TextAlign.center,
                     style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 9.5,
+                      color: AppTheme.ink,
+                      fontSize: 10,
                       fontWeight: FontWeight.w700,
                     ),
                   ),
@@ -220,8 +220,8 @@ class _SocialFeedPageState extends ConsumerState<SocialFeedPage> {
               expand: true,
               value: _tab,
               items: const [
-                (value: 0, label: '好友', icon: PhosphorIconsDuotone.usersThree),
-                (value: 1, label: '全网', icon: PhosphorIconsDuotone.globeHemisphereEast),
+                (value: 0, label: '好友', icon: null),
+                (value: 1, label: '所有人', icon: null),
               ],
               onChanged: (i) {
                 setState(() {
@@ -245,7 +245,7 @@ class _SocialFeedPageState extends ConsumerState<SocialFeedPage> {
         title: _isProfile ? '暂时看不了' : '暂时看不了动态',
         subtitle: _isProfile || !_errorNeedsLogin
             ? '$_error'
-            : '$_error\n手机号登录后即可使用社交功能',
+            : '$_error。用手机号登录后就能看',
         action: FilledButton(
           onPressed: _load,
           child: const Text('重试'),
@@ -267,8 +267,8 @@ class _SocialFeedPageState extends ConsumerState<SocialFeedPage> {
                       subtitle: _isProfile
                           ? null
                           : (_tab == 0
-                              ? '发一条「朋友」或「全网」可见的时刻\n或先加几个好友'
-                              : '发一条「全网公开」的时刻\n就会出现在这里'),
+                              ? '发一条好友可见的时刻，或者先加几个好友'
+                              : '所有人可见的时刻会出现在这里'),
                       action: !_isProfile && _tab == 0
                           ? OutlinedButton(
                               onPressed: () async {
@@ -515,9 +515,9 @@ class _MomentCardState extends ConsumerState<_MomentCard> {
         : '${created.month}/${created.day} ${created.hour.toString().padLeft(2, '0')}:${created.minute.toString().padLeft(2, '0')}';
 
     return Card(
-      margin: const EdgeInsets.only(bottom: 14),
+      margin: const EdgeInsets.only(bottom: 12),
       child: Padding(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -557,7 +557,7 @@ class _MomentCardState extends ConsumerState<_MomentCard> {
                         ),
                         if ('${widget.row['petName']}'.isNotEmpty)
                           Text(
-                            '与 ${widget.row['petName']}',
+                            '和 ${widget.row['petName']}',
                             style: AppTheme.captionSm(p.textTertiary),
                           ),
                       ],
@@ -569,7 +569,7 @@ class _MomentCardState extends ConsumerState<_MomentCard> {
                     visualDensity: VisualDensity.compact,
                     tooltip: '删除动态',
                     icon: Icon(
-                      PhosphorIconsDuotone.trash,
+                      PhosphorIconsRegular.trash,
                       size: 17,
                       color: p.textTertiary,
                     ),
@@ -605,30 +605,30 @@ class _MomentCardState extends ConsumerState<_MomentCard> {
               children: [
                 InkWell(
                   onTap: _toggleLike,
-                  borderRadius: BorderRadius.circular(14),
+                  borderRadius: BorderRadius.circular(22),
                   child: Container(
                     padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 5,
+                      horizontal: 16,
+                      vertical: 12,
                     ),
                     decoration: BoxDecoration(
-                      color: (_liked == true) ? p.dangerSoft : p.surfaceAlt,
-                      borderRadius: BorderRadius.circular(14),
+                      color: (_liked == true) ? p.accentSoft : p.surfaceAlt,
+                      borderRadius: BorderRadius.circular(22),
                     ),
                     child: Row(
                       children: [
                         Icon(
                           _liked == true
                               ? PhosphorIconsFill.heart
-                              : PhosphorIconsDuotone.heart,
+                              : PhosphorIconsRegular.heart,
                           size: 17,
-                          color: _liked == true ? p.danger : p.textSecondary,
+                          color: _liked == true ? p.accentText : p.textSecondary,
                         ),
                         const SizedBox(width: 4),
                         Text(
                           '$_likeCount',
                           style: AppTheme.footnote(
-                            _liked == true ? p.danger : p.textSecondary,
+                            _liked == true ? p.accentText : p.textSecondary,
                           ),
                         ),
                       ],
@@ -645,20 +645,20 @@ class _MomentCardState extends ConsumerState<_MomentCard> {
                       setState(() => _expanded = true);
                     }
                   },
-                  borderRadius: BorderRadius.circular(14),
+                  borderRadius: BorderRadius.circular(22),
                   child: Container(
                     padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 5,
+                      horizontal: 16,
+                      vertical: 12,
                     ),
                     decoration: BoxDecoration(
                       color: p.surfaceAlt,
-                      borderRadius: BorderRadius.circular(14),
+                      borderRadius: BorderRadius.circular(22),
                     ),
                     child: Row(
                       children: [
                         Icon(
-                          PhosphorIconsDuotone.chatsCircle,
+                          PhosphorIconsRegular.chatCircle,
                           size: 17,
                           color: p.textSecondary,
                         ),
@@ -673,17 +673,7 @@ class _MomentCardState extends ConsumerState<_MomentCard> {
                 ),
                 const Spacer(),
                 if ('${widget.row['visibility']}' == 'public')
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 3,
-                    ),
-                    decoration: BoxDecoration(
-                      color: p.goldSoft,
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: Text('全网', style: AppTheme.captionSm(p.goldText)),
-                  ),
+                  Text('所有人可见', style: AppTheme.captionSm(p.textSecondary)),
               ],
             ),
             if (_expanded) ...[
@@ -691,7 +681,7 @@ class _MomentCardState extends ConsumerState<_MomentCard> {
               Row(
                 children: [
                   Icon(
-                    PhosphorIconsDuotone.chatsCircle,
+                    PhosphorIconsRegular.chatCircle,
                     size: 14,
                     color: p.textSecondary,
                   ),
@@ -751,7 +741,7 @@ class _MomentCardState extends ConsumerState<_MomentCard> {
                 Padding(
                   padding: const EdgeInsets.symmetric(vertical: 8),
                   child: Text(
-                    '还没有评论，来抢沙发 🛋️',
+                    '还没有评论',
                     style: AppTheme.footnote(p.textTertiary),
                   ),
                 ),
@@ -792,7 +782,7 @@ class _MomentCardState extends ConsumerState<_MomentCard> {
   }
 }
 
-/// 昵称首字暖色釉彩头像：基于用户标识确定性着色，告别全员同款爪印。
+/// 昵称首字头像：按用户标识固定取色，方便认人。
 class _GlazedInitialAvatar extends StatelessWidget {
   const _GlazedInitialAvatar({
     required this.name,
@@ -830,10 +820,6 @@ class _GlazedInitialAvatar extends StatelessWidget {
       decoration: BoxDecoration(
         shape: BoxShape.circle,
         color: tint.withValues(alpha: 0.16),
-        border: Border.all(
-          color: tint.withValues(alpha: 0.30),
-          width: 0.9,
-        ),
       ),
       alignment: Alignment.center,
       child: initial.isEmpty
@@ -855,7 +841,7 @@ class _GlazedInitialAvatar extends StatelessWidget {
   }
 }
 
-/// 1 / 2 / 3 图自适应 Bento 拼图网格。
+/// 1 / 2 / 3 图自适应 拼图网格。
 class _AdaptiveFeedImages extends StatelessWidget {
   const _AdaptiveFeedImages({
     required this.images,
@@ -920,7 +906,7 @@ class _AdaptiveFeedImages extends StatelessWidget {
   Widget build(BuildContext context) {
     if (images.isEmpty) return const SizedBox.shrink();
     return ClipRRect(
-      borderRadius: BorderRadius.circular(14),
+      borderRadius: BorderRadius.circular(16),
       child: switch (images.length) {
         1 => SizedBox(
             height: 212,

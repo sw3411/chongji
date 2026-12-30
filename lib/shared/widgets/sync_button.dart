@@ -30,7 +30,7 @@ class SyncButton extends ConsumerWidget {
   }
 }
 
-/// 深色横幅上用的浅色版本（首页）。
+/// 项圈色带上用的版本。
 class SyncButtonLight extends ConsumerWidget {
   const SyncButtonLight({super.key, this.shadows = true});
 
@@ -62,7 +62,7 @@ class SyncButtonLight extends ConsumerWidget {
               height: 18,
               child: CircularProgressIndicator(
                 strokeWidth: 2,
-                color: Colors.white,
+                color: AppTheme.onFill,
               ),
             )
           : Stack(
@@ -70,7 +70,7 @@ class SyncButtonLight extends ConsumerWidget {
               children: [
                 Icon(
                   PhosphorIconsDuotone.arrowsClockwise,
-                  color: Colors.white,
+                  color: AppTheme.onFill,
                   shadows: shadows ? AppTheme.bannerShadow : null,
                 ),
                 if (dotColor != null)

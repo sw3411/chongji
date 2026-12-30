@@ -65,11 +65,18 @@ dependency_overrides:
 flutter:
   uses-material-design: true
   fonts:
-    - family: Manrope
+    # 霞鹜 975 圆体裁剪到常用字（OFL，见 ChongjiRound-OFL.txt）；没有的字回退系统字体。
+    - family: ChongjiRound
       fonts:
-        - asset: assets/fonts/manrope-400.ttf
+        - asset: assets/fonts/ChongjiRound-400.ttf
           weight: 400
-        - asset: assets/fonts/manrope-500.ttf
+        - asset: assets/fonts/ChongjiRound-500.ttf
           weight: 500
-        - asset: assets/fonts/manrope-700.ttf
+        - asset: assets/fonts/ChongjiRound-700.ttf
           weight: 700
+    - family: Fredoka
+      fonts:
+        - asset: assets/fonts/Fredoka-500.ttf
+          weight: 500
+        - asset: assets/fonts/Fredoka-600.ttf
+          weight: 600

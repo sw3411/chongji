@@ -1728,6 +1728,7 @@ class PhotoPickerStrip extends StatelessWidget {
     }
     final choice = await showModalBottomSheet<String>(
       context: context,
+      useRootNavigator: true, // 盖住底部导航栏
       builder: (sheetCtx) => SafeArea(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -1923,6 +1924,7 @@ class PetSwitcherChip extends StatelessWidget {
     HapticFeedback.selectionClick();
     showModalBottomSheet<void>(
       context: context,
+      useRootNavigator: true, // 盖住底部导航栏
       builder: (sheetCtx) {
         final p = sheetCtx.palette;
         return SafeArea(

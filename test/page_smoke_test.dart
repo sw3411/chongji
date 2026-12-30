@@ -473,6 +473,34 @@ void main() {
     await _dispose(tester, c);
   });
 
+  testWidgets('弹窗盖住底部导航栏', (tester) async {
+    final c = await _pumpApp(tester, dark: false);
+    void onTop() {
+      final sheet = tester.element(find.byType(BottomSheet));
+      expect(
+        Navigator.of(sheet),
+        same(Navigator.of(sheet, rootNavigator: true)),
+      );
+    }
+
+    await tester.tap(find.text('九月').first);
+    await _settle(tester);
+    onTop();
+    await _shot(tester, 'motion/sheet_pets');
+    await tester.tapAt(const Offset(200, 60));
+    await _settle(tester);
+    expect(find.byType(BottomSheet), findsNothing);
+
+    await tester.tap(find.text('饮食').last);
+    await _settle(tester);
+    await tester.tap(find.text('手动制定').last);
+    await _settle(tester);
+    onTop();
+    await _shot(tester, 'motion/sheet_plan');
+    expect(tester.takeException(), isNull);
+    await _dispose(tester, c);
+  });
+
   testWidgets('首页下拉：过线提示松手同步，推回去则取消', (tester) async {
     final c = await _pumpApp(tester, dark: false);
     final g = await tester.startGesture(const Offset(200, 260));

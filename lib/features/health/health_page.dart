@@ -840,6 +840,7 @@ class _DueRow extends ConsumerWidget {
     final nextText = cycle == null ? '' : '\n下次提醒：${next.month}月${next.day}日';
     final ok = await showModalBottomSheet<bool>(
       context: context,
+      useRootNavigator: true, // 盖住底部导航栏
       builder: (sheetCtx) {
         final p = sheetCtx.palette;
         return SafeArea(

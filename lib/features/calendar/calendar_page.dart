@@ -531,6 +531,7 @@ class _CalendarPageState extends ConsumerState<CalendarPage> {
         : '?date=${d.toIso8601String().substring(0, 10)}';
     await showModalBottomSheet<void>(
       context: context,
+      useRootNavigator: true, // 盖住底部导航栏
       builder: (sheetCtx) => Padding(
         padding: const EdgeInsets.fromLTRB(20, 8, 20, 28),
         child: Column(

@@ -748,6 +748,7 @@ class _ExpensesPageState extends ConsumerState<ExpensesPage> {
   Future<void> _openBudgetSheet(int? currentCents) async {
     await showModalBottomSheet<void>(
       context: context,
+      useRootNavigator: true, // 盖住底部导航栏
       isScrollControlled: true,
       builder: (_) => _BudgetEditorSheet(
         initialCents: currentCents,

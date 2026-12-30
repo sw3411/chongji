@@ -245,6 +245,7 @@ class _AiQuickAddPageState extends ConsumerState<AiQuickAddPage> {
     final d = item.draft;
     await showModalBottomSheet<void>(
       context: context,
+      useRootNavigator: true, // 盖住底部导航栏
       builder: (sheetCtx) {
         final p = sheetCtx.palette;
         return StatefulBuilder(

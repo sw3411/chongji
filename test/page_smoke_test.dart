@@ -14,6 +14,12 @@ import 'package:chongji/domain/models/meal_plan.dart';
 import 'package:chongji/domain/models/medication.dart';
 import 'package:chongji/domain/models/moment.dart';
 import 'package:chongji/domain/models/pet.dart';
+import 'package:chongji/features/health/weight_chart.dart';
+import 'package:chongji/features/home/home_hero.dart';
+import 'package:chongji/features/settings/backup_page.dart';
+import 'package:chongji/features/settings/cloud_account_page.dart';
+import 'package:chongji/features/settings/settings_page.dart';
+import 'package:chongji/features/timeline/moment_detail_page.dart';
 import 'package:drift/drift.dart' show driftRuntimeOptions;
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
@@ -441,6 +447,347 @@ void main() {
     await tester.tap(find.text('撤销'));
     await _settle(tester);
     expect(water(), 0);
+    await _dispose(tester, c);
+  });
+
+  testWidgets('没有宠物时也能进设置、登录和恢复备份', (tester) async {
+    final c = await _pumpApp(
+      tester,
+      dark: false,
+      withPet: false,
+      size: const Size(320, 568),
+      textScale: 1.3,
+    );
+    await _shot(tester, 'small/onboarding');
+    final skip = find.text('先逛逛，稍后再添加宠物');
+    await tester.ensureVisible(skip);
+    await _settle(tester);
+    await tester.tap(skip);
+    await _settle(tester);
+    await _shot(tester, 'small/home_empty');
+    Future<void> opens(Finder entry, Type page) async {
+      await tester.tap(entry);
+      await _settle(tester);
+      expect(find.byType(page), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      c.read(routerProvider).pop();
+      await _settle(tester);
+    }
+
+    await opens(find.byTooltip('设置'), SettingsPage);
+    await opens(find.text('登录账号'), CloudAccountPage);
+    await opens(find.text('恢复备份'), BackupPage);
+    await _dispose(tester, c);
+  });
+
+  testWidgets('喂食计划：错误时间不能保存，重新选择后可以', (tester) async {
+    final c = await _pumpApp(tester, dark: false);
+    Future<MealPlan> plan() async => (await tester.runAsync(
+          () => c.read(dietRepoProvider).getPlanFor('p1', DateTime.now()),
+        ))!;
+    final old = await plan();
+    await tester.runAsync(
+      () => c.read(dietRepoProvider).savePlan(
+            MealPlan(
+              id: '',
+              petId: 'p1',
+              date: old.date,
+              source: PlanSource.manual,
+              createdAt: DateTime.now(),
+              meals: [
+                PlanMeal(time: '8:00', name: '早餐'),
+                PlanMeal(time: '21:530', name: '晚餐'),
+              ],
+            ),
+          ),
+    );
+    await _settle(tester);
+    await tester.tap(find.text('饮食').last);
+    await _settle(tester);
+    await tester.tap(find.text('手动制定').last);
+    await _settle(tester);
+    expect(find.text('08:00'), findsWidgets);
+    await tester.tap(find.text('保存'));
+    await _settle(tester, 3);
+    expect(find.textContaining('第 2 餐的时间不对'), findsOneWidget);
+    await _shot(tester, 'motion/plan_bad_time');
+
+    await tester.tap(find.widgetWithText(TextField, '21:530'));
+    await _settle(tester);
+    await _shot(tester, 'motion/plan_time_picker');
+    await tester.tap(find.text('确定'));
+    await _settle(tester);
+    await tester.tap(find.text('保存'));
+    await _settle(tester);
+    expect((await plan()).meals.map((m) => m.time), ['08:00', '21:53']);
+    expect(tester.takeException(), isNull);
+    await _dispose(tester, c);
+  });
+
+  // ---------- 动效与手势 ----------
+
+  /// 走几帧但不等动画结束，用来看动画中途的样子。
+  Future<void> frames(WidgetTester tester, int n) async {
+    for (var i = 0; i < n; i++) {
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+  }
+
+  testWidgets('首页上滑：体重数字停进顶栏', (tester) async {
+    final c = await _pumpApp(tester, dark: false);
+    final number = find.byType(WeightNumber).last;
+    final y0 = tester.getCenter(number).dy;
+    await tester.drag(find.text('今日照护'), const Offset(0, -160));
+    await _settle(tester, 3);
+    await _shot(tester, 'motion/home_scroll_mid');
+    expect(tester.getCenter(number).dy, lessThan(y0 - 100));
+    await tester.drag(find.text('今日照护'), const Offset(0, -420));
+    await _settle(tester);
+    await _shot(tester, 'motion/home_scrolled');
+    // 状态栏 36 + 顶栏 54 的中线。
+    expect(tester.getCenter(number).dy, closeTo(36 + 27, 4));
+    expect(tester.takeException(), isNull);
+    await _dispose(tester, c);
+  });
+
+  testWidgets('弹窗盖住底部导航栏', (tester) async {
+    final c = await _pumpApp(tester, dark: false);
+    void onTop() {
+      final sheet = tester.element(find.byType(BottomSheet));
+      expect(
+        Navigator.of(sheet),
+        same(Navigator.of(sheet, rootNavigator: true)),
+      );
+    }
+
+    await tester.tap(find.text('九月').first);
+    await _settle(tester);
+    onTop();
+    await _shot(tester, 'motion/sheet_pets');
+    await tester.tapAt(const Offset(200, 60));
+    await _settle(tester);
+    expect(find.byType(BottomSheet), findsNothing);
+
+    await tester.tap(find.text('饮食').last);
+    await _settle(tester);
+    await tester.tap(find.text('手动制定').last);
+    await _settle(tester);
+    onTop();
+    await _shot(tester, 'motion/sheet_plan');
+    expect(tester.takeException(), isNull);
+    await _dispose(tester, c);
+  });
+
+  testWidgets('首页下拉：过线提示松手同步，推回去则取消', (tester) async {
+    final c = await _pumpApp(tester, dark: false);
+    final g = await tester.startGesture(const Offset(200, 260));
+    for (var i = 0; i < 30; i++) {
+      await g.moveBy(const Offset(0, 10));
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    expect(find.text('松手同步'), findsOneWidget);
+    await _shot(tester, 'motion/home_pull');
+    for (var i = 0; i < 30; i++) {
+      await g.moveBy(const Offset(0, -10));
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    await g.up();
+    await _settle(tester);
+    expect(find.byType(SnackBar), findsNothing);
+    expect(tester.takeException(), isNull);
+    await _dispose(tester, c);
+  });
+
+  testWidgets('记一笔：长成面板、拖刻度记体重、保存', (tester) async {
+    final c = await _pumpApp(tester, dark: false);
+    await tester.tap(find.bySemanticsLabel('记一笔').first);
+    await frames(tester, 6);
+    await _shot(tester, 'motion/sheet_mid');
+    await _settle(tester);
+    await tester.tap(find.text('记体重'));
+    await _settle(tester);
+    await _shot(tester, 'motion/sheet_weight');
+    // 每次只移 3px（不足一格）也要能累计，不能丢位移。
+    final ruler = find.text('保存体重');
+    final at = tester.getCenter(ruler) - const Offset(0, 90);
+    final g = await tester.startGesture(at);
+    for (var i = 0; i < 24; i++) {
+      await g.moveBy(const Offset(-3, 0));
+      await tester.pump(const Duration(milliseconds: 40));
+    }
+    await tester.pump(const Duration(milliseconds: 200));
+    await g.up();
+    await _settle(tester);
+    await _shot(tester, 'motion/sheet_dragged');
+    await tester.tap(ruler);
+    await _settle(tester);
+    final records = (await tester.runAsync(
+      () => c.read(healthRepoProvider).getByPet('p1'),
+    ))!;
+    final latest = records
+        .where((r) => r.type == HealthRecordType.weight)
+        .reduce((a, b) => a.createdAt.isAfter(b.createdAt) ? a : b);
+    expect(latest.value, closeTo(5.75, 0.16));
+    expect(find.text('保存体重'), findsNothing);
+    expect(tester.takeException(), isNull);
+    await _dispose(tester, c);
+  });
+
+  testWidgets('记一笔面板可以下拉关闭', (tester) async {
+    final c = await _pumpApp(tester, dark: false);
+    await tester.tap(find.bySemanticsLabel('记一笔').first);
+    await _settle(tester);
+    final g = await tester.startGesture(tester.getCenter(find.text('记体重')));
+    for (var i = 0; i < 20; i++) {
+      await g.moveBy(const Offset(0, 10));
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    await _shot(tester, 'motion/sheet_drag');
+    await g.up();
+    await _settle(tester);
+    expect(find.text('记体重'), findsNothing);
+    expect(tester.takeException(), isNull);
+    await _dispose(tester, c);
+  });
+
+  testWidgets('底部导航可以按住拖着切页', (tester) async {
+    final c = await _pumpApp(tester, dark: false);
+    final g = await tester.startGesture(tester.getCenter(find.text('首页')));
+    final dx =
+        tester.getCenter(find.text('时刻')).dx - tester.getCenter(find.text('首页')).dx;
+    for (var i = 0; i < 20; i++) {
+      await g.moveBy(Offset((dx + 20) / 20, 0));
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    await _shot(tester, 'motion/nav_drag');
+    await g.up();
+    await _settle(tester);
+    expect(find.byTooltip('搜索时刻'), findsOneWidget);
+    await tester.tap(find.text('健康'));
+    await frames(tester, 6);
+    await _shot(tester, 'motion/tab_mid');
+    await _settle(tester);
+    expect(find.text('体重走势'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await _dispose(tester, c);
+  });
+
+  testWidgets('时刻：照片放大进详情，下拉放回；换排布', (tester) async {
+    final c = await _pumpApp(tester, dark: false);
+    c.read(routerProvider).go('/timeline');
+    await _settle(tester);
+    await tester.tapAt(const Offset(200, 420));
+    await tester.pump();
+    await frames(tester, 9);
+    await _shot(tester, 'motion/moment_open_mid');
+    await _settle(tester);
+    expect(find.byTooltip('编辑这条时刻'), findsOneWidget);
+    await _shot(tester, 'motion/moment_open');
+    final g = await tester.startGesture(const Offset(200, 260));
+    for (var i = 0; i < 18; i++) {
+      await g.moveBy(const Offset(2, 10));
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    await _shot(tester, 'motion/moment_drag');
+    await g.up();
+    await tester.pump();
+    await frames(tester, 8);
+    await _shot(tester, 'motion/moment_close_mid');
+    await _settle(tester);
+    expect(find.byTooltip('编辑这条时刻'), findsNothing);
+    await tester.tap(find.byTooltip('切换双列画廊'));
+    await tester.pump();
+    await frames(tester, 7);
+    await _shot(tester, 'motion/columns_mid');
+    await _settle(tester);
+    await _shot(tester, 'motion/columns');
+    expect(tester.takeException(), isNull);
+    await _dispose(tester, c);
+  });
+
+  testWidgets('详情页往上推照片看下一条', (tester) async {
+    final c = await _pumpApp(tester, dark: false);
+    c.read(routerProvider).push('/moment/m0/detail');
+    await _settle(tester);
+    String title() => tester
+        .widget<Text>(
+          find
+              .descendant(
+                of: find.byType(MomentDetailPage),
+                matching: find.byWidgetPredicate(
+                  (w) => w is Text && w.style?.fontSize == 24,
+                ),
+              )
+              .first,
+        )
+        .data!;
+    final before = title();
+    await tester.dragFrom(const Offset(200, 330), const Offset(0, -160));
+    await _settle(tester);
+    expect(title(), isNot(before));
+    expect(tester.takeException(), isNull);
+    await _dispose(tester, c);
+  });
+
+  testWidgets('体重曲线：划动读到真实记录', (tester) async {
+    final c = await _pumpApp(tester, dark: false);
+    c.read(routerProvider).go('/health');
+    await _settle(tester);
+    final chart = tester.getRect(find.byType(WeightChart));
+    final g = await tester.startGesture(chart.center);
+    await g.moveBy(const Offset(-40, 0));
+    await g.moveBy(const Offset(-10, 0));
+    await _settle(tester);
+    await _shot(tester, 'motion/chart_scrub');
+    await g.up();
+    await tester.tap(find.text('1年'));
+    await _settle(tester);
+    expect(tester.takeException(), isNull);
+    await _dispose(tester, c);
+  });
+
+  testWidgets('换宠物：新照片从头像处铺开', (tester) async {
+    final c = await _pumpApp(tester, dark: false);
+    c.read(currentPetIdProvider.notifier).select('p2');
+    await tester.pump();
+    await frames(tester, 14);
+    await _shot(tester, 'motion/pet_mid');
+    await _settle(tester);
+    await _shot(tester, 'motion/pet_after');
+    expect(tester.takeException(), isNull);
+    await _dispose(tester, c);
+  });
+
+  testWidgets('打卡：进度环跟着走，减少动态效果时也能用', (tester) async {
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(disableAnimations: true);
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    final c = await _pumpApp(tester, dark: false, size: const Size(393, 1600));
+    await tester.tap(find.text('早餐·干粮'));
+    await _settle(tester);
+    expect(
+      c.read(dailyCareProvider.notifier).ofPet('p1').checkedMeals,
+      contains(0),
+    );
+    await _shot(tester, 'motion/care_checked');
+    await tester.tap(find.bySemanticsLabel('记一笔').first);
+    await _settle(tester);
+    expect(find.text('记体重'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await _dispose(tester, c);
+  });
+
+  testWidgets('好友与动态圈没有入口，家庭同步仍在', (tester) async {
+    final c = await _pumpApp(tester, dark: false);
+    final router = c.read(routerProvider);
+    router.go('/timeline');
+    await _settle(tester);
+    expect(find.text('动态圈'), findsNothing);
+    router.push('/moment/new');
+    await _settle(tester);
+    expect(find.text('朋友', skipOffstage: false), findsNothing);
+    expect(find.text('全网公开', skipOffstage: false), findsNothing);
+    expect(find.text('家庭', skipOffstage: false), findsWidgets);
     await _dispose(tester, c);
   });
 }

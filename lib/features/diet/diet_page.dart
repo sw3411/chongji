@@ -252,6 +252,7 @@ class _DietPageState extends ConsumerState<DietPage> {
   ) async {
     await showModalBottomSheet<void>(
       context: context,
+      useRootNavigator: true, // 盖住底部导航栏
       isScrollControlled: true,
       builder: (_) => _ManualMealPlanSheet(
         pet: pet,
@@ -266,6 +267,7 @@ class _DietPageState extends ConsumerState<DietPage> {
     if (!mounted) return;
     final mode = await showModalBottomSheet<String>(
       context: context,
+      useRootNavigator: true, // 盖住底部导航栏
       builder: (sheetCtx) {
         final p = sheetCtx.palette;
         return SafeArea(
@@ -428,6 +430,7 @@ class _DietPageState extends ConsumerState<DietPage> {
   void _showPlanSheet(BuildContext context, MealPlan plan) {
     showModalBottomSheet<void>(
       context: context,
+      useRootNavigator: true, // 盖住底部导航栏
       isScrollControlled: true,
       builder: (context) => DraggableScrollableSheet(
         expand: false,
@@ -591,14 +594,12 @@ class _NutritionOverviewCard extends StatelessWidget {
                 ],
               ),
               const SizedBox(height: 8),
-              ClipRRect(
-                borderRadius: BorderRadius.circular(4),
-                child: LinearProgressIndicator(
-                  value: progress,
-                  minHeight: 7,
-                  backgroundColor: p.surfaceAlt,
-                  color: progress >= 1.0 ? p.success : p.info,
-                ),
+              LiquidBar(
+                value: progress,
+                background: p.surfaceAlt,
+                colors: progress >= 1.0
+                    ? [p.success.withValues(alpha: 0.7), p.success]
+                    : [p.info.withValues(alpha: 0.6), p.info],
               ),
             ] else ...[
               const SizedBox(height: 6),
@@ -698,6 +699,7 @@ class _PlanCard extends StatelessWidget {
         borderRadius: BorderRadius.circular(AppTheme.cardRadius),
         onTap: () => showModalBottomSheet<void>(
           context: context,
+          useRootNavigator: true, // 盖住底部导航栏
           isScrollControlled: true,
           builder: (context) => DraggableScrollableSheet(
             expand: false,
@@ -1000,7 +1002,7 @@ class _MealDraft {
     required this.type,
     String grams = '',
     String kcal = '',
-  })  : timeCtl = TextEditingController(text: time),
+  })  : timeCtl = TextEditingController(text: _tidyTime(time) ?? time),
         nameCtl = TextEditingController(text: name),
         gramsCtl = TextEditingController(text: grams),
         kcalCtl = TextEditingController(text: kcal);
@@ -1010,6 +1012,19 @@ class _MealDraft {
   final TextEditingController gramsCtl;
   final TextEditingController kcalCtl;
   String type;
+
+  /// 统一成 "08:00"；旧版本手填出来的错误格式（如 "21:530"）返回 null。
+  static String? _tidyTime(String raw) {
+    final m = RegExp(r'^(\d{1,2})[:：](\d{2})$').firstMatch(raw.trim());
+    if (m == null) return null;
+    final h = int.parse(m[1]!), min = int.parse(m[2]!);
+    return h > 23 || min > 59 ? null : formatTime(h, min);
+  }
+
+  static String formatTime(int hour, int minute) =>
+      '${hour.toString().padLeft(2, '0')}:${minute.toString().padLeft(2, '0')}';
+
+  bool get timeValid => _tidyTime(timeCtl.text) != null;
 
   void dispose() {
     timeCtl.dispose();
@@ -1083,8 +1098,33 @@ class _ManualMealPlanSheetState extends ConsumerState<_ManualMealPlanSheet> {
     super.dispose();
   }
 
+  Future<void> _pickTime(_MealDraft meal) async {
+    final minutes =
+        PlanMeal(time: meal.timeCtl.text, name: '').minuteOfDay ?? 8 * 60;
+    final picked = await showTimePicker(
+      context: context,
+      initialTime: TimeOfDay(hour: minutes ~/ 60, minute: minutes % 60),
+      builder: (context, child) => MediaQuery(
+        data: MediaQuery.of(context).copyWith(alwaysUse24HourFormat: true),
+        child: child!,
+      ),
+    );
+    if (picked == null || !mounted) return;
+    setState(
+      () => meal.timeCtl.text =
+          _MealDraft.formatTime(picked.hour, picked.minute),
+    );
+  }
+
   Future<void> _save() async {
     if (_saving) return;
+    for (var i = 0; i < _meals.length; i++) {
+      final m = _meals[i];
+      if (m.nameCtl.text.trim().isNotEmpty && !m.timeValid) {
+        showAutoToast(context, '第 ${i + 1} 餐的时间不对，点一下重新选');
+        return;
+      }
+    }
     final parsedMeals = <PlanMeal>[];
     double totalKcal = 0;
     for (final m in _meals) {
@@ -1095,7 +1135,7 @@ class _ManualMealPlanSheetState extends ConsumerState<_ManualMealPlanSheet> {
       if (kcal != null) totalKcal += kcal;
       parsedMeals.add(
         PlanMeal(
-          time: m.timeCtl.text.trim().isEmpty ? '08:00' : m.timeCtl.text.trim(),
+          time: m.timeCtl.text.trim(),
           name: name,
           type: m.type,
           grams: grams,
@@ -1259,9 +1299,15 @@ class _ManualMealPlanSheetState extends ConsumerState<_ManualMealPlanSheet> {
                                   width: 96,
                                   child: TextField(
                                     controller: _meals[i].timeCtl,
-                                    decoration: const InputDecoration(
+                                    readOnly: true,
+                                    showCursor: false,
+                                    enableInteractiveSelection: false,
+                                    onTap: () => _pickTime(_meals[i]),
+                                    decoration: InputDecoration(
                                       labelText: '时间',
-                                      hintText: '08:00',
+                                      errorText: _meals[i].timeValid
+                                          ? null
+                                          : '请重选',
                                     ),
                                   ),
                                 ),

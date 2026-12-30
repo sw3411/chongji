@@ -166,6 +166,7 @@ class _MedicationSectionState extends ConsumerState<MedicationSection> {
   ) async {
     await showModalBottomSheet<void>(
       context: context,
+      useRootNavigator: true, // 盖住底部导航栏
       isScrollControlled: true,
       builder: (_) => _MedicationFormSheet(pet: pet, existing: existing),
     );

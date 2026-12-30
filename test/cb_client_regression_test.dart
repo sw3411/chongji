@@ -457,24 +457,19 @@ void main() {
           return http.Response(
             '',
             204,
-            headers: {
-              if (contentRange != null) 'content-range': contentRange,
-            },
+            headers: {if (contentRange != null) 'content-range': contentRange},
           );
         }),
       );
       await client.signInAnonymously();
-      return client.pgUpdateWhere(
-        'families',
-        'code=eq.CJ-1&version=eq.3',
-        {'version': 4},
-      );
+      return client.pgUpdateWhere('families', 'code=eq.CJ-1&version=eq.3', {
+        'version': 4,
+      });
     }
 
     test('解析 Content-Range 得到受影响行数', () async {
       expect(await updateWith('*/1'), 1);
-      expect(await updateWith('*/0'), 0,
-          reason: '0 行说明版本条件没命中（被别的设备先写了）');
+      expect(await updateWith('*/0'), 0, reason: '0 行说明版本条件没命中（被别的设备先写了）');
     });
 
     test('服务端没给 Content-Range 时返回 -1（未知）', () async {
@@ -510,17 +505,15 @@ void main() {
 
   group('环境隔离 402 ENV_ISOLATED（回归：被判成「登录已过期」）', () {
     http.Response isolatedResp() => http.Response(
-          jsonEncode({
-            'code': 'ENV_ISOLATED',
-            'message': 'Environment chongji-xxx is isolated.',
-          }),
-          402,
-        );
+      jsonEncode({
+        'code': 'ENV_ISOLATED',
+        'message': 'Environment chongji-xxx is isolated.',
+      }),
+      402,
+    );
 
     test('匿名登录撞隔离 → env_isolated 中文可执行文案', () async {
-      final client = CbClient(
-        inner: MockClient((req) async => isolatedResp()),
-      );
+      final client = CbClient(inner: MockClient((req) async => isolatedResp()));
       try {
         await client.signInAnonymously();
         fail('应抛出');
@@ -598,138 +591,144 @@ void main() {
       CloudBaseConfig.debugSetCustomEnvId(null);
     });
 
-    test('404 INVALID_ENV 识别为 env_invalid（serviceUnavailable）且支持动态切换环境 ID', () async {
-      // 显式固定一个已销毁的旧环境，避免依赖 defaultEnvId 的取值。
-      CloudBaseConfig.debugSetCustomEnvId('chongji-d7gfdrarq2e6f3220');
-      final requestedHosts = <String>[];
-      final client = CbClient(
-        inner: MockClient((req) async {
-          requestedHosts.add(req.url.host);
-          if (req.url.host.startsWith('chongji-d7gfdrarq2e6f3220.')) {
+    test(
+      '404 INVALID_ENV 识别为 env_invalid（serviceUnavailable）且支持动态切换环境 ID',
+      () async {
+        // 显式固定一个已销毁的旧环境，避免依赖 defaultEnvId 的取值。
+        CloudBaseConfig.debugSetCustomEnvId('chongji-d7gfdrarq2e6f3220');
+        final requestedHosts = <String>[];
+        final client = CbClient(
+          inner: MockClient((req) async {
+            requestedHosts.add(req.url.host);
+            if (req.url.host.startsWith('chongji-d7gfdrarq2e6f3220.')) {
+              return http.Response(
+                jsonEncode({'code': 'INVALID_ENV', 'message': 'Env invalid.'}),
+                404,
+              );
+            }
             return http.Response(
               jsonEncode({
-                'code': 'INVALID_ENV',
-                'message': 'Env invalid.',
-              }),
-              404,
-            );
-          }
-          return http.Response(
-            jsonEncode({
-              'verification_id': 'vid-new-env',
-              'expires_in': 600,
-              'is_user': false,
-            }),
-            200,
-          );
-        }),
-      );
-
-      try {
-        await client.sendSmsCode('13800138000');
-        fail('旧失效环境应抛出 env_invalid');
-      } on CbException catch (e) {
-        expect(e.code, CbClient.envInvalidCode);
-        expect(e.envInvalid, isTrue);
-        expect(e.serviceUnavailable, isTrue);
-        expect(e.message, contains('环境'));
-      }
-
-      // 支持粘贴完整网关 URL 或裸 envId 切换新环境。
-      await client.switchEnvId(
-        'https://chongji-fresh2027.api.tcloudbasegateway.com/auth/v1',
-      );
-      expect(CloudBaseConfig.envId, 'chongji-fresh2027');
-      final vid = await client.sendSmsCode('+8613800138000');
-      expect(vid, 'vid-new-env');
-      expect(
-        requestedHosts.last,
-        'chongji-fresh2027.api.tcloudbasegateway.com',
-      );
-    });
-
-    test('is_user=false 新手机号直达 /auth/v1/signup（避免先撞 signin 消耗单次 verification_token）', () async {
-      final paths = <String>[];
-      Map<String, dynamic>? signupBody;
-      final client = CbClient(
-        inner: MockClient((req) async {
-          paths.add(req.url.path);
-          if (req.url.path == '/auth/v1/verification') {
-            return http.Response(
-              jsonEncode({
-                'verification_id': 'vid-new-1',
+                'verification_id': 'vid-new-env',
                 'expires_in': 600,
                 'is_user': false,
               }),
               200,
             );
-          }
-          if (req.url.path == '/auth/v1/verification/verify') {
-            return http.Response(
-              jsonEncode({'verification_token': 'vt-once'}),
-              200,
-            );
-          }
-          if (req.url.path == '/auth/v1/signup') {
-            signupBody = jsonDecode(req.body) as Map<String, dynamic>;
-            // 返回无顶层 sub 的 JWT access_token，顺带验证 JWT sub 兜底解码。
-            final jwtPayload = base64Url
-                .encode(utf8.encode(jsonEncode({'sub': 'jwt-user-88'})))
-                .replaceAll('=', '');
-            return http.Response(
-              jsonEncode({
-                'access_token': 'eyJhbGciOiJIUzI1NiJ9.$jwtPayload.sig',
-                'refresh_token': 'rt-88',
-                'expires_in': 7200,
-              }),
-              200,
-            );
-          }
-          fail('未注册用户不应先请求 ${req.url.path}');
-        }),
-      );
+          }),
+        );
 
-      final vid = await client.sendSmsCode('+86139-1234-5678');
-      await client.signInWithPhoneCode(vid, ' 654321 ', '0086 139 1234 5678');
-      expect(paths, [
-        '/auth/v1/verification',
-        '/auth/v1/verification/verify',
-        '/auth/v1/signup',
-      ]);
-      expect(signupBody?['phone_number'], '+86 13912345678');
-      expect(signupBody?['verification_token'], 'vt-once');
-      expect(client.sub, 'jwt-user-88');
-    });
+        try {
+          await client.sendSmsCode('13800138000');
+          fail('旧失效环境应抛出 env_invalid');
+        } on CbException catch (e) {
+          expect(e.code, CbClient.envInvalidCode);
+          expect(e.envInvalid, isTrue);
+          expect(e.serviceUnavailable, isTrue);
+          expect(e.message, contains('环境'));
+        }
 
-    test('Auth v1 OAuth2 错误结构（error/error_code/error_description）与 401 不误判登录过期', () async {
-      var sessionExpiredCalled = false;
-      final client = CbClient(
-        inner: MockClient((req) async {
-          if (req.url.path == '/auth/v1/verification/verify') {
-            // 认证接口返回 401 + OAuth2 error 结构：不应误报「登录已过期」
-            return http.Response(
-              jsonEncode({
-                'error': 'invalid_code',
-                'error_code': 4001,
-                'error_description': 'verification code does not match',
-              }),
-              401,
-            );
-          }
-          return http.Response('{}', 200);
-        }),
-      )..onSessionExpired = () => sessionExpiredCalled = true;
+        // 支持粘贴完整网关 URL 或裸 envId 切换新环境。
+        await client.switchEnvId(
+          'https://chongji-fresh2027.api.tcloudbasegateway.com/auth/v1',
+        );
+        expect(CloudBaseConfig.envId, 'chongji-fresh2027');
+        final vid = await client.sendSmsCode('+8613800138000');
+        expect(vid, 'vid-new-env');
+        expect(
+          requestedHosts.last,
+          'chongji-fresh2027.api.tcloudbasegateway.com',
+        );
+      },
+    );
 
-      try {
-        await client.signInWithPhoneCode('vid-keep', '111111', '13800138000');
-        fail('应抛出验证码错误');
-      } on CbException catch (e) {
-        expect(sessionExpiredCalled, isFalse);
-        expect(e.message, contains('验证码不正确'));
-        // 输错数字不应标为 verification_stale，以便用户保留原 vid 直接重输
-        expect(e.code, isNot('verification_stale'));
-      }
-    });
+    test(
+      'is_user=false 新手机号直达 /auth/v1/signup（避免先撞 signin 消耗单次 verification_token）',
+      () async {
+        final paths = <String>[];
+        Map<String, dynamic>? signupBody;
+        final client = CbClient(
+          inner: MockClient((req) async {
+            paths.add(req.url.path);
+            if (req.url.path == '/auth/v1/verification') {
+              return http.Response(
+                jsonEncode({
+                  'verification_id': 'vid-new-1',
+                  'expires_in': 600,
+                  'is_user': false,
+                }),
+                200,
+              );
+            }
+            if (req.url.path == '/auth/v1/verification/verify') {
+              return http.Response(
+                jsonEncode({'verification_token': 'vt-once'}),
+                200,
+              );
+            }
+            if (req.url.path == '/auth/v1/signup') {
+              signupBody = jsonDecode(req.body) as Map<String, dynamic>;
+              // 返回无顶层 sub 的 JWT access_token，顺带验证 JWT sub 兜底解码。
+              final jwtPayload = base64Url
+                  .encode(utf8.encode(jsonEncode({'sub': 'jwt-user-88'})))
+                  .replaceAll('=', '');
+              return http.Response(
+                jsonEncode({
+                  'access_token': 'eyJhbGciOiJIUzI1NiJ9.$jwtPayload.sig',
+                  'refresh_token': 'rt-88',
+                  'expires_in': 7200,
+                }),
+                200,
+              );
+            }
+            fail('未注册用户不应先请求 ${req.url.path}');
+          }),
+        );
+
+        final vid = await client.sendSmsCode('+86139-1234-5678');
+        await client.signInWithPhoneCode(vid, ' 654321 ', '0086 139 1234 5678');
+        expect(paths, [
+          '/auth/v1/verification',
+          '/auth/v1/verification/verify',
+          '/auth/v1/signup',
+        ]);
+        expect(signupBody?['phone_number'], '+86 13912345678');
+        expect(signupBody?['verification_token'], 'vt-once');
+        expect(client.sub, 'jwt-user-88');
+      },
+    );
+
+    test(
+      'Auth v1 OAuth2 错误结构（error/error_code/error_description）与 401 不误判登录过期',
+      () async {
+        var sessionExpiredCalled = false;
+        final client = CbClient(
+          inner: MockClient((req) async {
+            if (req.url.path == '/auth/v1/verification/verify') {
+              // 认证接口返回 401 + OAuth2 error 结构：不应误报「登录已过期」
+              return http.Response(
+                jsonEncode({
+                  'error': 'invalid_code',
+                  'error_code': 4001,
+                  'error_description': 'verification code does not match',
+                }),
+                401,
+              );
+            }
+            return http.Response('{}', 200);
+          }),
+        )..onSessionExpired = () => sessionExpiredCalled = true;
+
+        try {
+          await client.signInWithPhoneCode('vid-keep', '111111', '13800138000');
+          fail('应抛出验证码错误');
+        } on CbException catch (e) {
+          expect(sessionExpiredCalled, isFalse);
+          expect(e.message, contains('验证码不正确'));
+          // 输错数字不应标为 verification_stale，以便用户保留原 vid 直接重输
+          expect(e.code, isNot('verification_stale'));
+        }
+      },
+    );
 
     test('匿名账号绑定新手机号时携带 anonymous_token 完成转正', () async {
       Map<String, dynamic>? signupBody;
@@ -790,71 +789,345 @@ void main() {
       expect(client.sub, 'anon-sub-1');
     });
 
-    test('短信风控 captcha_required（OAuth2 error=captcha_required）拉取并透传 x-captcha-token', () async {
-      String? sentCaptchaHeader;
-      final client = CbClient(
-        inner: MockClient((req) async {
-          if (req.url.path == '/auth/v1/verification') {
-            sentCaptchaHeader = req.headers['x-captcha-token'];
-            if (sentCaptchaHeader == null) {
+    test(
+      '短信风控 captcha_required（OAuth2 error=captcha_required）拉取并透传 x-captcha-token',
+      () async {
+        String? sentCaptchaHeader;
+        final client = CbClient(
+          inner: MockClient((req) async {
+            if (req.url.path == '/auth/v1/verification') {
+              sentCaptchaHeader = req.headers['x-captcha-token'];
+              if (sentCaptchaHeader == null) {
+                return http.Response(
+                  jsonEncode({
+                    'error': 'captcha_required',
+                    'error_code': 4028,
+                    'error_description':
+                        'Need to complete image verification code verification',
+                  }),
+                  400,
+                );
+              }
               return http.Response(
                 jsonEncode({
-                  'error': 'captcha_required',
-                  'error_code': 4028,
-                  'error_description':
-                      'Need to complete image verification code verification',
+                  'verification_id': 'vid-after-cap',
+                  'expires_in': 600,
                 }),
-                400,
+                200,
               );
             }
-            return http.Response(
-              jsonEncode({'verification_id': 'vid-after-cap', 'expires_in': 600}),
-              200,
-            );
-          }
-          if (req.url.path == '/auth/v1/captcha/data') {
-            return http.Response(
-              jsonEncode({
-                'data': 'data:image/gif;base64,R0lGODlhAQABAAAAACw=',
-                'type': 'image',
-                'token': 'cap-tok-1',
-                'expires_in': 300,
-              }),
-              200,
-            );
-          }
-          if (req.url.path == '/auth/v1/captcha/data/verify') {
-            final b = jsonDecode(req.body) as Map<String, dynamic>;
-            expect(b['token'], 'cap-tok-1');
-            expect(b['key'], 'AB12');
-            return http.Response(
-              jsonEncode({'captcha_token': 'verified-cap-99', 'expires_in': 300}),
-              200,
-            );
+            if (req.url.path == '/auth/v1/captcha/data') {
+              return http.Response(
+                jsonEncode({
+                  'data': 'data:image/gif;base64,R0lGODlhAQABAAAAACw=',
+                  'type': 'image',
+                  'token': 'cap-tok-1',
+                  'expires_in': 300,
+                }),
+                200,
+              );
+            }
+            if (req.url.path == '/auth/v1/captcha/data/verify') {
+              final b = jsonDecode(req.body) as Map<String, dynamic>;
+              expect(b['token'], 'cap-tok-1');
+              expect(b['key'], 'AB12');
+              return http.Response(
+                jsonEncode({
+                  'captcha_token': 'verified-cap-99',
+                  'expires_in': 300,
+                }),
+                200,
+              );
+            }
+            return http.Response('{}', 200);
+          }),
+        );
+
+        try {
+          await client.sendSmsCode('13800138000');
+          fail('首次无图形验证码应抛 captcha_required');
+        } on CbException catch (e) {
+          expect(e.captchaRequired, isTrue);
+        }
+
+        final cap = await client.fetchImageCaptcha();
+        expect(cap.token, 'cap-tok-1');
+        final verified = await client.verifyImageCaptcha(
+          token: cap.token,
+          key: ' AB12 ',
+        );
+        final vid = await client.sendSmsCode(
+          '13800138000',
+          captchaToken: verified,
+        );
+        expect(vid, 'vid-after-cap');
+        expect(sentCaptchaHeader, 'verified-cap-99');
+      },
+    );
+  });
+
+  group('邮箱验证码 / 用户名密码登录（短信通道下线后的替代方案）', () {
+    http.Response tokenResp(String sub) => http.Response(
+      jsonEncode({
+        'access_token': 'at-$sub',
+        'refresh_token': 'rt-$sub',
+        'expires_in': 7200,
+        'sub': sub,
+      }),
+      200,
+    );
+
+    test('normalizeEmail / normalizeUsername / checkNewPassword 规则', () {
+      expect(CbClient.normalizeEmail('  Name.Tag@QQ.com '), 'name.tag@qq.com');
+      for (final bad in ['', 'a@b', 'no-at.com', 'a@@b.com', 'a@b.c']) {
+        expect(
+          () => CbClient.normalizeEmail(bad),
+          throwsA(
+            isA<CbException>().having((e) => e.code, 'code', 'invalid_email'),
+          ),
+          reason: bad,
+        );
+      }
+      expect(CbClient.normalizeUsername(' Mao_Dou-1 '), 'mao_dou-1');
+      for (final bad in ['abc', '1abcdef', '_abcdef', 'abc def!', 'a' * 26]) {
+        expect(
+          () => CbClient.normalizeUsername(bad),
+          throwsA(
+            isA<CbException>().having(
+              (e) => e.code,
+              'code',
+              'invalid_username',
+            ),
+          ),
+          reason: bad,
+        );
+      }
+      expect(CbClient.checkNewPassword('abc12345'), isNull);
+      expect(CbClient.checkNewPassword('abc1234'), isNotNull); // 7 位
+      expect(CbClient.checkNewPassword('abcdefgh'), isNotNull); // 无数字
+      expect(CbClient.checkNewPassword('12345678'), isNotNull); // 无字母
+    });
+
+    test(
+      '邮箱发码走 /auth/v1/verification（email 字段、无 Authorization），新用户直达 signup',
+      () async {
+        final paths = <String>[];
+        Map<String, dynamic>? sendBody;
+        Map<String, dynamic>? signupBody;
+        final client = CbClient(
+          inner: MockClient((req) async {
+            paths.add(req.url.path);
+            expect(req.headers.containsKey('authorization'), isFalse);
+            switch (req.url.path) {
+              case '/auth/v1/verification':
+                sendBody = jsonDecode(req.body) as Map<String, dynamic>;
+                return http.Response(
+                  jsonEncode({'verification_id': 'vid-mail', 'is_user': false}),
+                  200,
+                );
+              case '/auth/v1/verification/verify':
+                return http.Response(
+                  jsonEncode({'verification_token': 'vt-mail'}),
+                  200,
+                );
+              case '/auth/v1/signup':
+                signupBody = jsonDecode(req.body) as Map<String, dynamic>;
+                return tokenResp('mail-user');
+            }
+            fail('不应请求 ${req.url.path}');
+          }),
+        );
+        final vid = await client.sendEmailCode(' Pet@Foxmail.com ');
+        expect(vid, 'vid-mail');
+        expect(sendBody, {'target': 'ANY', 'email': 'pet@foxmail.com'});
+        await client.signInWithEmailCode(vid, '123456', 'pet@foxmail.com');
+        expect(paths, [
+          '/auth/v1/verification',
+          '/auth/v1/verification/verify',
+          '/auth/v1/signup',
+        ]);
+        expect(signupBody, {
+          'email': 'pet@foxmail.com',
+          'verification_token': 'vt-mail',
+        });
+        expect(signupBody!.containsKey('phone_number'), isFalse);
+        expect(client.sub, 'mail-user');
+      },
+    );
+
+    test('匿名账号绑定邮箱携带 anonymous_token 完成转正', () async {
+      Map<String, dynamic>? signupBody;
+      final client = CbClient(
+        inner: MockClient((req) async {
+          switch (req.url.path) {
+            case '/auth/v1/signin/anonymously':
+              return tokenResp('anon-1');
+            case '/auth/v1/verification':
+              return http.Response(
+                jsonEncode({'verification_id': 'vid-b', 'is_user': false}),
+                200,
+              );
+            case '/auth/v1/verification/verify':
+              return http.Response(
+                jsonEncode({'verification_token': 'vt-b'}),
+                200,
+              );
+            case '/auth/v1/signup':
+              signupBody = jsonDecode(req.body) as Map<String, dynamic>;
+              return tokenResp('anon-1');
           }
           return http.Response('{}', 200);
         }),
       );
+      await client.signInAnonymously();
+      final vid = await client.sendEmailCode('bind@qq.com');
+      await client.signInWithEmailCode(
+        vid,
+        '888888',
+        'bind@qq.com',
+        upgradeAnonymous: true,
+      );
+      expect(signupBody?['anonymous_token'], 'at-anon-1');
+      expect(signupBody?['email'], 'bind@qq.com');
+      expect(client.sub, 'anon-1');
+    });
 
+    test('邮箱登录方式未开启（provider email not found）→ 中文引导，不误判为「账号未注册」', () async {
+      final client = CbClient(
+        inner: MockClient(
+          (req) async => http.Response(
+            jsonEncode({
+              'code': 'NOT_FOUND',
+              'error': 'not_found',
+              'error_code': 5,
+              'error_description': 'provider email not found',
+            }),
+            404,
+          ),
+        ),
+      );
       try {
-        await client.sendSmsCode('13800138000');
-        fail('首次无图形验证码应抛 captcha_required');
+        await client.sendEmailCode('x@qq.com');
+        fail('应抛出未开启提示');
       } on CbException catch (e) {
-        expect(e.captchaRequired, isTrue);
+        expect(e.message, contains('邮箱验证码登录'));
+        expect(e.message, isNot(contains('尚未注册')));
+      }
+    });
+
+    test(
+      '用户名密码登录：body 为 username+password，无 Authorization；4043 → 用户名或密码错误',
+      () async {
+        Map<String, dynamic>? body;
+        var ok = true;
+        final client = CbClient(
+          inner: MockClient((req) async {
+            expect(req.url.path, '/auth/v1/signin');
+            expect(req.headers.containsKey('authorization'), isFalse);
+            body = jsonDecode(req.body) as Map<String, dynamic>;
+            if (!ok) {
+              return http.Response(
+                jsonEncode({
+                  'code': 'INVALID_USERNAME_OR_PASSWORD',
+                  'error': 'invalid_username_or_password',
+                  'error_code': 4043,
+                  'error_description': 'Username or password incorrect.',
+                }),
+                400,
+              );
+            }
+            return tokenResp('pwd-user');
+          }),
+        );
+        await client.signInWithPassword('MaoDou_01', 'Secret123');
+        expect(body, {'username': 'maodou_01', 'password': 'Secret123'});
+        expect(client.isLoggedIn, isTrue);
+        expect(client.sub, 'pwd-user');
+
+        ok = false;
+        try {
+          await client.signInWithPassword('maodou_01', 'wrong');
+          fail('应抛出密码错误');
+        } on CbException catch (e) {
+          expect(e.message, '用户名或密码错误');
+        }
+      },
+    );
+
+    test('用户名密码注册：匿名转正带 anonymous_token；用户名占用给出中文提示；弱密码不发请求', () async {
+      final bodies = <Map<String, dynamic>>[];
+      var taken = false;
+      final client = CbClient(
+        inner: MockClient((req) async {
+          if (req.url.path == '/auth/v1/signin/anonymously') {
+            return tokenResp('anon-9');
+          }
+          expect(req.url.path, '/auth/v1/signup');
+          bodies.add(jsonDecode(req.body) as Map<String, dynamic>);
+          if (taken) {
+            return http.Response(
+              jsonEncode({
+                'error': 'already_exists',
+                'error_description': 'user already exists',
+              }),
+              400,
+            );
+          }
+          return tokenResp('anon-9');
+        }),
+      );
+      await client.signInAnonymously();
+      await client.signUpWithPassword(
+        'maodou_01',
+        'Secret123',
+        upgradeAnonymous: true,
+      );
+      expect(bodies.single, {
+        'username': 'maodou_01',
+        'password': 'Secret123',
+        'anonymous_token': 'at-anon-9',
+      });
+      expect(client.sub, 'anon-9');
+
+      taken = true;
+      try {
+        await client.signUpWithPassword('maodou_01', 'Secret123');
+        fail('应抛出用户名占用');
+      } on CbException catch (e) {
+        expect(e.message, contains('已被占用'));
       }
 
-      final cap = await client.fetchImageCaptcha();
-      expect(cap.token, 'cap-tok-1');
-      final verified = await client.verifyImageCaptcha(
-        token: cap.token,
-        key: ' AB12 ',
+      final before = bodies.length;
+      expect(
+        () => client.signUpWithPassword('maodou_01', 'short1'),
+        throwsA(
+          isA<CbException>().having((e) => e.code, 'code', 'weak_password'),
+        ),
       );
-      final vid = await client.sendSmsCode(
-        '13800138000',
-        captchaToken: verified,
+      expect(bodies.length, before, reason: '弱密码应在本地拦截');
+    });
+
+    test('服务端字段正则报错（INVALID_ARGUMENT）翻译为中文规则', () async {
+      final client = CbClient(
+        inner: MockClient(
+          (req) async => http.Response(
+            jsonEncode({
+              'code': 'INVALID_ARGUMENT',
+              'error': 'invalid_argument',
+              'error_code': 3,
+              'error_description':
+                  'invalid SignInRequest.Username: value does not match regex pattern',
+            }),
+            400,
+          ),
+        ),
       );
-      expect(vid, 'vid-after-cap');
-      expect(sentCaptchaHeader, 'verified-cap-99');
+      try {
+        await client.signInWithPassword('maodou_01', 'x');
+        fail('应抛出');
+      } on CbException catch (e) {
+        expect(e.message, CbClient.usernameRuleText);
+      }
     });
   });
 }

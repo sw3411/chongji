@@ -1,12 +1,16 @@
 import 'package:drift/drift.dart';
+import 'package:uuid/uuid.dart';
 import '../../domain/models/medication.dart';
 import '../db/app_database.dart';
 
 /// 用药计划与打卡仓库。
 class MedicationRepository {
-  MedicationRepository(this._db);
+  MedicationRepository(this._db, {this.onLogsChanged});
 
   final AppDatabase _db;
+
+  /// 打卡变化后触发（重排用药提醒）。
+  final void Function()? onLogsChanged;
 
   Stream<List<MedicationPlan>> watchByPet(String petId) {
     return (_db.select(_db.medicationPlans)
@@ -33,7 +37,8 @@ class MedicationRepository {
   Future<void> upsert(MedicationPlan plan) async {
     await _db.into(_db.medicationPlans).insertOnConflictUpdate(
         MedicationPlansCompanion(
-          id: Value(plan.id),
+          // 新建时表单传空 id：必须生成，否则每个新计划都覆盖上一个。
+          id: Value(plan.id.isEmpty ? const Uuid().v4() : plan.id),
           petId: Value(plan.petId),
           name: Value(plan.name),
           dose: Value(plan.dose),
@@ -54,9 +59,12 @@ class MedicationRepository {
   }
 
   /// 某宠物全部计划的今日打卡（planId → 已服 slot 集合）。
-  Future<Map<String, Set<int>>> todayLogs(String petId) async {
-    final now = DateTime.now();
-    final day = DateTime(now.year, now.month, now.day);
+  Future<Map<String, Set<int>>> todayLogs(String petId) =>
+      logsOn(petId, DateTime.now());
+
+  /// 某宠物全部计划在某天的打卡（planId → 已服 slot 集合）。
+  Future<Map<String, Set<int>>> logsOn(String petId, DateTime date) async {
+    final day = DateTime(date.year, date.month, date.day);
     final plans = await getByPet(petId);
     final ids = plans.map((p) => p.id).toList();
     if (ids.isEmpty) return {};
@@ -72,9 +80,11 @@ class MedicationRepository {
   }
 
   /// 打卡某计划的下一个未服时段（slot 由调用方指定亦可）。
-  Future<void> take(String planId, int slot) async {
+  /// [date] 缺省为今天；隔天才点昨晚的通知时要记到昨天。
+  Future<void> take(String planId, int slot, {DateTime? date}) async {
     final now = DateTime.now();
-    final day = DateTime(now.year, now.month, now.day);
+    final d = date ?? now;
+    final day = DateTime(d.year, d.month, d.day);
     await _db.into(_db.medicationLogs).insertOnConflictUpdate(
           MedicationLogsCompanion(
             id: Value('$planId#${day.toIso8601String()}#$slot'),
@@ -84,6 +94,7 @@ class MedicationRepository {
             takenAt: Value(now),
           ),
         );
+    onLogsChanged?.call();
   }
 
   Future<void> untake(String planId, int slot) async {
@@ -94,6 +105,7 @@ class MedicationRepository {
           ..where((t) => t.date.equals(day))
           ..where((t) => t.slot.equals(slot)))
         .go();
+    onLogsChanged?.call();
   }
 
   /// 备份恢复用：按原样写入一条打卡（日期/时间戳都来自备份，不归一化）。

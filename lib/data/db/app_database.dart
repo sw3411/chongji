@@ -2,6 +2,8 @@ import 'dart:convert';
 
 import 'package:drift/drift.dart';
 import 'package:drift_flutter/drift_flutter.dart';
+// ignore: depend_on_referenced_packages (由 drift 带入)
+import 'package:sqlite3/common.dart' show CommonDatabase;
 
 import '../../domain/models/diet_profile.dart';
 import '../../domain/models/expense.dart';
@@ -15,6 +17,10 @@ import '../../domain/models/enums.dart';
 import 'tables.dart';
 
 part 'app_database.g.dart';
+
+/// 通知按钮在后台写库时可能与界面同时访问：等一等，而不是报错。
+void _waitWhenBusy(CommonDatabase db) =>
+    db.execute('PRAGMA busy_timeout = 5000');
 
 /// 主数据库。表结构见 tables.dart，行对象命名为 *Row。
 @DriftDatabase(tables: [
@@ -32,7 +38,11 @@ part 'app_database.g.dart';
 ])
 class AppDatabase extends _$AppDatabase {
   AppDatabase([QueryExecutor? executor])
-      : super(executor ?? driftDatabase(name: 'chongji'));
+      : super(executor ??
+            driftDatabase(
+              name: 'chongji',
+              native: const DriftNativeOptions(setup: _waitWhenBusy),
+            ));
 
   @override
   int get schemaVersion => 7;
@@ -91,6 +101,12 @@ class AppDatabase extends _$AppDatabase {
           for (final sql in indexes) {
             await customStatement(sql);
           }
+          // 旧版新建用药计划时 id 存成了空串：补上 id，否则无法正常编辑。
+          await customStatement(
+              "UPDATE medication_logs SET plan_id = 'mp-legacy', "
+              "id = 'mp-legacy' || id WHERE plan_id = ''");
+          await customStatement(
+              "UPDATE medication_plans SET id = 'mp-legacy' WHERE id = ''");
         },
       );
 

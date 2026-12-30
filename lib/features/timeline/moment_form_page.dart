@@ -1,9 +1,11 @@
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:phosphor_flutter/phosphor_flutter.dart';
 
+import '../../app/features.dart';
 import '../../app/image_store.dart';
 import '../../app/providers.dart';
 import '../../app/theme.dart';
@@ -38,6 +40,9 @@ class _MomentFormPageState extends ConsumerState<MomentFormPage> {
 
   String _visibility = 'family';
   String? _socialPostId;
+
+  /// 打开表单时已发布的图片（动态圈只展示前 3 张）。
+  List<String> _publishedImages = const [];
   MomentType _type = MomentType.custom;
   DateTime _date = DateTime.now();
   List<String> _imagePaths = [];
@@ -77,6 +82,7 @@ class _MomentFormPageState extends ConsumerState<MomentFormPage> {
         _type = m.type;
         _date = m.date;
         _imagePaths = [...m.imagePaths];
+        _publishedImages = m.imagePaths.take(3).toList();
         _visibility = _safeVisibility(m.visibility);
         _socialPostId =
             (m.socialPostId?.isEmpty ?? true) ? null : m.socialPostId;
@@ -193,12 +199,32 @@ class _MomentFormPageState extends ConsumerState<MomentFormPage> {
     }
   }
 
+  String get _socialText => [
+        _titleController.text.trim(),
+        _notesController.text.trim(),
+      ].where((s) => s.isNotEmpty).join('\n');
+
   Future<(String?, String?)> _syncSocialPost() async {
     final oldPostId = (_socialPostId?.isEmpty ?? true) ? null : _socialPostId;
     if (!_wantsSocial && oldPostId == null) return (null, null);
     var postId = oldPostId;
     try {
       final social = CbSocial(ref.read(cbClientProvider));
+      // 图片没变就原地更新：重发会丢掉已有的点赞和评论。
+      if (postId != null &&
+          _wantsSocial &&
+          listEquals(_publishedImages, _imagePaths.take(3).toList())) {
+        final pet = await ref.read(petRepoProvider).getById(_petId);
+        if (await social.updateMoment(
+          postId,
+          text: _socialText,
+          petName: pet?.name ?? '',
+          visibility: _visibility,
+        )) {
+          return (postId, null);
+        }
+        postId = null; // 云端那条已不在，下面重新发布
+      }
       if (postId != null) {
         try {
           await social.deleteMoment(postId);
@@ -211,10 +237,7 @@ class _MomentFormPageState extends ConsumerState<MomentFormPage> {
       try {
         final pet = await ref.read(petRepoProvider).getById(_petId);
         postId = await social.publishMomentWithImages(
-          text: [
-            _titleController.text.trim(),
-            _notesController.text.trim(),
-          ].where((s) => s.isNotEmpty).join('\n'),
+          text: _socialText,
           localImagePaths: _imagePaths,
           petName: pet?.name ?? '',
           visibility: _visibility,
@@ -432,10 +455,13 @@ class _MomentFormPageState extends ConsumerState<MomentFormPage> {
                       spacing: 8,
                       runSpacing: 8,
                       children: [
-                        for (final (v, label) in const [
+                        for (final (v, label) in [
                           ('family', '家庭'),
-                          ('friends', '朋友'),
-                          ('public', '全网公开'),
+                          // 社交隐藏期间不提供新发布；已发布的仍显示，方便改回家庭或撤下。
+                          if (kSocialEnabled || _visibility == 'friends')
+                            ('friends', '朋友'),
+                          if (kSocialEnabled || _visibility == 'public')
+                            ('public', '全网公开'),
                           ('private', '仅自己'),
                         ])
                           SelectChip(
@@ -451,7 +477,7 @@ class _MomentFormPageState extends ConsumerState<MomentFormPage> {
                     const SizedBox(height: 10),
                     Text(
                       _visibility == 'family'
-                          ? '仅家庭内可见（家人同步查看），不会出现在动态圈'
+                          ? '家人同步后可以看到'
                           : _visibility == 'private'
                               ? '只保存在本机，任何人都看不到'
                               : _visibility == 'friends'

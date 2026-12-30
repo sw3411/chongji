@@ -2,390 +2,16 @@ import 'dart:ui';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:phosphor_flutter/phosphor_flutter.dart';
 
-import '../domain/models/pet.dart';
-import '../features/health/quick_metric_sheet.dart';
 import '../shared/widgets/common.dart';
-import 'providers.dart';
+import 'paw_sheet.dart';
+import 'quick_add_sheet.dart';
 import 'theme.dart';
 
-/// 中央爪印钮：暖阳陶釉渐变 + 按压呼吸光晕反馈，弹出 2×2 触感快捷记一笔 Bento。
-class _CenterButton extends StatefulWidget {
-  const _CenterButton();
-
-  @override
-  State<_CenterButton> createState() => _CenterButtonState();
-}
-
-class _CenterButtonState extends State<_CenterButton> {
-  bool _pressed = false;
-
-  void _openQuickSheet(BuildContext context) {
-    HapticFeedback.lightImpact();
-    showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      builder: (sheetCtx) {
-        return Consumer(
-          builder: (sheetCtx, ref, _) {
-            final p = sheetCtx.palette;
-            final pets = ref.watch(petsProvider).valueOrNull ?? const <Pet>[];
-            final currentPet = ref.watch(currentPetProvider);
-            return SafeArea(
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Container(
-                          width: 30,
-                          height: 30,
-                          decoration: const BoxDecoration(
-                            gradient: LinearGradient(
-                              colors: AppTheme.primaryGradient,
-                              begin: Alignment.topLeft,
-                              end: Alignment.bottomRight,
-                            ),
-                            shape: BoxShape.circle,
-                          ),
-                          child: const Icon(
-                            PhosphorIconsBold.pawPrint,
-                            size: 15,
-                            color: Colors.white,
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                '记一笔',
-                                style: AppTheme.title(p.textPrimary),
-                              ),
-                              Text(
-                                currentPet == null
-                                    ? '选一项开始记录，或直接说一句话'
-                                    : '正在为 ${currentPet.name} 记录 · 可点右侧换宠',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: AppTheme.caption(p.textSecondary),
-                              ),
-                            ],
-                          ),
-                        ),
-                        if (currentPet != null && pets.isNotEmpty) ...[
-                          const SizedBox(width: 8),
-                          PetSwitcherChip(
-                            pet: currentPet,
-                            pets: pets,
-                            onSelect: (id) => ref
-                                .read(currentPetIdProvider.notifier)
-                                .select(id),
-                            onAddPet: () {
-                              Navigator.pop(sheetCtx);
-                              sheetCtx.push('/pet/new');
-                            },
-                          ),
-                        ],
-                      ],
-                    ),
-                    const SizedBox(height: 16),
-                Row(
-                  children: [
-                    Expanded(
-                      child: _BentoActionTile(
-                        icon: PhosphorIconsDuotone.firstAidKit,
-                        color: p.accentText,
-                        bgColor: p.accentSoft,
-                        title: '健康记录',
-                        subtitle: '体重 · 疫苗 · 就诊',
-                        onTap: () {
-                          Navigator.pop(sheetCtx);
-                          sheetCtx.push('/health/record/new');
-                        },
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: _BentoActionTile(
-                        icon: PhosphorIconsDuotone.camera,
-                        color: p.goldText,
-                        bgColor: p.goldSoft,
-                        title: '定格时刻',
-                        subtitle: '照片日记 · 纪念日',
-                        onTap: () {
-                          Navigator.pop(sheetCtx);
-                          sheetCtx.push('/moment/new');
-                        },
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                Row(
-                  children: [
-                    Expanded(
-                      child: _BentoActionTile(
-                        icon: PhosphorIconsDuotone.coins,
-                        color: p.success,
-                        bgColor: p.successSoft,
-                        title: '记笔消费',
-                        subtitle: '主粮 · 零食 · 医疗',
-                        onTap: () {
-                          Navigator.pop(sheetCtx);
-                          sheetCtx.push('/expense/new');
-                        },
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: _BentoActionTile(
-                        icon: PhosphorIconsDuotone.sparkle,
-                        color: p.info,
-                        bgColor: p.infoSoft,
-                        title: 'AI 一句话',
-                        subtitle: '自然语言秒生成',
-                        onTap: () {
-                          Navigator.pop(sheetCtx);
-                          sheetCtx.push('/ai/quick-add');
-                        },
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 14),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    _QuickPill(
-                      icon: PhosphorIconsDuotone.scales,
-                      label: '快速记体重',
-                      onTap: () {
-                        Navigator.pop(sheetCtx);
-                        showQuickMetricSheet(context);
-                      },
-                    ),
-                    _QuickPill(
-                      icon: PhosphorIconsDuotone.personArmsSpread,
-                      label: '评估体型',
-                      onTap: () {
-                        Navigator.pop(sheetCtx);
-                        showQuickMetricSheet(context, initialBcs: true);
-                      },
-                    ),
-                    _QuickPill(
-                      icon: PhosphorIconsDuotone.hospital,
-                      label: '记录就诊',
-                      onTap: () {
-                        Navigator.pop(sheetCtx);
-                        sheetCtx.push('/health/record/new', extra: 'vetVisit');
-                      },
-                    ),
-                    _QuickPill(
-                      icon: PhosphorIconsDuotone.wallet,
-                      label: '查看账本',
-                      onTap: () {
-                        Navigator.pop(sheetCtx);
-                        sheetCtx.push('/expenses');
-                      },
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-        );
-          },
-        );
-      },
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final p = context.palette;
-    return GestureDetector(
-      onTapDown: (_) => setState(() => _pressed = true),
-      onTapUp: (_) => setState(() => _pressed = false),
-      onTapCancel: () => setState(() => _pressed = false),
-      onTap: () => _openQuickSheet(context),
-      child: Semantics(
-        label: '记一笔',
-        button: true,
-        child: AnimatedScale(
-          duration: Motion.fast,
-          curve: Curves.easeOutBack,
-          scale: _pressed ? 0.90 : 1.0,
-          child: Stack(
-            alignment: Alignment.center,
-            clipBehavior: Clip.none,
-            children: [
-              AnimatedContainer(
-                duration: Motion.normal,
-                curve: Motion.curve,
-                width: _pressed ? 58 : 44,
-                height: _pressed ? 58 : 44,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: p.accent.withValues(alpha: _pressed ? 0.22 : 0.0),
-                ),
-              ),
-              Container(
-                width: 44,
-                height: 44,
-                decoration: BoxDecoration(
-                  gradient: const LinearGradient(
-                    colors: AppTheme.primaryGradient,
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                  ),
-                  shape: BoxShape.circle,
-                  boxShadow: [
-                    BoxShadow(
-                      color: AppTheme.brandGreen.withValues(alpha: 0.34),
-                      blurRadius: 12,
-                      offset: const Offset(0, 4),
-                    ),
-                  ],
-                ),
-                child: const Icon(
-                  PhosphorIconsBold.pawPrint,
-                  color: Colors.white,
-                  size: 20,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _BentoActionTile extends StatelessWidget {
-  const _BentoActionTile({
-    required this.icon,
-    required this.color,
-    required this.bgColor,
-    required this.title,
-    required this.subtitle,
-    required this.onTap,
-  });
-
-  final IconData icon;
-  final Color color;
-  final Color bgColor;
-  final String title;
-  final String subtitle;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final p = context.palette;
-    return Material(
-      color: p.canvas,
-      borderRadius: BorderRadius.circular(18),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: () {
-          HapticFeedback.selectionClick();
-          onTap();
-        },
-        borderRadius: BorderRadius.circular(18),
-        child: Container(
-          padding: const EdgeInsets.all(14),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(18),
-            border: Border.all(color: p.divider, width: 0.8),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Container(
-                width: 38,
-                height: 38,
-                decoration: BoxDecoration(
-                  color: bgColor,
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: Icon(icon, size: 20, color: color),
-              ),
-              const SizedBox(height: 12),
-              Text(
-                title,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: AppTheme.cardTitle(p.textPrimary),
-              ),
-              const SizedBox(height: 2),
-              Text(
-                subtitle,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: AppTheme.captionSm(p.textSecondary),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _QuickPill extends StatelessWidget {
-  const _QuickPill({
-    required this.icon,
-    required this.label,
-    required this.onTap,
-  });
-
-  final IconData icon;
-  final String label;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final p = context.palette;
-    return InkWell(
-      onTap: () {
-        HapticFeedback.selectionClick();
-        onTap();
-      },
-      borderRadius: BorderRadius.circular(20),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-        decoration: BoxDecoration(
-          color: p.surfaceAlt,
-          borderRadius: BorderRadius.circular(20),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(icon, size: 14, color: p.accentText),
-            const SizedBox(width: 5),
-            Text(
-              label,
-              style: AppTheme.footnote(p.textPrimary).copyWith(
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
 /// 底部导航外壳：首页 / 健康 / 记一笔(中央爪印钮) / 饮食 / 时刻。
-/// Liquid Glass 28px 胶囊悬浮岛，适配深浅色暖系主题。
+/// Liquid Glass 胶囊悬浮岛，适配深浅色暖系主题。
 class AppShell extends StatelessWidget {
   const AppShell({super.key, required this.navigationShell});
 
@@ -393,151 +19,232 @@ class AppShell extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final p = context.palette;
-    final dark = Theme.of(context).brightness == Brightness.dark;
-
-    Widget navItem(IconData icon, IconData iconFill, String label, int index) {
-      final selected = navigationShell.currentIndex == index;
-      return InkWell(
-        onTap: () {
-          HapticFeedback.selectionClick();
-          navigationShell.goBranch(
-            index,
-            initialLocation: index == navigationShell.currentIndex,
-          );
-        },
-        borderRadius: BorderRadius.circular(16),
-        child: Container(
-          // 整格可点，不必瞄准图标。
-          width: double.infinity,
-          height: 60,
-          alignment: Alignment.center,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              AnimatedScale(
-                scale: selected ? 1.08 : 1.0,
-                duration: Motion.fast,
-                curve: Curves.easeOutBack,
-                child: AnimatedContainer(
-                  duration: Motion.fast,
-                  curve: Motion.curve,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 3,
-                  ),
-                  decoration: BoxDecoration(
-                    color: selected ? p.accentSoft : Colors.transparent,
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Icon(
-                    selected ? iconFill : icon,
-                    size: 20,
-                    color: selected ? p.accentText : p.textSecondary,
-                  ),
-                ),
+    return ColoredBox(
+      color: const Color(0xFF120C08),
+      // 「记一笔」面板展开时，整页微微后退，层次更清楚。
+      child: ValueListenableBuilder<double>(
+        valueListenable: pawSheetProgress,
+        child: Scaffold(
+          body: navigationShell,
+          extendBody: true,
+          bottomNavigationBar: SafeArea(
+            minimum: const EdgeInsets.fromLTRB(14, 0, 14, 10),
+            child: _GlassNav(
+              index: navigationShell.currentIndex,
+              onSelect: (i) => navigationShell.goBranch(
+                i,
+                initialLocation: i == navigationShell.currentIndex,
               ),
-              const SizedBox(height: 2),
-              Text(
-                label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 10.5,
-                  color: selected ? p.accentText : p.textSecondary,
-                  fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                  letterSpacing: 0.1,
-                ),
-              ),
-            ],
+            ),
           ),
         ),
-      );
-    }
-
-    const centerButton = _CenterButton();
-
-    return Scaffold(
-      body: navigationShell,
-      extendBody: true,
-      bottomNavigationBar: SafeArea(
-        minimum: const EdgeInsets.fromLTRB(14, 0, 14, 10),
-        // 投影画在裁剪层之外，否则会被圆角裁掉并在玻璃内侧留下暗边。
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(28),
-            boxShadow: [
-              BoxShadow(
-                color: dark
-                    ? Colors.black.withValues(alpha: 0.32)
-                    : const Color(0x1C3D2818),
-                blurRadius: 24,
-                offset: const Offset(0, 8),
-              ),
-            ],
-          ),
+        builder: (context, t, child) => Transform.scale(
+          scale: 1 - 0.05 * t,
+          alignment: const Alignment(0, -0.2),
           child: ClipRRect(
-          borderRadius: BorderRadius.circular(28),
-          child: BackdropFilter(
-            filter: ImageFilter.compose(
-              outer: ImageFilter.blur(sigmaX: 28, sigmaY: 28),
-              inner: const ColorFilter.matrix([
-                0.9155, 0.0480, 0.0365, 0, 0,
-                0.0480, 0.9155, 0.0365, 0, 0,
-                0.0480, 0.0365, 0.9030, 0, 0,
-                0, 0, 0, 1, 0,
-              ]),
-            ),
-            child: Container(
-              height: 62,
-              decoration: BoxDecoration(
-                // 注意：BoxDecoration 同时给 color 与 gradient 时 color 会被忽略，
-                // 所以底色必须单独给，图标文字才不会和下方内容糊在一起。
-                color: p.glassSurface,
-                borderRadius: BorderRadius.circular(28),
-                border: Border.all(color: p.glassBorder, width: 1),
+            borderRadius: BorderRadius.circular(32 * t),
+            clipBehavior: t > 0 ? Clip.antiAlias : Clip.none,
+            child: child,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 四个主页面的切换：旧页淡出让位、新页从点击方向滑入；各页状态保留。
+class BranchSwitcher extends StatefulWidget {
+  const BranchSwitcher({
+    super.key,
+    required this.index,
+    required this.children,
+  });
+
+  final int index;
+  final List<Widget> children;
+
+  @override
+  State<BranchSwitcher> createState() => _BranchSwitcherState();
+}
+
+class _BranchSwitcherState extends State<BranchSwitcher>
+    with SingleTickerProviderStateMixin {
+  late final SpringValue _t =
+      SpringValue(vsync: this, value: 1, spring: Springs.smooth);
+  late int _from = widget.index;
+
+  @override
+  void didUpdateWidget(BranchSwitcher old) {
+    super.didUpdateWidget(old);
+    if (old.index == widget.index) return;
+    _from = old.index;
+    if (reduceMotion(context)) {
+      _from = widget.index;
+      _t.to(1, jump: true);
+      return;
+    }
+    _t.value = 0;
+    // 动画结束后再重建一次，把旧页移出屏幕并停掉它的动画。
+    _t.to(1, velocity: 0).whenComplete(() {
+      if (mounted) setState(() => _from = widget.index);
+    });
+  }
+
+  @override
+  void dispose() {
+    _t.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final to = widget.index;
+    final dir = (to - _from).sign.toDouble();
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        for (var i = 0; i < widget.children.length; i++)
+          Offstage(
+            offstage: i != to && i != _from,
+            child: TickerMode(
+              enabled: i == to,
+              // 隐藏页里的共享照片不参与转场，否则同一张照片会重复。
+              child: HeroMode(
+                enabled: i == to,
+                child: IgnorePointer(
+                  ignoring: i != to,
+                  child: AnimatedBuilder(
+                    animation: _t,
+                    child: RepaintBoundary(child: widget.children[i]),
+                    builder: (context, child) {
+                      final t = _t.value;
+                      final incoming = i == to;
+                      final opacity = _from == to
+                          ? 1.0
+                          : incoming
+                              ? (t * 1.8 - 0.3).clamp(0.0, 1.0)
+                              : (1 - t * 2).clamp(0.0, 1.0);
+                      final dx = _from == to
+                          ? 0.0
+                          : incoming
+                              ? dir * 48 * (1 - t)
+                              : -dir * 48 * t;
+                      return Opacity(
+                        opacity: opacity,
+                        child: Transform.translate(
+                          offset: Offset(dx, 0),
+                          child: child,
+                        ),
+                      );
+                    },
+                  ),
+                ),
               ),
-              child: Row(
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+/// 玻璃导航：选中胶囊带弹性滑动，也可以按住左右拖着切页。
+class _GlassNav extends StatefulWidget {
+  const _GlassNav({required this.index, required this.onSelect});
+
+  final int index;
+  final ValueChanged<int> onSelect;
+
+  @override
+  State<_GlassNav> createState() => _GlassNavState();
+}
+
+class _GlassNavState extends State<_GlassNav>
+    with SingleTickerProviderStateMixin {
+  static const _items = [
+    (PhosphorIconsDuotone.house, PhosphorIconsFill.house, '首页'),
+    (PhosphorIconsDuotone.heartStraight, PhosphorIconsFill.heartStraight, '健康'),
+    (PhosphorIconsDuotone.bowlFood, PhosphorIconsFill.bowlFood, '饮食'),
+    (PhosphorIconsDuotone.camera, PhosphorIconsFill.camera, '时刻'),
+  ];
+
+  /// 页面序号与五格导航位置互换（第三格是记一笔）。
+  static int _slot(int i) => i > 1 ? i + 1 : i;
+  static int? _page(int slot) => slot == 2 ? null : (slot > 2 ? slot - 1 : slot);
+
+  late final SpringValue _x = SpringValue(
+    vsync: this,
+    value: _slot(widget.index).toDouble(),
+    spring: Springs.bouncy,
+  );
+  bool _dragging = false;
+
+  @override
+  void didUpdateWidget(_GlassNav old) {
+    super.didUpdateWidget(old);
+    if (old.index != widget.index && !_dragging) _settle();
+  }
+
+  void _settle([double? velocity]) => _x.to(
+        _slot(widget.index).toDouble(),
+        velocity: velocity,
+        jump: reduceMotion(context),
+      );
+
+  void _dragUpdate(DragUpdateDetails d, double cell) {
+    _x.follow((_x.value + d.delta.dx / cell).clamp(-0.15, 4.15));
+    final page = _page(_x.value.round());
+    if (page != null && page != widget.index) {
+      HapticFeedback.selectionClick();
+      widget.onSelect(page);
+    }
+  }
+
+  @override
+  void dispose() {
+    _x.dispose();
+    super.dispose();
+  }
+
+  Widget _item(BuildContext context, int i) {
+    final p = context.palette;
+    final (icon, fill, label) = _items[i];
+    final selected = widget.index == i;
+    final color = selected ? p.accentText : p.textSecondary;
+    return Expanded(
+      child: Semantics(
+        button: true,
+        selected: selected,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: () {
+            HapticFeedback.selectionClick();
+            widget.onSelect(i);
+          },
+          // 整格可点，不必瞄准图标。
+          child: SizedBox(
+            height: 62,
+            child: PressScale(
+              scale: 0.9,
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  Expanded(
-                    child: Center(
-                      child: navItem(
-                        PhosphorIconsDuotone.house,
-                        PhosphorIconsFill.house,
-                        '首页',
-                        0,
-                      ),
-                    ),
+                  SpringBuilder(
+                    value: selected ? 1 : 0,
+                    spring: Springs.snappy,
+                    builder: (context, v, _, child) =>
+                        Transform.scale(scale: 1 + 0.12 * v, child: child),
+                    child: Icon(selected ? fill : icon, size: 22, color: color),
                   ),
-                  Expanded(
-                    child: Center(
-                      child: navItem(
-                        PhosphorIconsDuotone.heartStraight,
-                        PhosphorIconsFill.heartStraight,
-                        '健康',
-                        1,
-                      ),
-                    ),
-                  ),
-                  const Expanded(child: Center(child: centerButton)),
-                  Expanded(
-                    child: Center(
-                      child: navItem(
-                        PhosphorIconsDuotone.bowlFood,
-                        PhosphorIconsFill.bowlFood,
-                        '饮食',
-                        2,
-                      ),
-                    ),
-                  ),
-                  Expanded(
-                    child: Center(
-                      child: navItem(
-                        PhosphorIconsDuotone.camera,
-                        PhosphorIconsFill.camera,
-                        '时刻',
-                        3,
-                      ),
+                  const SizedBox(height: 3),
+                  Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 11,
+                      height: 1.2,
+                      color: color,
+                      fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
                     ),
                   ),
                 ],
@@ -545,6 +252,120 @@ class AppShell extends StatelessWidget {
             ),
           ),
         ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final radius = BorderRadius.circular(31);
+    return RepaintBoundary(
+      // 投影画在裁剪层之外，否则会被圆角裁掉并在玻璃内侧留下暗边。
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          borderRadius: radius,
+          boxShadow: [
+            BoxShadow(
+              color: dark
+                  ? Colors.black.withValues(alpha: 0.32)
+                  : const Color(0x243D2818),
+              blurRadius: 26,
+              offset: const Offset(0, 9),
+            ),
+          ],
+        ),
+        child: ClipRRect(
+          borderRadius: radius,
+          child: BackdropFilter(
+            filter: ImageFilter.compose(
+              outer: ImageFilter.blur(sigmaX: 22, sigmaY: 22),
+              // 提一点饱和度，玻璃下的照片颜色更通透。
+              inner: const ColorFilter.matrix([
+                1.35, -0.28, -0.07, 0, 0, //
+                -0.09, 1.16, -0.07, 0, 0, //
+                -0.09, -0.28, 1.37, 0, 0, //
+                0, 0, 0, 1, 0,
+              ]),
+            ),
+            child: Container(
+              height: 64,
+              decoration: BoxDecoration(
+                // 注意：BoxDecoration 同时给 color 与 gradient 时 color 会被忽略，
+                // 所以底色必须单独给，图标文字才不会和下方内容糊在一起。
+                color: p.glassSurface,
+                borderRadius: radius,
+                border: Border.all(color: p.glassBorder, width: 1),
+              ),
+              child: LayoutBuilder(
+                builder: (context, box) {
+                  final cell = box.maxWidth / 5;
+                  return GestureDetector(
+                    onHorizontalDragStart: (_) => _dragging = true,
+                    onHorizontalDragUpdate: (d) => _dragUpdate(d, cell),
+                    onHorizontalDragEnd: (d) {
+                      _dragging = false;
+                      _settle((d.primaryVelocity ?? 0) / cell);
+                    },
+                    onHorizontalDragCancel: () {
+                      if (_dragging) {
+                        _dragging = false;
+                        _settle();
+                      }
+                    },
+                    child: Stack(
+                      children: [
+                        AnimatedBuilder(
+                          animation: _x,
+                          builder: (context, child) {
+                            final stretch =
+                                (_x.velocity.abs() * 0.028).clamp(0.0, 0.5);
+                            return Positioned(
+                              left: _x.value * cell + 4,
+                              top: 4,
+                              bottom: 4,
+                              width: cell - 8,
+                              child: Transform.scale(
+                                scaleX: 1 + stretch,
+                                scaleY: 1 - stretch * 0.28,
+                                child: child,
+                              ),
+                            );
+                          },
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(
+                              color: p.accent.withValues(alpha: 0.16),
+                              borderRadius: BorderRadius.circular(27),
+                              border: Border.all(
+                                color: p.accent.withValues(alpha: 0.16),
+                                width: 0.8,
+                              ),
+                            ),
+                          ),
+                        ),
+                        Row(
+                          children: [
+                            _item(context, 0),
+                            _item(context, 1),
+                            Expanded(
+                              child: Center(
+                                child: PawButton(
+                                  onTap: () => showQuickAddSheet(context),
+                                ),
+                              ),
+                            ),
+                            _item(context, 2),
+                            _item(context, 3),
+                          ],
+                        ),
+                      ],
+                    ),
+                  );
+                },
+              ),
+            ),
+          ),
         ),
       ),
     );

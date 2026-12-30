@@ -30,8 +30,8 @@ class OnboardingHost extends ConsumerWidget {
           ),
         ),
         child: SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 24),
+          // 屏幕小或字号大时可以上下滑，够高时仍铺满整屏。
+          child: _FillOrScroll(
             child: Column(
               children: [
                 const Spacer(flex: 2),
@@ -148,6 +148,23 @@ class OnboardingHost extends ConsumerWidget {
       ),
     );
   }
+}
+
+class _FillOrScroll extends StatelessWidget {
+  const _FillOrScroll({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+        builder: (context, box) => SingleChildScrollView(
+          padding: const EdgeInsets.symmetric(horizontal: 24),
+          child: ConstrainedBox(
+            constraints: BoxConstraints(minHeight: box.maxHeight),
+            child: IntrinsicHeight(child: child),
+          ),
+        ),
+      );
 }
 
 class _FeatureRow extends StatelessWidget {

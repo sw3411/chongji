@@ -37,8 +37,8 @@ class _FriendsPageState extends ConsumerState<FriendsPage> {
       final f = await _social.friends();
       final pending = await _social.pendingRequests();
       for (final pr in pending) {
-        pr['requester_name'] =
-            await _social.nameOf(pr['requester_sub'] as String);
+        // CbClient 已把列名转成驼峰。
+        pr['requester_name'] = await _social.nameOf('${pr['requesterSub']}');
       }
       if (mounted) {
         setState(() {

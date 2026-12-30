@@ -1,7 +1,6 @@
-import 'dart:async';
 import 'dart:io' as io;
 import 'dart:ui' show ImageFilter;
-import 'dart:ui' as ui;
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -23,6 +22,7 @@ import '../../domain/models/meal_plan.dart';
 import '../../domain/models/medication.dart';
 import '../../domain/models/moment.dart';
 import '../../domain/models/pet.dart';
+import '../../domain/services/care_alerts.dart';
 import '../../domain/services/diet_calculator.dart';
 import '../../domain/services/health_calculator.dart';
 import '../../shared/widgets/common.dart';
@@ -30,6 +30,8 @@ import '../../shared/widgets/sync_button.dart';
 import '../diet/diet_page.dart' show dietPlansProvider;
 import '../health/quick_metric_sheet.dart';
 import '../timeline/memory_flashback.dart';
+import '../timeline/moment_hero.dart';
+import 'home_hero.dart';
 
 /// 首页：黄金比例宠物照片英雄区（液态玻璃数据托盘 + 视差轮播，无图自动折叠紧凑名片）+
 /// 4 格快捷 Bento 工具栏 + 聚合今日照护驾驶舱（喂食/饮水/用药一体打卡）+ 回忆卡 + AI 洞察 + 到期提醒 + 最近时刻。
@@ -40,13 +42,49 @@ class HomePage extends ConsumerStatefulWidget {
   ConsumerState<HomePage> createState() => _HomePageState();
 }
 
-class _HomePageState extends ConsumerState<HomePage> {
+class _HomePageState extends ConsumerState<HomePage>
+    with SingleTickerProviderStateMixin {
   final _scrollCtrl = ScrollController();
+
+  /// 托盘里体重数字的位置，顶栏据此把数字接过去。
+  final _trayAnchor = ValueNotifier<Offset?>(null);
+  SpringValue? _heroH;
+
+  static const _pullTrigger = 84.0;
+  bool _armed = false;
 
   @override
   void dispose() {
     _scrollCtrl.dispose();
+    _trayAnchor.dispose();
+    _heroH?.dispose();
     super.dispose();
+  }
+
+  /// 下拉过线后松手才同步；没松手前可以推回去取消。
+  bool _onScroll(ScrollNotification n) {
+    if (n.metrics.axis != Axis.vertical || n is! ScrollUpdateNotification) {
+      return false;
+    }
+    final over = n.metrics.pixels < -_pullTrigger;
+    if (n.dragDetails != null) {
+      if (over && !_armed) HapticFeedback.mediumImpact();
+      _armed = over;
+    } else if (_armed) {
+      _armed = false;
+      manualSyncCurrentPet(ref, context);
+    }
+    return false;
+  }
+
+  SpringValue _heroHeight(double target) {
+    final h = _heroH ??= SpringValue(
+      vsync: this,
+      value: target,
+      spring: Springs.smooth,
+    );
+    if (h.target != target) h.to(target, jump: reduceMotion(context));
+    return h;
   }
 
   @override
@@ -59,19 +97,57 @@ class _HomePageState extends ConsumerState<HomePage> {
           child: Column(
             children: [
               SizedBox(height: MediaQuery.paddingOf(context).top + 12),
-              const Row(
+              Row(
                 mainAxisAlignment: MainAxisAlignment.end,
-                children: [SyncButton()],
+                children: [
+                  const SyncButton(),
+                  IconButton(
+                    tooltip: '设置',
+                    icon: const Icon(PhosphorIconsDuotone.gear),
+                    onPressed: () => context.push('/settings'),
+                  ),
+                  const SizedBox(width: 8),
+                ],
               ),
               Expanded(
-                child: EmptyView(
+                child: Center(
+                  child: SingleChildScrollView(
+                    // 给悬浮导航栏让位。
+                    padding: const EdgeInsets.only(bottom: 88),
+                    child: EmptyView(
                   icon: PhosphorIconsDuotone.pawPrint,
                   title: '欢迎来到宠迹',
                   subtitle: '添加第一只宠物，开始记录它的健康、饮食与生活瞬间',
-                  action: FilledButton.icon(
-                    onPressed: () => context.push('/pet/new'),
-                    icon: const Icon(PhosphorIconsDuotone.plus),
-                    label: const Text('添加宠物'),
+                  action: Column(
+                    children: [
+                      FilledButton.icon(
+                        onPressed: () => context.push('/pet/new'),
+                        icon: const Icon(PhosphorIconsDuotone.plus),
+                        label: const Text('添加宠物'),
+                      ),
+                      const SizedBox(height: 20),
+                      Text(
+                        '以前用过宠迹？',
+                        style: AppTheme.footnote(
+                          context.palette.textSecondary,
+                        ),
+                      ),
+                      Wrap(
+                        alignment: WrapAlignment.center,
+                        children: [
+                          TextButton(
+                            onPressed: () => context.push('/settings/account'),
+                            child: const Text('登录账号'),
+                          ),
+                          TextButton(
+                            onPressed: () => context.push('/settings/backup'),
+                            child: const Text('恢复备份'),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
                   ),
                 ),
               ),
@@ -100,38 +176,72 @@ class _HomePageState extends ConsumerState<HomePage> {
         ? null
         : dues.reduce((a, b) => a.daysLeft <= b.daysLeft ? a : b);
 
+    final images = [
+      for (final m in petMoments)
+        for (final path in m.imagePaths)
+          if (ImageStore.exists(path)) path,
+    ].take(30).toList();
+    if (images.isEmpty &&
+        pet.avatarPath != null &&
+        ImageStore.exists(pet.avatarPath!)) {
+      images.add(pet.avatarPath!);
+    }
+    final media = MediaQuery.of(context);
+    final heroH = _heroHeight(
+      images.isEmpty
+          ? media.padding.top + 236
+          : (media.size.height * 0.5).clamp(340.0, 464.0),
+    );
+
     return Scaffold(
-      body: RefreshIndicator.adaptive(
-        onRefresh: () => manualSyncCurrentPet(ref, context),
-        child: ListView(
+      body: Stack(
+        children: [
+          NotificationListener<ScrollNotification>(
+            onNotification: _onScroll,
+            child: ListView(
           controller: _scrollCtrl,
+          physics: const BouncingScrollPhysics(
+            parent: AlwaysScrollableScrollPhysics(),
+          ),
           padding: EdgeInsets.zero,
           children: [
             _HeroSection(
               scrollController: _scrollCtrl,
+              height: heroH,
+              trayAnchor: _trayAnchor,
+              pullTrigger: _pullTrigger,
               pet: pet,
-              pets: pets,
-              images: [
-                for (final m in petMoments)
-                  for (final path in m.imagePaths)
-                    if (ImageStore.exists(path)) path,
-              ].take(30).toList(),
+              images: images,
               weight: weight?.value,
               weightDelta: weightChange?.$1,
               weightDeltaTone: deltaTone,
               bcs: bcs?.value?.toInt(),
               nextDue: nextDue,
             ),
-            // 每天都要做的事排最前，工具入口随后。
+            const Padding(
+              padding: EdgeInsets.fromLTRB(16, 14, 16, 0),
+              child: _QuickBentoBar(),
+            ),
             _TodayCareCard(pet: pet, records: records),
-            if (HealthCalculator.weightAlert(records) case final alertText?)
+            for (final alert
+                in ref.watch(careAlertsProvider(pet.id)).valueOrNull ??
+                    const <CareAlert>[])
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
                 child: StatusBanner(
-                  message: alertText,
+                  message: alert.message,
                   tone: StatusBannerTone.warning,
                 ),
               ),
+            if (flashbacks.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
+                child: _FlashbackBanner(moment: flashbacks.first),
+              ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
+              child: _InsightCard(pet: pet, records: records),
+            ),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16),
               child: Column(
@@ -161,19 +271,6 @@ class _HomePageState extends ConsumerState<HomePage> {
                 ],
               ),
             ),
-            const Padding(
-              padding: EdgeInsets.fromLTRB(16, 16, 16, 0),
-              child: _QuickBentoBar(),
-            ),
-            if (flashbacks.isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
-                child: _FlashbackBanner(moment: flashbacks.first),
-              ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
-              child: _InsightCard(pet: pet, records: records),
-            ),
             if (petMoments.isNotEmpty)
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -188,7 +285,7 @@ class _HomePageState extends ConsumerState<HomePage> {
                       trailing: SectionLink('全部', onTap: () => context.go('/timeline')),
                     ),
                     SizedBox(
-                      height: 152,
+                      height: 176 + 20 * (MediaQuery.textScalerOf(context).scale(1) - 1).clamp(0.0, 2.0),
                       child: ListView.separated(
                         scrollDirection: Axis.horizontal,
                         itemCount: petMoments.take(10).length,
@@ -200,20 +297,37 @@ class _HomePageState extends ConsumerState<HomePage> {
                   ],
                 ),
               ),
-            const SizedBox(height: 108),
+            const SizedBox(height: 116),
           ],
-        ),
+            ),
+          ),
+          HomeTopBar(
+            scroll: _scrollCtrl,
+            heroHeight: heroH,
+            trayAnchor: _trayAnchor,
+            weightText: weight?.value?.toStringAsFixed(1),
+            pet: pet,
+            pets: pets,
+            onSelectPet: (id) =>
+                ref.read(currentPetIdProvider.notifier).select(id),
+            onAddPet: () => context.push('/pet/new'),
+            onAi: () => context.push('/ai/chat'),
+            onSettings: () => context.push('/settings'),
+          ),
+        ],
       ),
     );
   }
 }
 
-/// 照片英雄区：轮播 + 视差 + 顶部宠物切换/AI入口 + 底部液态玻璃核心指标托盘（无图自动折叠紧凑名片）。
-class _HeroSection extends ConsumerStatefulWidget {
+/// 照片英雄区：视差大图 + 问候 + 底部液态玻璃核心指标托盘。
+class _HeroSection extends StatelessWidget {
   const _HeroSection({
     required this.pet,
-    this.scrollController,
-    required this.pets,
+    required this.scrollController,
+    required this.height,
+    required this.trayAnchor,
+    required this.pullTrigger,
     required this.images,
     this.weight,
     this.weightDelta,
@@ -223,371 +337,221 @@ class _HeroSection extends ConsumerStatefulWidget {
   });
 
   final Pet pet;
-  final List<Pet> pets;
   final List<String> images;
-  final ScrollController? scrollController;
+  final ScrollController scrollController;
+  final Animation<double> height;
+  final ValueNotifier<Offset?> trayAnchor;
+  final double pullTrigger;
   final double? weight;
   final double? weightDelta;
   final DeltaSemanticTone weightDeltaTone;
   final int? bcs;
   final DueItem? nextDue;
 
-  @override
-  ConsumerState<_HeroSection> createState() => _HeroSectionState();
-}
-
-class _HeroSectionState extends ConsumerState<_HeroSection> {
-  static final _aspectCache = <String, double>{};
-  double? _aspect;
-
-  static const _carouselInterval = Duration(seconds: 8);
-  PageController? _pageController;
-  Timer? _timer;
-  int _page = 0;
-
-  int get _pageCount => widget.images.isNotEmpty
-      ? widget.images.length
-      : (widget.pet.avatarPath != null ? 1 : 0);
-  bool get _carouselActive => _pageCount > 1;
-
-  void _ensureCarousel(int pageCount) {
-    if (pageCount > 1 && _pageController == null) {
-      _pageController = PageController();
-      _startTimer();
-    }
-  }
-
-  void _startTimer() {
-    _timer?.cancel();
-    if (!_carouselActive) return;
-    _timer = Timer.periodic(_carouselInterval, (_) {
-      if (!mounted ||
-          _pageController == null ||
-          !_pageController!.hasClients) {
-        return;
-      }
-      final next = (_page + 1) % _pageCount;
-      if (next == 0) {
-        _pageController!.jumpToPage(0);
-        setState(() => _page = 0);
-      } else {
-        _pageController!
-            .animateToPage(
-              next,
-              duration: const Duration(milliseconds: 450),
-              curve: Curves.easeOutCubic,
-            )
-            .whenComplete(() {
-              if (mounted) setState(() => _page = next);
-            });
-      }
-    });
-  }
-
-  void _onPageChanged(int i) {
-    setState(() => _page = i);
-    _startTimer();
-  }
-
-  @override
-  void initState() {
-    super.initState();
-    _loadAspect();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) {
-        _ensureCarousel(_pageCount);
-        setState(() {});
-      }
-    });
-  }
-
-  @override
-  void didUpdateWidget(covariant _HeroSection old) {
-    super.didUpdateWidget(old);
-    if (old.pet.avatarPath != widget.pet.avatarPath) {
-      _aspect = null;
-      _loadAspect();
-    }
-    if (old.pet.id != widget.pet.id) {
-      _page = 0;
-      _pageController?.jumpToPage(0);
-    }
-    _ensureCarousel(_pageCount);
-    if (!_carouselActive && _timer != null) {
-      _timer?.cancel();
-      _timer = null;
-      _pageController?.dispose();
-      _pageController = null;
-      _page = 0;
-    }
-  }
-
-  @override
-  void dispose() {
-    _timer?.cancel();
-    _pageController?.dispose();
-    super.dispose();
-  }
-
-  Future<void> _loadAspect() async {
-    final path = widget.pet.avatarPath;
-    if (path == null) return;
-    final cached = _aspectCache[path];
-    if (cached != null) {
-      if (mounted) setState(() => _aspect = cached);
-      return;
-    }
-    try {
-      final bytes = await io.File(path).readAsBytes();
-      final codec = await ui.instantiateImageCodec(bytes);
-      final frame = await codec.getNextFrame();
-      final image = frame.image;
-      _aspectCache[path] = image.height / image.width;
-      image.dispose();
-      if (mounted && widget.pet.avatarPath == path) {
-        setState(() => _aspect = _aspectCache[path]);
-      }
-    } catch (_) {}
-  }
+  double get _offset =>
+      scrollController.hasClients ? scrollController.offset : 0;
 
   @override
   Widget build(BuildContext context) {
     final dark = Theme.of(context).brightness == Brightness.dark;
     final statusTop = MediaQuery.paddingOf(context).top;
-    final screenH = MediaQuery.sizeOf(context).height;
-    final screenW = MediaQuery.sizeOf(context).width;
-    final pet = widget.pet;
-    final hasAvatar =
-        pet.avatarPath != null && ImageStore.exists(pet.avatarPath!);
-    final hasPhotoContent = widget.images.isNotEmpty || hasAvatar;
+    final hasPhoto = images.isNotEmpty;
     final fallback = LinearGradient(
       colors: dark ? AppTheme.sceneGradientDark : AppTheme.sceneGradientLight,
       begin: Alignment.topLeft,
       end: Alignment.bottomRight,
     );
 
-    final targetH = hasPhotoContent
-        ? (screenH * 0.49).clamp(336.0, 464.0)
-        : (statusTop + 224.0);
-    final photoH = hasPhotoContent && hasAvatar && _aspect != null
-        ? (screenW * _aspect!).clamp(targetH * 0.92, screenH * 0.55)
-        : targetH;
-    final hasParallax = widget.images.isNotEmpty;
-    final maxShift = photoH * 0.16;
-    final photoLayerH = hasParallax ? photoH * 1.16 : photoH;
-
-    return SizedBox(
-      height: photoH,
+    return AnimatedBuilder(
+      animation: height,
+      builder: (context, child) =>
+          SizedBox(height: height.value, child: child),
       child: Stack(
+        clipBehavior: Clip.none,
         children: [
-          Positioned(
-            top: hasParallax ? -maxShift : 0.0,
-            left: 0,
-            right: 0,
-            height: photoLayerH,
-            child: hasParallax && widget.scrollController != null
-                ? AnimatedBuilder(
-                    animation: widget.scrollController!,
-                    child: _buildPhotoPages(hasAvatar, fallback, pet),
-                    builder: (context, child) => Transform.translate(
-                      offset: Offset(
-                        0,
-                        (widget.scrollController!.offset * 0.35)
-                            .clamp(0.0, maxShift),
-                      ),
-                      child: child,
-                    ),
-                  )
-                : _buildPhotoPages(hasAvatar, fallback, pet),
-          ),
-          if (hasPhotoContent)
-            Positioned.fill(
-              child: IgnorePointer(
-                child: ColoredBox(
-                  color: Colors.black.withValues(alpha: dark ? 0.06 : 0.08),
-                ),
-              ),
-            ),
-          // 底部暗纱，让液态玻璃托盘与轮播点清晰可读。
-          Positioned(
-            left: 0,
-            right: 0,
-            bottom: 0,
-            height: hasPhotoContent ? 190 : 120,
-            child: const IgnorePointer(
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    colors: [
-                      Color(0x00000000),
-                      Color(0x28000000),
-                      Color(0x7A000000),
-                    ],
-                    stops: [0, 0.5, 1],
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                  ),
-                ),
-              ),
-            ),
-          ),
-          // 顶部暗纱。
-          if (hasPhotoContent)
-            Positioned(
-              top: 0,
-              left: 0,
-              right: 0,
-              height: screenH * 0.26,
-              child: const IgnorePointer(
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      colors: [
-                        Color(0x68000000),
-                        Color(0x1F000000),
-                        Color(0x00000000),
-                      ],
-                      stops: [0, 0.5, 1],
-                      begin: Alignment.topCenter,
-                      end: Alignment.bottomCenter,
+          Positioned.fill(
+            child: ClipRect(
+              clipper: const HeroBottomClipper(),
+              child: Stack(
+                fit: StackFit.expand,
+                clipBehavior: Clip.none,
+                children: [
+                  CircleReveal(
+                    id: pet.id,
+                    center: Offset(32, statusTop + homeBarHeight / 2),
+                    // 等第一张照片解码好再铺开，避免先闪一下底色。
+                    ready: () => images.isEmpty
+                        ? Future<void>.value()
+                        : precacheImage(
+                            HeroPhotos.provider(
+                              context,
+                              images.first,
+                              height.value,
+                            ),
+                            context,
+                            onError: (_, __) {},
+                          ),
+                    child: HeroPhotos(
+                      images: images,
+                      fallback: fallback,
+                      scroll: scrollController,
                     ),
                   ),
-                ),
+                  // 上下暗纱：顶栏、问候与托盘在任何照片上都读得清；下拉时一起拉长。
+                  AnimatedBuilder(
+                    animation: scrollController,
+                    builder: (context, child) => Positioned(
+                      left: 0,
+                      right: 0,
+                      bottom: 0,
+                      top: math.min(0, _offset),
+                      child: child!,
+                    ),
+                    child: const IgnorePointer(
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            colors: [
+                              Color(0x78000000),
+                              Color(0x26000000),
+                              Color(0x0F000000),
+                              Color(0x78000000),
+                            ],
+                            stops: [0, 0.3, 0.5, 1],
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ),
-          // 顶部导航 + 问候 + 无图轻引导。
+          ),
+          // 问候：上滑或下拉时淡出，不和顶栏打架。
           Positioned(
-            top: statusTop + 6,
-            left: 20,
-            right: 12,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: PetSwitcherChip(
-                        pet: pet,
-                        pets: widget.pets,
-                        onPhoto: true,
-                        onSelect: (id) =>
-                            ref.read(currentPetIdProvider.notifier).select(id),
-                        onAddPet: () => context.push('/pet/new'),
+            top: statusTop + homeBarHeight + 2,
+            left: 24,
+            right: 24,
+            child: AnimatedBuilder(
+              animation: scrollController,
+              builder: (context, child) => Opacity(
+                opacity: (1 - _offset.abs() / 110).clamp(0.0, 1.0),
+                child: child,
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  _Greeting(pet: pet, onPhoto: true),
+                  if (!hasPhoto)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 10),
+                      child: PressScale(
+                        child: GestureDetector(
+                          onTap: () => context.push('/moment/new'),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 8,
+                            ),
+                            decoration: BoxDecoration(
+                              color: Colors.white.withValues(alpha: 0.18),
+                              borderRadius: BorderRadius.circular(18),
+                              border: Border.all(
+                                color: Colors.white.withValues(alpha: 0.26),
+                                width: 0.8,
+                              ),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(
+                                  PhosphorIconsDuotone.cameraPlus,
+                                  size: 15,
+                                  color: Colors.white,
+                                ),
+                                const SizedBox(width: 6),
+                                Flexible(
+                                  child: Text(
+                                    '拍一张生活照，当它的封面',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: AppTheme.footnote(Colors.white)
+                                        .copyWith(fontWeight: FontWeight.w600),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
                       ),
                     ),
-                    const SyncButtonLight(),
-                    IconButton(
-                      icon: const Icon(
-                        PhosphorIconsDuotone.sparkle,
-                        color: Colors.white,
-                        shadows: AppTheme.bannerShadow,
-                      ),
-                      tooltip: 'AI 助手',
-                      visualDensity: VisualDensity.compact,
-                      onPressed: () => context.push('/ai/chat'),
-                    ),
-                    IconButton(
-                      icon: const Icon(
-                        PhosphorIconsDuotone.gear,
-                        color: Colors.white,
-                        shadows: AppTheme.bannerShadow,
-                      ),
-                      tooltip: '设置',
-                      visualDensity: VisualDensity.compact,
-                      onPressed: () => context.push('/settings'),
-                    ),
-                  ],
-                ),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(4, 6, 12, 0),
-                  child: _Greeting(pet: pet, onPhoto: true),
-                ),
-                if (!hasPhotoContent)
-                  Padding(
-                    padding: const EdgeInsets.only(left: 4, top: 10),
-                    child: InkWell(
-                      onTap: () => context.push('/moment/new'),
-                      borderRadius: BorderRadius.circular(14),
+                ],
+              ),
+            ),
+          ),
+          // 下拉提示：过线后图标转正，松手即同步。
+          Positioned(
+            top: statusTop + homeBarHeight - 2,
+            left: 0,
+            right: 0,
+            child: IgnorePointer(
+              child: AnimatedBuilder(
+                animation: scrollController,
+                builder: (context, _) {
+                  final pull = math.max(0.0, -_offset);
+                  if (pull < 8) return const SizedBox.shrink();
+                  final k = (pull / pullTrigger).clamp(0.0, 1.0);
+                  return Opacity(
+                    opacity: k,
+                    child: Center(
                       child: Container(
                         padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 5,
+                          horizontal: 14,
+                          vertical: 8,
                         ),
                         decoration: BoxDecoration(
-                          color: Colors.white.withValues(alpha: 0.16),
-                          borderRadius: BorderRadius.circular(14),
-                          border: Border.all(
-                            color: Colors.white.withValues(alpha: 0.24),
-                            width: 0.8,
-                          ),
+                          color: Colors.black.withValues(alpha: 0.42),
+                          borderRadius: BorderRadius.circular(20),
                         ),
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            const Icon(
-                              PhosphorIconsDuotone.cameraPlus,
-                              size: 14,
-                              color: Colors.white,
-                            ),
-                            const SizedBox(width: 5),
-                            Text(
-                              '记录一张生活照，点亮它的专属封面',
-                              style: AppTheme.captionSm(Colors.white).copyWith(
-                                fontWeight: FontWeight.w600,
+                            Transform.rotate(
+                              angle: k * math.pi * 1.5,
+                              child: const Icon(
+                                PhosphorIconsBold.arrowsClockwise,
+                                size: 16,
+                                color: Colors.white,
                               ),
+                            ),
+                            const SizedBox(width: 7),
+                            Text(
+                              k >= 1 ? '松手同步' : '下拉同步',
+                              style: AppTheme.footnote(Colors.white)
+                                  .copyWith(fontWeight: FontWeight.w600),
                             ),
                           ],
                         ),
                       ),
                     ),
-                  ),
-              ],
-            ),
-          ),
-          // 轮播指示点（位于玻璃托盘上方）。
-          if (_carouselActive)
-            Positioned(
-              right: 22,
-              bottom: 112,
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                decoration: BoxDecoration(
-                  color: Colors.black.withValues(alpha: 0.30),
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    for (var d = 0; d < _pageCount; d++) ...[
-                      if (d > 0) const SizedBox(width: 4),
-                      AnimatedContainer(
-                        duration: Motion.fast,
-                        curve: Motion.curve,
-                        width: d == _page ? 12 : 4,
-                        height: 4,
-                        decoration: BoxDecoration(
-                          color: d == _page
-                              ? Colors.white
-                              : Colors.white.withValues(alpha: 0.45),
-                          borderRadius: BorderRadius.circular(2),
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
+                  );
+                },
               ),
             ),
-          // 底部液态玻璃核心指标托盘（体重 · BCS · 下次到期）。
+          ),
           Positioned(
             left: 16,
             right: 16,
             bottom: 14,
             child: _HeroGlassTray(
-              weight: widget.weight,
-              weightDelta: widget.weightDelta,
-              weightDeltaTone: widget.weightDeltaTone,
-              bcs: widget.bcs,
-              nextDue: widget.nextDue,
+              trayAnchor: trayAnchor,
+              weight: weight,
+              weightDelta: weightDelta,
+              weightDeltaTone: weightDeltaTone,
+              bcs: bcs,
+              nextDue: nextDue,
               onWeightTap: () => showQuickMetricSheet(context),
               onBcsTap: () => showQuickMetricSheet(context, initialBcs: true),
               onDueTap: () => context.go('/health'),
@@ -597,81 +561,11 @@ class _HeroSectionState extends ConsumerState<_HeroSection> {
       ),
     );
   }
-
-  Widget _buildPhotoPages(bool hasAvatar, Gradient fallback, Pet pet) {
-    return _pageCount > 1 || widget.images.isNotEmpty
-        ? PageView.builder(
-            controller: _pageController,
-            itemCount: _pageCount,
-            onPageChanged: _onPageChanged,
-            itemBuilder: (context, i) {
-              final path = widget.images.isNotEmpty
-                  ? widget.images[i]
-                  : widget.pet.avatarPath!;
-              return ClipRect(
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    ImageFiltered(
-                      imageFilter: ImageFilter.blur(
-                        sigmaX: 26,
-                        sigmaY: 26,
-                        tileMode: TileMode.clamp,
-                      ),
-                      child: Image.file(
-                        io.File(path),
-                        fit: BoxFit.cover,
-                        cacheWidth: 220,
-                        errorBuilder: (_, __, ___) => const SizedBox.shrink(),
-                      ),
-                    ),
-                    ShaderMask(
-                      blendMode: BlendMode.dstIn,
-                      shaderCallback: (rect) {
-                        return const LinearGradient(
-                          begin: Alignment.topCenter,
-                          end: Alignment.bottomCenter,
-                          colors: [
-                            Colors.transparent,
-                            Colors.black,
-                            Colors.black,
-                            Colors.transparent,
-                          ],
-                          stops: [0, 0.24, 0.76, 1],
-                        ).createShader(rect);
-                      },
-                      child: Center(
-                        child: Image.file(
-                          io.File(path),
-                          fit: BoxFit.fitWidth,
-                          errorBuilder: (_, __, ___) => DecoratedBox(
-                            decoration: BoxDecoration(gradient: fallback),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              );
-            },
-          )
-        : hasAvatar
-            ? Align(
-                alignment: Alignment.topCenter,
-                child: Image.file(
-                  io.File(pet.avatarPath!),
-                  fit: BoxFit.fitWidth,
-                  cacheWidth: 1080,
-                  errorBuilder: (_, __, ___) =>
-                      DecoratedBox(decoration: BoxDecoration(gradient: fallback)),
-                ),
-              )
-            : DecoratedBox(decoration: BoxDecoration(gradient: fallback));
-  }
 }
 
 class _HeroGlassTray extends StatelessWidget {
   const _HeroGlassTray({
+    required this.trayAnchor,
     required this.weight,
     required this.weightDelta,
     this.weightDeltaTone = DeltaSemanticTone.neutral,
@@ -682,6 +576,7 @@ class _HeroGlassTray extends StatelessWidget {
     required this.onDueTap,
   });
 
+  final ValueNotifier<Offset?> trayAnchor;
   final double? weight;
   final double? weightDelta;
   final DeltaSemanticTone weightDeltaTone;
@@ -779,32 +674,26 @@ class _HeroGlassTray extends StatelessWidget {
                         ],
                       ),
                       const SizedBox(height: 4),
-                      FittedBox(
-                        fit: BoxFit.scaleDown,
-                        alignment: Alignment.centerLeft,
-                        child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.baseline,
-                          textBaseline: TextBaseline.alphabetic,
-                          children: [
-                            Text(
-                              weight == null ? '—' : weight!.toStringAsFixed(1),
-                              style: AppTheme.displayNumber(
-                                Colors.white,
-                                size: 32,
-                              ),
+                      // 有体重时这里只占位，真正的数字由顶栏那一层画，滚动时才能飞过去。
+                      if (weight == null)
+                        Text(
+                          '去记一次',
+                          maxLines: 1,
+                          style: AppTheme.cardTitle(Colors.white)
+                              .copyWith(height: 2),
+                        )
+                      else
+                        _TrayAnchor(
+                          anchor: trayAnchor,
+                          child: Opacity(
+                            opacity: 0,
+                            alwaysIncludeSemantics: true,
+                            child: WeightNumber(
+                              text: weight!.toStringAsFixed(1),
+                              color: Colors.white,
                             ),
-                            const SizedBox(width: 3),
-                            Text(
-                              'kg',
-                              style: TextStyle(
-                                fontSize: 13,
-                                fontWeight: FontWeight.w500,
-                                color: Colors.white.withValues(alpha: 0.82),
-                              ),
-                            ),
-                          ],
+                          ),
                         ),
-                      ),
                     ],
                   ),
                 ),
@@ -920,6 +809,50 @@ class _HeroGlassTray extends StatelessWidget {
         margin: const EdgeInsets.symmetric(horizontal: 10),
         color: Colors.white.withValues(alpha: 0.20),
       );
+}
+
+/// 汇报子组件相对大图底边的位置；大图高度变化时不需要重新量。
+class _TrayAnchor extends StatefulWidget {
+  const _TrayAnchor({required this.anchor, required this.child});
+
+  final ValueNotifier<Offset?> anchor;
+  final Widget child;
+
+  @override
+  State<_TrayAnchor> createState() => _TrayAnchorState();
+}
+
+class _TrayAnchorState extends State<_TrayAnchor> {
+  void _measure() {
+    if (!mounted) return;
+    final box = context.findRenderObject();
+    if (box is! RenderBox || !box.hasSize) return;
+    // 托盘固定贴着大图底边：用托盘自身的底边 + 外边距换算。
+    final tray = context.findAncestorWidgetOfExactType<_HeroGlassTray>();
+    if (tray == null) return;
+    RenderBox? trayBox;
+    context.visitAncestorElements((e) {
+      if (e.widget == tray) {
+        trayBox = e.findRenderObject() as RenderBox?;
+        return false;
+      }
+      return true;
+    });
+    final t = trayBox;
+    if (t == null || !t.hasSize) return;
+    final o = box.localToGlobal(Offset.zero, ancestor: t);
+    final next = Offset(o.dx + 16, t.size.height - o.dy + 14);
+    if (widget.anchor.value != next) widget.anchor.value = next;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    // 字号或屏幕尺寸变化都会重建到这里。
+    MediaQuery.textScalerOf(context);
+    MediaQuery.sizeOf(context);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _measure());
+    return widget.child;
+  }
 }
 
 /// 4 格快捷 Bento 工具条：消费账本 / 健康日历 / 就诊健康卡 / AI 速记。
@@ -1172,6 +1105,10 @@ class _TodayCareCard extends ConsumerWidget {
       return const SizedBox.shrink();
     }
 
+    final waterStyle = AppTheme.footnote(p.textPrimary).copyWith(
+      fontWeight: FontWeight.w600,
+      fontFeatures: const [FontFeature.tabularFigures()],
+    );
     final meals = todayPlan?.meals ?? const [];
     final waterGoal = targetWater?.round() ?? 0;
     final waterProgress =
@@ -1192,12 +1129,31 @@ class _TodayCareCard extends ConsumerWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          AppSectionHeader(
-            title: '今日照护',
-            icon: PhosphorIconsDuotone.bowlFood,
-            iconColor: p.success,
-            badge: totalTasks > 0 ? '$doneTasks/$totalTasks' : null,
-            trailing: SectionLink('饮食计划', onTap: () => context.go('/diet')),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(2, 20, 0, 10),
+            child: Row(
+              children: [
+                if (totalTasks > 0) ...[
+                  CareRing(
+                    done: doneTasks,
+                    total: totalTasks,
+                    scopeId: '${pet.id}-$today',
+                  ),
+                  const SizedBox(width: 9),
+                ],
+                Text('今日照护', style: AppTheme.cardTitle(p.textPrimary)),
+                if (totalTasks > 0) ...[
+                  const SizedBox(width: 7),
+                  RollingNumber(
+                    '$doneTasks/$totalTasks',
+                    style: AppTheme.footnote(p.textSecondary)
+                        .copyWith(fontWeight: FontWeight.w700),
+                  ),
+                ],
+                const Spacer(),
+                SectionLink('饮食计划', onTap: () => context.go('/diet')),
+              ],
+            ),
           ),
           if (totalTasks > 0 && doneTasks >= totalTasks)
             Padding(
@@ -1242,29 +1198,26 @@ class _TodayCareCard extends ConsumerWidget {
                       ],
                     ),
                     const SizedBox(height: 8),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [
-                        for (var i = 0; i < meals.length; i++)
-                          _MealCheckPill(
-                            label:
-                                '${meals[i].time.isEmpty ? '' : '${meals[i].time} '}${meals[i].name}',
-                            checked: care.checkedMeals.contains(i),
-                            meta: care.mealNoteOf(i),
-                            onTap: () async {
-                              HapticFeedback.selectionClick();
-                              if (!await ensureWritable(ref, context, pet.id)) {
-                                return;
-                              }
-                              await ref
-                                  .read(dailyCareProvider.notifier)
-                                  .toggleMeal(pet.id, i, today);
-                              autoPushIfNeeded(ref, pet.id);
-                            },
-                          ),
-                      ],
-                    ),
+                    for (var i = 0; i < meals.length; i++)
+                      Padding(
+                        padding: EdgeInsets.only(top: i == 0 ? 0 : 8),
+                        child: _MealCheckRow(
+                          time: meals[i].time,
+                          name: meals[i].name,
+                          checked: care.checkedMeals.contains(i),
+                          meta: care.mealNoteOf(i),
+                          onTap: () async {
+                            HapticFeedback.selectionClick();
+                            if (!await ensureWritable(ref, context, pet.id)) {
+                              return;
+                            }
+                            await ref
+                                .read(dailyCareProvider.notifier)
+                                .toggleMeal(pet.id, i, today);
+                            autoPushIfNeeded(ref, pet.id);
+                          },
+                        ),
+                      ),
                     if (waterGoal > 0 || medPlans.isNotEmpty) ...[
                       const SizedBox(height: 12),
                       Divider(height: 1, color: p.divider),
@@ -1277,15 +1230,21 @@ class _TodayCareCard extends ConsumerWidget {
                         Icon(PhosphorIconsDuotone.drop, size: 15, color: p.info),
                         const SizedBox(width: 5),
                         Expanded(
-                          child: Text(
-                            '饮水 ${care.waterMl} / $waterGoal ml'
-                            '${care.updatedBy.isEmpty ? '' : ' · ${care.updatedBy}'}',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: AppTheme.footnote(p.textPrimary).copyWith(
-                              fontWeight: FontWeight.w600,
-                              fontFeatures: const [
-                                FontFeature.tabularFigures(),
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            alignment: Alignment.centerLeft,
+                            child: Row(
+                              children: [
+                                Text('饮水 ', style: waterStyle),
+                                RollingNumber(
+                                  '${care.waterMl}',
+                                  style: waterStyle,
+                                ),
+                                Text(
+                                  ' / $waterGoal ml'
+                                  '${care.updatedBy.isEmpty ? '' : ' · ${care.updatedBy}'}',
+                                  style: waterStyle,
+                                ),
                               ],
                             ),
                           ),
@@ -1302,14 +1261,12 @@ class _TodayCareCard extends ConsumerWidget {
                       ],
                     ),
                     const SizedBox(height: 8),
-                    ClipRRect(
-                      borderRadius: BorderRadius.circular(4),
-                      child: LinearProgressIndicator(
-                        value: waterProgress,
-                        minHeight: 6,
-                        backgroundColor: p.surfaceAlt,
-                        color: waterProgress >= 1.0 ? p.success : p.info,
-                      ),
+                    LiquidBar(
+                      value: waterProgress,
+                      background: p.surfaceAlt,
+                      colors: waterProgress >= 1.0
+                          ? [p.success.withValues(alpha: 0.7), p.success]
+                          : [p.info.withValues(alpha: 0.6), p.info],
                     ),
                     if (medPlans.isNotEmpty) ...[
                       const SizedBox(height: 12),
@@ -1439,15 +1396,18 @@ class _TodayCareCard extends ConsumerWidget {
   }
 }
 
-class _MealCheckPill extends StatelessWidget {
-  const _MealCheckPill({
-    required this.label,
+/// 一餐一行：点哪里，颜色就从哪里铺开。
+class _MealCheckRow extends StatelessWidget {
+  const _MealCheckRow({
+    required this.time,
+    required this.name,
     required this.checked,
     required this.onTap,
     this.meta,
   });
 
-  final String label;
+  final String time;
+  final String name;
   final bool checked;
   final VoidCallback onTap;
   final String? meta;
@@ -1455,52 +1415,104 @@ class _MealCheckPill extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = context.palette;
-    return PressScale(
-      child: InkWell(
+    return Semantics(
+      button: true,
+      checked: checked,
+      child: InkFill(
+        filled: checked,
         onTap: onTap,
-        borderRadius: BorderRadius.circular(12),
-        child: AnimatedContainer(
-          duration: Motion.fast,
-          curve: Motion.curve,
-          constraints: const BoxConstraints(minHeight: 40),
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-          decoration: BoxDecoration(
-            color: checked ? p.successSoft : p.surfaceAlt,
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(
-              color: checked ? p.success.withValues(alpha: 0.45) : p.divider,
-              width: 0.9,
-            ),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(
-                checked
-                    ? PhosphorIconsFill.checkCircle
-                    : PhosphorIconsRegular.circle,
-                size: 17,
-                color: checked ? p.success : p.textTertiary,
-              ),
-              const SizedBox(width: 5),
-              Flexible(
-                child: Text(
-                  meta == null || meta!.isEmpty ? label : '$label · $meta',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: AppTheme.footnote(
-                    checked ? p.success : p.textPrimary,
-                  ).copyWith(
-                    fontWeight: checked ? FontWeight.w700 : FontWeight.w500,
+        radius: 15,
+        // 白字压在渐变上，取较深的两档保证读得清。
+        fill: const LinearGradient(
+          colors: [AppTheme.terracotta, AppTheme.brandTerracotta],
+        ),
+        builder: (context, t) {
+          final fg = Color.lerp(p.textPrimary, Colors.white, t)!;
+          return Container(
+            constraints: const BoxConstraints(minHeight: 46),
+            padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 8),
+            child: Row(
+              children: [
+                CustomPaint(
+                  size: const Size.square(22),
+                  painter: _CheckPainter(t, fg),
+                ),
+                const SizedBox(width: 10),
+                if (time.isNotEmpty) ...[
+                  Text(
+                    time,
+                    style: AppTheme.footnote(fg).copyWith(
+                      fontWeight: FontWeight.w600,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                  const SizedBox(width: 9),
+                ],
+                Expanded(
+                  child: Text(
+                    name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: AppTheme.subhead(fg)
+                        .copyWith(fontWeight: FontWeight.w600),
                   ),
                 ),
-              ),
-            ],
-          ),
-        ),
+                if (meta != null && meta!.isNotEmpty)
+                  Flexible(
+                    child: Text(
+                      meta!,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppTheme.captionSm(fg.withValues(alpha: 0.85)),
+                    ),
+                  ),
+              ],
+            ),
+          );
+        },
       ),
     );
   }
+}
+
+/// 圆圈里的对勾，随进度一笔画出来。
+class _CheckPainter extends CustomPainter {
+  _CheckPainter(this.t, this.color);
+
+  final double t;
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final r = size.width / 2;
+    canvas.drawCircle(
+      Offset(r, r),
+      r - 1.5,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.7
+        ..color = color.withValues(alpha: 0.4 + 0.5 * t),
+    );
+    final k = ((t - 0.25) / 0.75).clamp(0.0, 1.0);
+    if (k == 0) return;
+    final path = Path()
+      ..moveTo(size.width * 0.29, size.height * 0.52)
+      ..lineTo(size.width * 0.44, size.height * 0.67)
+      ..lineTo(size.width * 0.71, size.height * 0.37);
+    final m = path.computeMetrics().first;
+    canvas.drawPath(
+      m.extractPath(0, m.length * k),
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2.4
+        ..strokeCap = StrokeCap.round
+        ..strokeJoin = StrokeJoin.round
+        ..color = color,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_CheckPainter old) => old.t != t || old.color != color;
 }
 
 /// 环境光头部：极淡暖光渐变过渡进画布。
@@ -1554,9 +1566,9 @@ class _Greeting extends StatelessWidget {
     const weekdays = ['一', '二', '三', '四', '五', '六', '日'];
     final tail = pet.birthday == null
         ? ''
-        : '，我们的${pet.name} ${HealthCalculator.ageText(pet.birthday)}啦';
+        : '\n${pet.name} ${HealthCalculator.ageText(pet.birthday)}啦';
     return Text(
-      '${helloNow()}，今天是${now.month}月${now.day}日 星期${weekdays[now.weekday - 1]}$tail',
+      '${helloNow()}，${now.month}月${now.day}日 星期${weekdays[now.weekday - 1]}$tail',
       style: AppTheme.subhead(subColor).copyWith(
         shadows: onPhoto ? AppTheme.bannerShadow : null,
       ),
@@ -1621,7 +1633,7 @@ class _MomentCard extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Container(
-                height: 94,
+                height: 118,
                 width: double.infinity,
                 decoration: BoxDecoration(
                   borderRadius: BorderRadius.circular(16),
@@ -1630,10 +1642,20 @@ class _MomentCard extends StatelessWidget {
                 ),
                 clipBehavior: Clip.antiAlias,
                 child: hasPhoto
-                    ? Image.file(
-                        io.File(moment.imagePaths.first),
-                        fit: BoxFit.cover,
-                        errorBuilder: (_, __, ___) => _coverPlaceholder(color),
+                    ? MomentHero(
+                        id: moment.id,
+                        radius: 16,
+                        child: Image.file(
+                          io.File(moment.imagePaths.first),
+                          fit: BoxFit.cover,
+                          width: double.infinity,
+                          height: double.infinity,
+                          cacheHeight:
+                              (118 * MediaQuery.devicePixelRatioOf(context))
+                                  .round(),
+                          errorBuilder: (_, __, ___) =>
+                              _coverPlaceholder(color),
+                        ),
                       )
                     : _coverPlaceholder(color),
               ),
@@ -1772,6 +1794,7 @@ class _DueGroup extends ConsumerWidget {
     final nextText = cycle == null ? '' : '\n下次提醒：${next.month}月${next.day}日';
     final ok = await showModalBottomSheet<bool>(
       context: context,
+      useRootNavigator: true, // 盖住底部导航栏
       builder: (sheetCtx) {
         final p = sheetCtx.palette;
         return SafeArea(

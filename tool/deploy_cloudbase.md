@@ -1,6 +1,6 @@
 # 宠迹 CloudBase 部署手册（v2 · 已开通）
 
-> ⚠️ **2026-12-24 变更**：旧环境 `chongji-d7gfdrarq2e6f3220` 到期后已销毁（数据不可恢复）。现用环境 `chongji-sw-d8gaeo8f4362b6efc`（ap-shanghai，体验版，2026-12-24 重建，到期 2027-06-24，匿名+手机短信默认通道），`cb_client.dart` 的 `defaultEnvId` 已改为新环境。下文为 2026-10-09 首次部署记录，仅作流程参考。
+> ⚠️ **2026-12-24 变更**：旧环境 `chongji-d7gfdrarq2e6f3220` 到期后已销毁（数据不可恢复）。现用环境 `chongji-sw-d8gaeo8f4362b6efc`（ap-shanghai，体验版，2026-12-24 重建，到期 2027-06-24，匿名+邮箱验证码+用户名密码；自带短信通道 2026-11 已下线），`cb_client.dart` 的 `defaultEnvId` 已改为新环境。下文为 2026-10-09 首次部署记录，仅作流程参考。
 >
 > 环境：`chongji-d7gfdrarq2e6f3220`（ap-shanghai，个人版，2026-10-09 开通，到期 2026-11-09）
 > 代码：`lib/core/cloud/cb_client.dart` + `cb_space_sync.dart`（envId 已填入）
@@ -17,7 +17,7 @@
 | `family_keyrings` | code(PK→families), wrapped(jsonb), owner_uid | 密码/恢复码包裹的 dataKey |
 | `family_images` | (code,name) PK, bytes(bytea) | 图片密文 |
 
-索引：idx_families_owner / idx_families_pet；RLS：三表对 anon/authenticated 全放开（App 层家庭模型自行管权）。
+索引：idx_families_owner / idx_families_pet；RLS：初始为全放开；执行 `cloudbase/migrations/20261230000000_harden_rls.sql` 后按成员/本人/好友收紧，见 `cloudbase/README.md`。
 
 ## ⚠️ 已知问题（平台侧）
 

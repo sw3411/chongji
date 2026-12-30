@@ -371,8 +371,8 @@ class PetDetailPage extends ConsumerWidget {
           try {
             await NotificationService.cancelPet(pet.id);
           } catch (_) {}
-          await ref.read(petRepoProvider).hardDelete(pet.id);
           try {
+            // 先解绑再删数据：否则后台同步可能把宠物又拉回来。
             final space =
                 await ref.read(cloudSpaceRepoProvider).getByPet(pet.id);
             if (space != null) {
@@ -382,6 +382,10 @@ class PetDetailPage extends ConsumerWidget {
                 await ref.read(spaceSyncProvider).leaveSpace(space);
               }
             }
+          } catch (_) {}
+          await ref.read(petRepoProvider).hardDelete(pet.id);
+          try {
+            await rescheduleMedicationReminders(ref.read);
             await rescheduleDailyDigest(ref.read);
           } catch (_) {}
           if (context.mounted) {

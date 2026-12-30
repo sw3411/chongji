@@ -45,7 +45,8 @@
 
 - 腾讯云 CloudBase，环境 ID `chongji-sw-d8gaeo8f4362b6efc`（ap-shanghai，体验版，2026-12-24 重建，到期 2027-06-24；旧环境 `chongji-d7gfdrarq2e6f3220` 到期已销毁）
 - PostgREST 网关：`https://chongji-sw-d8gaeo8f4362b6efc.api.tcloudbasegateway.com/v1/rdb/rest/`
-- 认证：匿名 signIn（sub 即身份）；手机号验证码用于跨设备找回
+- 认证：匿名 signIn（sub 即身份）；**邮箱验证码**（默认）或用户名密码用于跨设备找回。自带短信通道 2026-11 已下线，手机号收不到验证码
+- 换登录账号后 sub 会变：`CbSpaceSync._adoptIdentity` 在下次同步时把成员表的旧身份换成新身份，角色不变。执行云端加固后旧身份的行不可见，只能重新登记为普通成员，所以**主人要先换好邮箱账号并同步一次，再执行加固 SQL**
 - 蛇形列名（REST 层）↔ 驼峰键（App 层），转换在 `_pgFromDb/_pgToDb`
 - 迁移后 schema cache 有 2-3 分钟延迟，新表/新列立刻查会 400——等一会再验
 
@@ -69,6 +70,17 @@ flutter build apk --release  # 产物在 build/app/outputs/flutter-apk/
 - 输入限长：标题 100 / 备注 2000 / 评论 500
 - 最新可用 APK 命名规则：`chongji-<主题>-<月日>.apk`（当前 `chongji-ai-1021.apk`）
 - 历史经验教训见 WorkBuddy workspace 记忆库（`.workbuddy/memory/2026-10-1*.md`），含 12 轮 QA 的踩坑记录
+
+## 2026-12-30 稳定性与权限修复（以此为准，旧条目有出入时忽略旧条目）
+
+- **同步**：推送用 `version=eq.N` 条件更新（`pgCompareAndSet`），被抢先则重新拉取合并再推；同一家庭的同步排队执行。离线修改在**拉取之前**判断，拉取后再用 `localAheadOf` 比内容补推。
+- **删除只认墓碑**：快照里缺席不等于删除（可能只是本机还没推送），不要恢复旧的「删除对齐」。
+- **「仅自己」的时刻**在家庭快照里只是空墓碑，家人看不到内容。
+- **配对码** `123456-ABCD-EFGH`：前 6 位定位，后 8 位从不上传。旧 6 位码不再支持，家人需一起升级。
+- **云端权限**：加固 SQL 在 `cloudbase/`，需手动执行；App 先调 `/rpc/chongji_*`，函数不存在（404）时退回直接读写表，执行前后都能用。
+- **`ensureWritable` 不等网络**：只查本机角色，同步在后台跑。
+- **提醒**：`rescheduleAllReminders` 在启动、跨天回前台时续排（用药通知只预排 7 天）。
+- **时间**：写云端一律带时区（UTC），`CbSocial` 读出时转本地时间。
 
 ## 当前状态（2026-10-21）
 

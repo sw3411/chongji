@@ -146,6 +146,7 @@ class _FamilyPageState extends ConsumerState<FamilyPage> {
           );
     await showModalBottomSheet<void>(
       context: context,
+      useRootNavigator: true, // 盖住底部导航栏
       builder: (sheet) => SafeArea(
         child: Padding(
           padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
@@ -325,6 +326,7 @@ class _FamilyPageState extends ConsumerState<FamilyPage> {
   Future<void> _familySheet(Pet pet, CloudSpace space) async {
     await showModalBottomSheet<void>(
       context: context,
+      useRootNavigator: true, // 盖住底部导航栏
       isScrollControlled: true,
       builder: (sheetCtx) => DraggableScrollableSheet(
         expand: false,

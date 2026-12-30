@@ -283,6 +283,7 @@ class _AiChatPageState extends ConsumerState<AiChatPage> {
   Future<void> _showHistory() async {
     await showModalBottomSheet<void>(
       context: context,
+      useRootNavigator: true, // 盖住底部导航栏
       isScrollControlled: true,
       builder: (sheetCtx) => DraggableScrollableSheet(
         expand: false,

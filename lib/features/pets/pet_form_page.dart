@@ -109,6 +109,7 @@ class _PetFormPageState extends ConsumerState<PetFormPage> {
     final p = context.palette;
     final action = await showModalBottomSheet<String>(
       context: context,
+      useRootNavigator: true, // 盖住底部导航栏
       builder: (sheetCtx) => SafeArea(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -472,6 +473,7 @@ class _BreedField extends StatelessWidget {
   Future<void> _openPicker(BuildContext context) async {
     final picked = await showModalBottomSheet<String>(
       context: context,
+      useRootNavigator: true, // 盖住底部导航栏
       isScrollControlled: true,
       builder: (context) => _BreedPickerSheet(species: species),
     );

@@ -313,6 +313,7 @@ class _WeeklyReportPageState extends ConsumerState<WeeklyReportPage> {
     final p = context.palette;
     showModalBottomSheet<void>(
       context: context,
+      useRootNavigator: true, // 盖住底部导航栏
       constraints: const BoxConstraints(maxHeight: 460),
       builder: (context) => SafeArea(
         child: Column(

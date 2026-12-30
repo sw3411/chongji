@@ -170,6 +170,7 @@ class _AiSettingsPageState extends ConsumerState<AiSettingsPage> {
     }
     final picked = await showModalBottomSheet<String>(
       context: context,
+      useRootNavigator: true, // 盖住底部导航栏
       isScrollControlled: true,
       builder: (ctx) => _ModelSheet(
         models: _models,

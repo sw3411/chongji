@@ -97,19 +97,57 @@ class _HomePageState extends ConsumerState<HomePage>
           child: Column(
             children: [
               SizedBox(height: MediaQuery.paddingOf(context).top + 12),
-              const Row(
+              Row(
                 mainAxisAlignment: MainAxisAlignment.end,
-                children: [SyncButton()],
+                children: [
+                  const SyncButton(),
+                  IconButton(
+                    tooltip: '设置',
+                    icon: const Icon(PhosphorIconsDuotone.gear),
+                    onPressed: () => context.push('/settings'),
+                  ),
+                  const SizedBox(width: 8),
+                ],
               ),
               Expanded(
-                child: EmptyView(
+                child: Center(
+                  child: SingleChildScrollView(
+                    // 给悬浮导航栏让位。
+                    padding: const EdgeInsets.only(bottom: 88),
+                    child: EmptyView(
                   icon: PhosphorIconsDuotone.pawPrint,
                   title: '欢迎来到宠迹',
                   subtitle: '添加第一只宠物，开始记录它的健康、饮食与生活瞬间',
-                  action: FilledButton.icon(
-                    onPressed: () => context.push('/pet/new'),
-                    icon: const Icon(PhosphorIconsDuotone.plus),
-                    label: const Text('添加宠物'),
+                  action: Column(
+                    children: [
+                      FilledButton.icon(
+                        onPressed: () => context.push('/pet/new'),
+                        icon: const Icon(PhosphorIconsDuotone.plus),
+                        label: const Text('添加宠物'),
+                      ),
+                      const SizedBox(height: 20),
+                      Text(
+                        '以前用过宠迹？',
+                        style: AppTheme.footnote(
+                          context.palette.textSecondary,
+                        ),
+                      ),
+                      Wrap(
+                        alignment: WrapAlignment.center,
+                        children: [
+                          TextButton(
+                            onPressed: () => context.push('/settings/account'),
+                            child: const Text('登录账号'),
+                          ),
+                          TextButton(
+                            onPressed: () => context.push('/settings/backup'),
+                            child: const Text('恢复备份'),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
                   ),
                 ),
               ),

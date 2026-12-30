@@ -16,6 +16,9 @@ import 'package:chongji/domain/models/moment.dart';
 import 'package:chongji/domain/models/pet.dart';
 import 'package:chongji/features/health/weight_chart.dart';
 import 'package:chongji/features/home/home_hero.dart';
+import 'package:chongji/features/settings/backup_page.dart';
+import 'package:chongji/features/settings/cloud_account_page.dart';
+import 'package:chongji/features/settings/settings_page.dart';
 import 'package:chongji/features/timeline/moment_detail_page.dart';
 import 'package:drift/drift.dart' show driftRuntimeOptions;
 import 'package:drift/native.dart';
@@ -444,6 +447,80 @@ void main() {
     await tester.tap(find.text('撤销'));
     await _settle(tester);
     expect(water(), 0);
+    await _dispose(tester, c);
+  });
+
+  testWidgets('没有宠物时也能进设置、登录和恢复备份', (tester) async {
+    final c = await _pumpApp(
+      tester,
+      dark: false,
+      withPet: false,
+      size: const Size(320, 568),
+      textScale: 1.3,
+    );
+    await _shot(tester, 'small/onboarding');
+    final skip = find.text('先逛逛，稍后再添加宠物');
+    await tester.ensureVisible(skip);
+    await _settle(tester);
+    await tester.tap(skip);
+    await _settle(tester);
+    await _shot(tester, 'small/home_empty');
+    Future<void> opens(Finder entry, Type page) async {
+      await tester.tap(entry);
+      await _settle(tester);
+      expect(find.byType(page), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      c.read(routerProvider).pop();
+      await _settle(tester);
+    }
+
+    await opens(find.byTooltip('设置'), SettingsPage);
+    await opens(find.text('登录账号'), CloudAccountPage);
+    await opens(find.text('恢复备份'), BackupPage);
+    await _dispose(tester, c);
+  });
+
+  testWidgets('喂食计划：错误时间不能保存，重新选择后可以', (tester) async {
+    final c = await _pumpApp(tester, dark: false);
+    Future<MealPlan> plan() async => (await tester.runAsync(
+          () => c.read(dietRepoProvider).getPlanFor('p1', DateTime.now()),
+        ))!;
+    final old = await plan();
+    await tester.runAsync(
+      () => c.read(dietRepoProvider).savePlan(
+            MealPlan(
+              id: '',
+              petId: 'p1',
+              date: old.date,
+              source: PlanSource.manual,
+              createdAt: DateTime.now(),
+              meals: [
+                PlanMeal(time: '8:00', name: '早餐'),
+                PlanMeal(time: '21:530', name: '晚餐'),
+              ],
+            ),
+          ),
+    );
+    await _settle(tester);
+    await tester.tap(find.text('饮食').last);
+    await _settle(tester);
+    await tester.tap(find.text('手动制定').last);
+    await _settle(tester);
+    expect(find.text('08:00'), findsWidgets);
+    await tester.tap(find.text('保存'));
+    await _settle(tester, 3);
+    expect(find.textContaining('第 2 餐的时间不对'), findsOneWidget);
+    await _shot(tester, 'motion/plan_bad_time');
+
+    await tester.tap(find.widgetWithText(TextField, '21:530'));
+    await _settle(tester);
+    await _shot(tester, 'motion/plan_time_picker');
+    await tester.tap(find.text('确定'));
+    await _settle(tester);
+    await tester.tap(find.text('保存'));
+    await _settle(tester);
+    expect((await plan()).meals.map((m) => m.time), ['08:00', '21:53']);
+    expect(tester.takeException(), isNull);
     await _dispose(tester, c);
   });
 

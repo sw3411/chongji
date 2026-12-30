@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../app/care_actions.dart';
 import '../../app/router.dart';
 import 'package:timezone/data/latest_all.dart' as tz;
 import 'package:timezone/timezone.dart' as tz;
@@ -9,6 +10,7 @@ import 'package:timezone/timezone.dart' as tz;
 import '../../domain/models/health_record.dart';
 import '../../domain/models/pet.dart';
 import '../../domain/models/enums.dart';
+import '../../domain/services/care_reminders.dart';
 import '../../domain/services/health_calculator.dart';
 
 /// 本地通知：疫苗/驱虫到期 + 生日提醒。
@@ -18,10 +20,6 @@ class NotificationService {
 
   static final _plugin = FlutterLocalNotificationsPlugin();
   static bool _initialized = false;
-
-  /// 用药通知「已服药」action 的执行钩子（由 main 注入，写库打卡）。
-  /// 返回 true 表示打卡成功（通知随后取消）。
-  static Future<bool> Function(String planId, int slot)? onMedTaken;
 
   static Future<bool> initialize() async {
     if (_initialized) return true;
@@ -35,38 +33,22 @@ class NotificationService {
     final ok = await _plugin.initialize(
       const InitializationSettings(android: android, iOS: ios),
       // 通知点击跳转：payload 即目标路由（App 冷启动/前台均生效）。
-      onDidReceiveNotificationResponse: (resp) =>
-          handlePayload(resp.payload, actionId: resp.actionId),
+      onDidReceiveNotificationResponse: (resp) => handlePayload(resp.payload),
+      // 通知上的按钮：不打开 App，在后台直接记录。
+      onDidReceiveBackgroundNotificationResponse: onCareNotificationAction,
     );
     _initialized = ok ?? false;
     return _initialized;
   }
 
-  /// 统一处理通知响应（前台/后台点击 + 冷启动深链共用一份逻辑）。
-  ///
-  /// - `actionId == 'medTaken'`：通知栏直接打卡（payload = med:planId:slot:notifyId），
-  ///   成功则取消该条通知，不导航；
-  /// - payload 以 `med:` 开头：跳健康页（用药区）；
-  /// - payload 以 `/` 开头：回到根路由再 push（`/home` 不重复 push）。
-  static Future<void> handlePayload(String? payload, {String? actionId}) async {
-    // 「已服药」action：通知栏直接打卡，不进入页面。
-    if (actionId == 'medTaken') {
-      final parts = (payload ?? '').split(':');
-      if (parts.length == 4 && parts[0] == 'med') {
-        final slot = int.tryParse(parts[2]) ?? -1;
-        final ok = await onMedTaken?.call(parts[1], slot) ?? false;
-        final nid = int.tryParse(parts[3]);
-        if (ok && nid != null) await _plugin.cancel(nid);
-      }
-      return;
-    }
-    // med: 结构化 payload（点通知体）跳健康页用药区。
-    if (payload != null && payload.startsWith('med:')) {
-      final ctx = rootNavigatorKey.currentContext;
-      if (ctx == null) return;
-      Navigator.of(ctx, rootNavigator: true).popUntil((r) => r.isFirst);
-      ctx.push('/health');
-      return;
+  /// 点通知正文（前台/后台点击 + 冷启动深链共用一份逻辑）：
+  /// 喂食、喝水去饮食页，用药去健康页，其余 payload 本身就是路由。
+  static Future<void> handlePayload(String? payload) async {
+    final task = CareTask.parse(payload);
+    if (task != null) {
+      payload = task.kind == CareKind.medication ? '/health' : '/diet';
+    } else if (payload?.startsWith('med:') ?? false) {
+      payload = '/health'; // 旧版本留在通知栏里的用药提醒
     }
     if (payload == null || !payload.startsWith('/')) return;
     final ctx = rootNavigatorKey.currentContext;
@@ -75,18 +57,15 @@ class NotificationService {
     if (payload != '/home') ctx.push(payload);
   }
 
-  /// 冷启动：App 是否由「点击通知」拉起？是则返回该响应。
+  /// 冷启动：App 若由「点击通知」拉起，返回它的 payload。
   ///
   /// 插件不会为冷启动自动派发回调（回调只在 App 已运行时触发），
   /// 必须在首帧后主动读一次，否则点通知冷启动完全没反应。
-  static Future<({String? payload, String? actionId})?>
-      consumeLaunchResponse() async {
+  static Future<String?> consumeLaunchPayload() async {
     try {
       final details = await _plugin.getNotificationAppLaunchDetails();
       if (details == null || !details.didNotificationLaunchApp) return null;
-      final resp = details.notificationResponse;
-      if (resp == null) return null;
-      return (payload: resp.payload, actionId: resp.actionId);
+      return details.notificationResponse?.payload;
     } catch (_) {
       return null;
     }
@@ -147,7 +126,11 @@ class NotificationService {
           .subtract(Duration(days: daysBefore)),
       tz.local,
     );
-    if (when.isBefore(tz.TZDateTime.now(tz.local))) return;
+    if (when.isBefore(tz.TZDateTime.now(tz.local))) {
+      // 新日期已过：之前按旧日期排的那条也要撤掉。
+      await _plugin.cancel(notifyId);
+      return;
+    }
     await _plugin.zonedSchedule(
       notifyId,
       title,
@@ -261,14 +244,77 @@ class NotificationService {
     }
   }
 
-  /// 通用：在指定时刻发一条即时通知（用药提醒等）。
+  /// 让已排的喂食、喝水、用药提醒与 [reminders] 一致：多的撤掉，少的补上，
+  /// 没变的不动。[doneIds] 是已经做完的事，还挂在通知栏上的也撤掉。
+  /// [rearm] 为 true 时全部重新登记。
+  static Future<void> applyCareReminders(
+    List<CareReminder> reminders,
+    Set<int> doneIds, {
+    bool rearm = false,
+  }) async {
+    await initialize();
+    final wanted = {for (final r in reminders) r.id: r};
+    final unchanged = <int>{};
+    for (final n in await _plugin.pendingNotificationRequests()) {
+      final payload = n.payload ?? '';
+      if (!payload.startsWith(CareTask.payloadPrefix) &&
+          !payload.startsWith('med:')) {
+        continue;
+      }
+      final r = wanted[n.id];
+      if (r == null) {
+        await _plugin.cancel(n.id);
+      } else if (n.title == r.title &&
+          n.body == r.body &&
+          payload == r.task.payload) {
+        unchanged.add(n.id);
+      }
+    }
+    for (final id in doneIds) {
+      await _plugin.cancel(id);
+    }
+    for (final r in reminders) {
+      if (!rearm && unchanged.contains(r.id)) continue;
+      final (channel, name) = switch (r.task.kind) {
+        CareKind.meal => ('care_meal', '喂食提醒'),
+        CareKind.water => ('care_water', '喝水提醒'),
+        CareKind.medication => ('medication', '用药提醒'),
+      };
+      await _plugin.zonedSchedule(
+        r.id,
+        r.title,
+        r.body,
+        tz.TZDateTime.from(r.when, tz.local),
+        payload: r.task.payload,
+        NotificationDetails(
+          android: AndroidNotificationDetails(
+            channel,
+            name,
+            importance: Importance.defaultImportance,
+            styleInformation: BigTextStyleInformation(r.body),
+            actions: [
+              for (final a in r.actions)
+                // 记录成功后由代码撤掉通知，写库失败时还能再点。
+                AndroidNotificationAction(a.id, a.label,
+                    cancelNotification: false),
+            ],
+          ),
+          iOS: const DarwinNotificationDetails(),
+        ),
+        androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+        uiLocalNotificationDateInterpretation:
+            UILocalNotificationDateInterpretation.absoluteTime,
+      );
+    }
+  }
+
+  /// 通用：在指定时刻发一条普通通知（往年今天的回忆等）。
   static Future<void> scheduleAt(
     int notifyId,
     String title,
     String body,
     DateTime when, {
     String payload = '/home',
-    bool showTakenAction = false,
   }) async {
     await initialize();
     if (when.isBefore(DateTime.now())) return;
@@ -278,21 +324,51 @@ class NotificationService {
       body,
       tz.TZDateTime.from(when, tz.local),
       payload: payload,
-      NotificationDetails(
+      const NotificationDetails(
         android: AndroidNotificationDetails(
-          'medication',
-          '用药提醒',
-          channelDescription: '按时服药打卡提醒',
+          'birthday',
+          '纪念提醒',
           importance: Importance.defaultImportance,
-          // 默认 showsUserInterface:true——点「已服药」唤起 App 执行打卡
-          // 后静默（不导航）；后台 isolate 拿不到 Riverpod 容器，不走
-          // 静默 action 路线。
-          actions: showTakenAction
-              ? const [AndroidNotificationAction('medTaken', '已服药')]
-              : null,
         ),
-        iOS: const DarwinNotificationDetails(),
+        iOS: DarwinNotificationDetails(),
       ),
+      androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+      uiLocalNotificationDateInterpretation:
+          UILocalNotificationDateInterpretation.absoluteTime,
+    );
+  }
+
+  /// 异常预警：[at] 已到就立刻弹出，否则排到那个时间。
+  static Future<void> showCareAlert(
+    int id,
+    String title,
+    String body, {
+    required String payload,
+    required DateTime at,
+  }) async {
+    await initialize();
+    final details = NotificationDetails(
+      android: AndroidNotificationDetails(
+        'care_alert',
+        '异常预警',
+        channelDescription: '体重连续下降、食量变少等',
+        importance: Importance.high,
+        priority: Priority.high,
+        styleInformation: BigTextStyleInformation(body),
+      ),
+      iOS: const DarwinNotificationDetails(),
+    );
+    if (!at.isAfter(DateTime.now())) {
+      await _plugin.show(id, title, body, details, payload: payload);
+      return;
+    }
+    await _plugin.zonedSchedule(
+      id,
+      title,
+      body,
+      tz.TZDateTime.from(at, tz.local),
+      details,
+      payload: payload,
       androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
       uiLocalNotificationDateInterpretation:
           UILocalNotificationDateInterpretation.absoluteTime,
@@ -353,7 +429,6 @@ class NotificationService {
 
   /// 取消某宠物的全部提醒（删除宠物/关闭开关时）。
   static Future<void> cancelPet(String petId) async {
-    await initialize();
     await initialize();
     for (final kind in [
       HealthRecordType.vaccine.name,

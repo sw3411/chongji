@@ -179,6 +179,10 @@ class BackupService {
     final images = data['images'] as Map<String, dynamic>? ?? {};
     final pathMap = await _materializeImages(images);
 
+    // 合并恢复：本机已有且不比备份旧的，保留本机这份。
+    bool keepLocal(DateTime? local, DateTime backup) =>
+        !overwrite && local != null && !backup.isAfter(local);
+
     await _db.transaction(() async {
       if (overwrite) {
         await _db.delete(_db.pets).go();
@@ -195,52 +199,96 @@ class BackupService {
       for (final raw in data['pets'] as List<dynamic>? ?? const []) {
         final json = raw as Map<String, dynamic>;
         json['avatarPath'] = remapPath(json['avatarPath'] as String?, pathMap);
-        await _pets.upsert(Pet.fromJson(json));
+        final pet = Pet.fromJson(json);
+        if (keepLocal((await _pets.getById(pet.id))?.updatedAt, pet.updatedAt)) {
+          continue;
+        }
+        await _pets.upsert(pet);
       }
       for (final raw in data['healthRecords'] as List<dynamic>? ?? const []) {
         final json = raw as Map<String, dynamic>;
         json['imagePaths'] =
             remapPaths(castStringList(json['imagePaths']), pathMap);
-        await _health.upsert(HealthRecord.fromJson(json));
+        final record = HealthRecord.fromJson(json);
+        if (keepLocal((await _health.getById(record.id))?.updatedAt,
+            record.updatedAt)) {
+          continue;
+        }
+        await _health.upsert(record);
       }
       for (final raw in data['moments'] as List<dynamic>? ?? const []) {
         final json = raw as Map<String, dynamic>;
         json['imagePaths'] =
             remapPaths(castStringList(json['imagePaths']), pathMap);
-        await _moments.upsert(Moment.fromJson(json));
+        final moment = Moment.fromJson(json);
+        if (keepLocal((await _moments.getById(moment.id))?.updatedAt,
+            moment.updatedAt)) {
+          continue;
+        }
+        await _moments.upsert(moment);
       }
       for (final raw in data['expenses'] as List<dynamic>? ?? const []) {
         final json = raw as Map<String, dynamic>;
         json['imagePaths'] =
             remapPaths(castStringList(json['imagePaths']), pathMap);
-        await _expenses.upsert(Expense.fromJson(json));
+        final expense = Expense.fromJson(json);
+        if (keepLocal((await _expenses.getById(expense.id))?.updatedAt,
+            expense.updatedAt)) {
+          continue;
+        }
+        await _expenses.upsert(expense);
       }
       for (final raw in data['dietProfiles'] as List<dynamic>? ?? const []) {
-        await _diet.saveProfile(
-            DietProfile.fromJson(raw as Map<String, dynamic>));
+        final profile = DietProfile.fromJson(raw as Map<String, dynamic>);
+        if (keepLocal((await _diet.getProfile(profile.petId))?.updatedAt,
+            profile.updatedAt)) {
+          continue;
+        }
+        await _diet.saveProfile(profile);
       }
       for (final raw in data['mealPlans'] as List<dynamic>? ?? const []) {
-        await _diet.savePlan(MealPlan.fromJson(raw as Map<String, dynamic>));
+        final plan = MealPlan.fromJson(raw as Map<String, dynamic>);
+        if (keepLocal((await _diet.getPlanFor(plan.petId, plan.date))?.createdAt,
+            plan.createdAt)) {
+          continue;
+        }
+        await _diet.savePlan(plan);
       }
       // v2 起的集合：旧备份没有这些键 → 空列表跳过；用药计划先于打卡。
       for (final raw in data['medicationPlans'] as List<dynamic>? ?? const []) {
-        await _medication
-            .upsert(MedicationPlan.fromJson(raw as Map<String, dynamic>));
+        final json = raw as Map<String, dynamic>;
+        // 旧备份里的计划可能没有 id，与数据库迁移用同一个补值。
+        if ('${json['id']}'.isEmpty) json['id'] = 'mp-legacy';
+        final plan = MedicationPlan.fromJson(json);
+        if (keepLocal((await _medication.getById(plan.id))?.updatedAt,
+            plan.updatedAt)) {
+          continue;
+        }
+        await _medication.upsert(plan);
       }
       for (final raw in data['medicationLogs'] as List<dynamic>? ?? const []) {
-        await _medication
-            .upsertLog(MedicationLog.fromJson(raw as Map<String, dynamic>));
+        final json = raw as Map<String, dynamic>;
+        if ('${json['planId']}'.isEmpty) {
+          json['planId'] = 'mp-legacy';
+          json['id'] = 'mp-legacy${json['id']}';
+        }
+        await _medication.upsertLog(MedicationLog.fromJson(json));
       }
+      final chatAt = {
+        for (final s in await _chat.getAll()) s.id: s.updatedAt,
+      };
       for (final raw in data['chatSessions'] as List<dynamic>? ?? const []) {
-        await _chat.upsert(ChatSession.fromJson(raw as Map<String, dynamic>));
+        final session = ChatSession.fromJson(raw as Map<String, dynamic>);
+        if (keepLocal(chatAt[session.id], session.updatedAt)) continue;
+        await _chat.upsert(session);
       }
       final settings = data['settings'] as Map<String, dynamic>?;
       if (settings != null) {
         // 覆盖恢复会先清空 settings：本机的设备身份/家庭密码必须先留住，
         // 否则恢复完这台手机就"换了个人"，家庭同步与成员列表都会错乱。
         final localOnly = <String, String>{};
+        final current = await _settings.exportAll();
         if (overwrite) {
-          final current = await _settings.exportAll();
           for (final key in sensitiveSettingKeys) {
             final v = current[key];
             if (v != null) localOnly[key] = v;
@@ -251,6 +299,12 @@ class BackupService {
             if (!sensitiveSettingKeys.contains(e.key))
               e.key: '${e.value}',
         };
+        if (!overwrite) {
+          // 合并恢复不改本机已有的设置；每日打卡按天补缺。
+          final care = _mergeCare(clean['dailyCareLogs'], current['dailyCareLogs']);
+          clean.removeWhere((k, _) => current.containsKey(k));
+          if (care != null) clean['dailyCareLogs'] = care;
+        }
         await _settings.importAll(clean, overwrite: overwrite);
         for (final e in localOnly.entries) {
           await _settings.set(e.key, e.value);
@@ -258,6 +312,18 @@ class BackupService {
       }
     });
     return rollbackPath;
+  }
+
+  static String? _mergeCare(String? backup, String? local) {
+    if (backup == null || local == null) return null;
+    try {
+      return jsonEncode({
+        ...jsonDecode(backup) as Map<String, dynamic>,
+        ...jsonDecode(local) as Map<String, dynamic>,
+      });
+    } catch (_) {
+      return null;
+    }
   }
 
   /// 把备份里的图片写到本机图片目录（文件名保持不变），

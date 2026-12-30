@@ -1,9 +1,12 @@
 import 'dart:async';
 
+import 'package:drift/drift.dart' show TableUpdateQuery;
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'app/app_settings.dart';
+import 'app/care_actions.dart';
 import 'app/providers.dart';
 import 'app/router.dart';
 import 'app/theme.dart';
@@ -29,17 +32,8 @@ void main() {
   final container =
       ProviderContainer(overrides: [dbProvider.overrideWithValue(db)]);
   containerGlobal = container;
-  // 用药通知「已服药」action：通知栏点击即写库打卡（幂等），
-  // 随后刷新桌面小组件与每日摘要。
-  NotificationService.onMedTaken = (planId, slot) async {
-    try {
-      await container.read(medicationRepoProvider).take(planId, slot);
-      await rescheduleDailyDigest(container.read);
-      return true;
-    } catch (_) {
-      return false;
-    }
-  };
+  listenForCareActions(container);
+  _keepRemindersFresh(container, db);
   unawaited(_startupTasks(container, db));
   unawaited(scheduleMemoryFlashback(container));
   // 冷启动点通知：插件不会自动派发回调，必须在首帧后主动读一次。
@@ -54,6 +48,25 @@ void main() {
   ));
 }
 
+/// 喂食、用药、体重等数据一变（包括家人同步过来的）就重排提醒、检查异常。
+void _keepRemindersFresh(ProviderContainer container, AppDatabase db) {
+  Timer? debounce;
+  db
+      .tableUpdates(TableUpdateQuery.onAllTables([
+        db.pets,
+        db.healthRecords,
+        db.mealPlans,
+        db.medicationPlans,
+        db.medicationLogs,
+        db.settings, // 每日打卡和提醒开关都存在这里
+      ]))
+      .listen((_) {
+    debounce?.cancel();
+    debounce = Timer(const Duration(seconds: 1),
+        () => rescheduleCareReminders(container.read).ignore());
+  });
+}
+
 /// 启动任务：清理过期墓碑 + 静默拉取全部云空间（失败不打扰）。
 Future<void> _startupTasks(ProviderContainer container, AppDatabase db) async {
   try {
@@ -63,40 +76,30 @@ Future<void> _startupTasks(ProviderContainer container, AppDatabase db) async {
   } catch (_) {}
   try {
     // 提醒默认开启：若系统权限未授予（从未弹过授权框），启动时申请一次。
-    final settings = container.read(appSettingsProvider);
+    // 读库内真值：此刻 provider 还没加载完，拿到的是默认值。
+    final settings =
+        await AppSettingsController(container.read(settingsRepoProvider)).load();
     if (settings.reminderEnabled &&
         !await NotificationService.isPermissionGranted()) {
       await NotificationService.requestPermission();
     }
-    await rescheduleDailyDigest(container.read);
+    await rescheduleAllReminders(container.read);
   } catch (_) {}
-  try {
-    final spaces = await container.read(cloudSpaceRepoProvider).getAll();
-    for (final s in spaces) {
-      try {
-        // 拉取最新；若离线期间本机有修改且可写，一并推送。
-        // （cloudbase 空间走云端引擎，旧 TOS 空间走原引擎。）
-        if (s.endpoint == 'cloudbase') {
-          await container.read(cbSpaceSyncProvider).sync(s);
-        } else {
-          await container.read(spaceSyncProvider).sync(s);
-        }
-      } catch (_) {}
-    }
-  } catch (_) {}
+  // 拉取最新；若离线期间本机有修改且可写，一并推送。
+  await syncAllSpaces(container.read);
 }
 
 /// 冷启动深链：等导航栈就绪后按通知 payload 跳转。
 /// （插件只在 App 已运行时回调；冷启动必须主动读 launch details。）
 Future<void> _routeColdStartNotification() async {
-  final resp = await NotificationService.consumeLaunchResponse();
-  if (resp == null) return;
+  final payload = await NotificationService.consumeLaunchPayload();
+  if (payload == null) return;
   // 首帧前 rootNavigator 还拿不到 context：轮询等它挂上，最多约 3 秒。
   for (var i = 0; i < 20; i++) {
     if (rootNavigatorKey.currentContext != null) break;
     await Future.delayed(const Duration(milliseconds: 150));
   }
-  await NotificationService.handlePayload(resp.payload, actionId: resp.actionId);
+  await NotificationService.handlePayload(payload);
 }
 
 class ChongjiApp extends ConsumerStatefulWidget {
@@ -116,6 +119,7 @@ class _ChongjiAppState extends ConsumerState<ChongjiApp>
 
   @override
   void dispose() {
+    _resumeTimer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -124,10 +128,29 @@ class _ChongjiAppState extends ConsumerState<ChongjiApp>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     // 回到前台：静默同步全部家庭（防抖 3 秒，避免短暂切换风暴）。
     if (state == AppLifecycleState.resumed) {
-      Future.delayed(const Duration(seconds: 3), () {
-        syncAllSpaces(containerGlobal.read);
-      });
+      _resumeTimer?.cancel();
+      _resumeTimer = Timer(const Duration(seconds: 3), _onResumed);
+    } else {
+      _resumeTimer?.cancel();
     }
+  }
+
+  Timer? _resumeTimer;
+  DateTime _remindersAt = DateTime.now();
+
+  Future<void> _onResumed() async {
+    // 后台处理通知按钮时可能绕过界面直接写了库，让界面重新读一次。
+    final db = containerGlobal.read(dbProvider);
+    db.markTablesUpdated([db.settings, db.medicationLogs]);
+    containerGlobal.invalidate(medLogsProvider);
+    await syncAllSpaces(containerGlobal.read);
+    // 跨天后续排提醒（App 常驻后台时不会重新走启动流程）。
+    final now = DateTime.now();
+    if (DateUtils.isSameDay(now, _remindersAt)) return;
+    _remindersAt = now;
+    try {
+      await rescheduleAllReminders(containerGlobal.read);
+    } catch (_) {}
   }
 
   @override

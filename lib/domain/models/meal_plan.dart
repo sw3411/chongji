@@ -16,6 +16,14 @@ class PlanMeal {
   /// 建议时间，如 "08:00"。
   final String time;
 
+  /// 建议时间换算成当天第几分钟；没填或填错为 null。
+  int? get minuteOfDay {
+    final m = RegExp(r'(\d{1,2})[:：](\d{2})').firstMatch(time);
+    if (m == null) return null;
+    final h = int.parse(m[1]!), min = int.parse(m[2]!);
+    return h > 23 || min > 59 ? null : h * 60 + min;
+  }
+
   /// 餐名，如 "早餐·狗粮" / "晚餐·鲜食"。
   final String name;
 
@@ -108,7 +116,8 @@ class MealPlan {
       };
 
   factory MealPlan.fromJson(Map<String, dynamic> json) {
-    final content = json['content'] as Map<String, dynamic>? ?? {};
+    // 原生安卓版（2.0.x）的备份把这些字段直接放在外层。
+    final content = json['content'] as Map<String, dynamic>? ?? json;
     return MealPlan(
       id: json['id'] as String,
       petId: json['petId'] as String,

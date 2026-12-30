@@ -155,7 +155,11 @@ class AiClient {
         }
       }
 
-      await for (final chunk in response.stream.transform(utf8.decoder)) {
+      // 每段数据之间也要限时：否则服务端中途卡住，聊天页会一直转圈。
+      final chunks = response.stream
+          .timeout(Duration(seconds: timeoutSeconds))
+          .transform(utf8.decoder);
+      await for (final chunk in chunks) {
         lineBuffer += chunk;
         final lines = lineBuffer.split('\n');
         lineBuffer = lines.removeLast(); // 末行可能不完整，留在缓冲。
@@ -172,6 +176,7 @@ class AiClient {
       return answerBuf.isNotEmpty ? answerBuf.toString() : thinkingBuf.toString();
     } catch (e) {
       if (e is AiException) rethrow;
+      if (e is TimeoutException) throw AiException('AI 响应超时，请稍后重试');
       throw AiException('网络请求失败：$e');
     } finally {
       client.close();

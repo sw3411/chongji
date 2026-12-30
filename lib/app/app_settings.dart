@@ -11,6 +11,9 @@ class AppSettings {
     this.reminderDaysBefore = 3,
     this.dailyDigestEnabled = true,
     this.dailyDigestHour = 9,
+    this.mealReminderEnabled = true,
+    this.waterReminderEnabled = true,
+    this.careAlertEnabled = true,
   });
 
   String currency;
@@ -24,6 +27,13 @@ class AppSettings {
   bool dailyDigestEnabled;
   int dailyDigestHour;
 
+  /// 到点喂食、喝水提醒（通知上可直接记录）。
+  bool mealReminderEnabled;
+  bool waterReminderEnabled;
+
+  /// 体重连降、食量变少等异常预警。
+  bool careAlertEnabled;
+
   AppSettings copy() => AppSettings(
         currency: currency,
         themeMode: themeMode,
@@ -31,6 +41,9 @@ class AppSettings {
         reminderDaysBefore: reminderDaysBefore,
         dailyDigestEnabled: dailyDigestEnabled,
         dailyDigestHour: dailyDigestHour,
+        mealReminderEnabled: mealReminderEnabled,
+        waterReminderEnabled: waterReminderEnabled,
+        careAlertEnabled: careAlertEnabled,
       );
 }
 
@@ -51,6 +64,11 @@ class AppSettingsController {
     s.dailyDigestEnabled =
         await _repo.getBool('dailyDigestEnabled') ?? true;
     s.dailyDigestHour = await _repo.getInt('dailyDigestHour') ?? 9;
+    s.mealReminderEnabled =
+        await _repo.getBool('mealReminderEnabled') ?? true;
+    s.waterReminderEnabled =
+        await _repo.getBool('waterReminderEnabled') ?? true;
+    s.careAlertEnabled = await _repo.getBool('careAlertEnabled') ?? true;
     final theme = await _repo.get(SettingsRepository.keyThemeMode);
     s.themeMode = switch (theme) {
       'light' => ThemeMode.light,
@@ -67,6 +85,9 @@ class AppSettingsController {
         SettingsRepository.keyReminderDaysBefore, s.reminderDaysBefore);
     await _repo.setBool('dailyDigestEnabled', s.dailyDigestEnabled);
     await _repo.setInt('dailyDigestHour', s.dailyDigestHour);
+    await _repo.setBool('mealReminderEnabled', s.mealReminderEnabled);
+    await _repo.setBool('waterReminderEnabled', s.waterReminderEnabled);
+    await _repo.setBool('careAlertEnabled', s.careAlertEnabled);
     await _repo.set(SettingsRepository.keyThemeMode, switch (s.themeMode) {
       ThemeMode.light => 'light',
       ThemeMode.dark => 'dark',

@@ -1,3 +1,5 @@
+import 'package:chongji/domain/models/health_record.dart';
+import 'package:chongji/domain/models/enums.dart';
 import 'package:chongji/core/constants/app_info.dart';
 import 'package:chongji/data/db/app_database.dart';
 import 'package:chongji/data/repositories/backup_service.dart';
@@ -10,6 +12,7 @@ import 'package:chongji/data/repositories/moment_repository.dart';
 import 'package:chongji/data/repositories/pet_repository.dart';
 import 'package:chongji/data/repositories/settings_repository.dart';
 import 'package:chongji/domain/models/chat_session.dart';
+import 'package:chongji/domain/models/meal_plan.dart';
 import 'package:chongji/domain/models/medication.dart';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -137,6 +140,29 @@ void main() {
     expect(restored.messages.last.thinking, '查了记录');
   });
 
+  test('合并恢复：本机较新的内容不被旧备份覆盖，缺的补回来', () async {
+    HealthRecord weight(String id, double kg) => HealthRecord(
+          id: id,
+          petId: 'pet-1',
+          type: HealthRecordType.weight,
+          date: DateTime(2026, 1, 1),
+          value: kg,
+          createdAt: DateTime(2026, 1, 1),
+          updatedAt: DateTime(2026, 1, 1),
+        );
+    final health = HealthRecordRepository(db);
+    await health.upsert(weight('same', 5)); // updatedAt = 现在
+    await settings.set(SettingsRepository.keyThemeMode, 'dark');
+    await backup.restore({
+      'healthRecords': [weight('same', 4).toJson(), weight('lost', 3).toJson()],
+      'settings': {SettingsRepository.keyThemeMode: 'light', 'currency': 'USD'},
+    });
+    expect((await health.getById('same'))!.value, 5);
+    expect((await health.getById('lost'))!.value, 3);
+    expect(await settings.get(SettingsRepository.keyThemeMode), 'dark');
+    expect(await settings.get('currency'), 'USD');
+  });
+
   test('旧版 v1 备份仍可恢复（新集合缺失跳过）', () async {
     final payload = <String, dynamic>{
       'format': AppInfo.backupFormat,
@@ -153,6 +179,22 @@ void main() {
     expect(backup.validate(payload), isNull);
     await backup.restore(payload, overwrite: true);
     expect(await settings.getBool(SettingsRepository.keyOnboarded), isTrue);
+  });
+
+  test('原生安卓版备份：喂食计划字段在外层也能读到', () {
+    final plan = MealPlan.fromJson({
+      'id': 'm1',
+      'petId': 'p1',
+      'date': '2026-12-25T00:00:00.000',
+      'source': 'manual',
+      'totalKcal': 240,
+      'advice': '少量多餐',
+      'repeatWeekly': true,
+      'createdAt': '2026-12-25T00:00:00.000',
+    });
+    expect(plan.totalKcal, 240);
+    expect(plan.advice, '少量多餐');
+    expect(plan.repeatWeekly, isTrue);
   });
 
   test('validate：格式错/版本过新报错', () {

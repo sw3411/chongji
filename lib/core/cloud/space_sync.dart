@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:cryptography/cryptography.dart';
+import 'package:drift/drift.dart' show BooleanExpressionOperators, ComparableExpr;
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:path/path.dart' as p;
 
@@ -560,6 +561,9 @@ class SpaceSync {
   /// 「有修改即同步，无修改不同步」的核心入口。
   Future<SyncOutcome> sync(CloudSpace space) async {
     var pulled = false;
+    // 必须在拉取之前判断：拉取会推进 lastSyncAt，之后再比就看不到离线修改了。
+    final dirty = await hasLocalChanges(
+        _db, space.petId, space.lastSyncAt ?? DateTime(2000));
     final dataKeyBefore = await loadDataKey(space.code);
     if (dataKeyBefore != null) {
       final client = _clientOf(space);
@@ -573,9 +577,7 @@ class SpaceSync {
     // 拉取后重新读绑定（pull 可能更新了角色/版本）。
     final latest = await _spaces.getByPet(space.petId) ?? space;
     if (latest.canWrite &&
-        latest.hasCredentials &&
-        await hasLocalChanges(_db, latest.petId,
-            latest.lastSyncAt ?? DateTime(2000))) {
+        latest.hasCredentials && dirty) {
       await push(latest);
       return SyncOutcome.pushed;
     }
@@ -688,24 +690,25 @@ Future<bool> hasLocalChanges(
   if (petRow.isEmpty) return false;
   if (petRow.first.updatedAt.isAfter(since)) return true;
 
-  final records = await (db.select(db.healthRecords)
-        ..where((t) => t.petId.equals(petId)))
+  // 首页会定时调用，只查有没有，不把整表读进内存。
+  final record = await (db.select(db.healthRecords)
+        ..where((t) =>
+            t.petId.equals(petId) & t.updatedAt.isBiggerThanValue(since))
+        ..limit(1))
       .get();
-  for (final r in records) {
-    if (r.updatedAt.isAfter(since)) return true;
-  }
-  final moments = await (db.select(db.moments)
-        ..where((t) => t.petId.equals(petId)))
+  if (record.isNotEmpty) return true;
+  final moment = await (db.select(db.moments)
+        ..where((t) =>
+            t.petId.equals(petId) & t.updatedAt.isBiggerThanValue(since))
+        ..limit(1))
       .get();
-  for (final r in moments) {
-    if (r.updatedAt.isAfter(since)) return true;
-  }
-  final expenses = await (db.select(db.expenses)
-        ..where((t) => t.petId.equals(petId)))
+  if (moment.isNotEmpty) return true;
+  final expense = await (db.select(db.expenses)
+        ..where((t) =>
+            t.petId.equals(petId) & t.updatedAt.isBiggerThanValue(since))
+        ..limit(1))
       .get();
-  for (final r in expenses) {
-    if (r.updatedAt.isAfter(since)) return true;
-  }
+  if (expense.isNotEmpty) return true;
 
   final careJson = await SettingsRepository(db).getJson('dailyCareLogs');
   if (careJson != null) {
@@ -719,6 +722,81 @@ Future<bool> hasLocalChanges(
   }
   return false;
 }
+
+/// 同步水位线：取「开始收集数据的时刻」再退 1 秒。
+/// 数据库时间只精确到秒，且同步期间用户可能还在改；宁可多推一次，不能漏推。
+DateTime syncWatermark(DateTime startedAt) =>
+    startedAt.subtract(const Duration(seconds: 1));
+
+/// 合并完 [snapshot] 后，本机是否还有它没有的内容（需要推送）。
+///
+/// 直接比内容而不是只看时间戳：旧版本曾把离线修改误标成「已同步」，
+/// 这些滞留的记录靠时间水位线永远发现不了。
+Future<bool> localAheadOf(AppDatabase db, SpaceSnapshot snapshot) async {
+  final petId = '${snapshot.pet['id']}';
+  final pet = await (db.select(db.pets)..where((t) => t.id.equals(petId)))
+      .getSingleOrNull();
+  if (pet == null) return false;
+  DateTime? at(Map<String, dynamic> j) =>
+      DateTime.tryParse('${j['updatedAt']}');
+  final petAt = at(snapshot.pet);
+  if (petAt == null || pet.updatedAt.isAfter(petAt)) return true;
+
+  bool ahead(Iterable<(String, DateTime, bool)> local,
+      List<Map<String, dynamic>> remote) {
+    final remoteAt = {for (final j in remote) '${j['id']}': at(j)};
+    for (final (id, updatedAt, ignorable) in local) {
+      final r = remoteAt[id];
+      if (r == null) {
+        // 云端没有的墓碑/仅自己可见的时刻不值得为它推一次。
+        if (!ignorable) return true;
+      } else if (updatedAt.isAfter(r)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  final records = await (db.select(db.healthRecords)
+        ..where((t) => t.petId.equals(petId)))
+      .get();
+  if (ahead(records.map((r) => (r.id, r.updatedAt, r.deletedAt != null)),
+      snapshot.records)) {
+    return true;
+  }
+  final moments = await (db.select(db.moments)
+        ..where((t) => t.petId.equals(petId)))
+      .get();
+  if (ahead(
+      moments.map((r) => (
+            r.id,
+            r.updatedAt,
+            r.deletedAt != null || r.visibility == 'private'
+          )),
+      snapshot.moments)) {
+    return true;
+  }
+  final expenses = await (db.select(db.expenses)
+        ..where((t) => t.petId.equals(petId)))
+      .get();
+  return ahead(expenses.map((r) => (r.id, r.updatedAt, r.deletedAt != null)),
+      snapshot.expenses);
+}
+
+/// 「仅自己」的时刻不给家人看：快照里只放一个空墓碑，
+/// 这样从「家庭」改成「仅自己」后，家人手机上的旧副本也会消失。
+Map<String, dynamic> _momentForFamily(Moment m) => m.visibility != 'private'
+    ? m.toJson()
+    : Moment(
+        id: m.id,
+        petId: m.petId,
+        type: m.type,
+        date: m.date,
+        title: '',
+        createdAt: m.createdAt,
+        updatedAt: m.updatedAt,
+        deletedAt: m.deletedAt ?? m.updatedAt,
+      ).toJson();
 
 /// 收集某宠物的快照（含墓碑；图片路径归一为文件名）。
 SpaceSnapshot collectSnapshotRaw(
@@ -796,7 +874,7 @@ Future<SpaceSnapshot> collectSnapshot(AppDatabase db, String petId) async {
   return collectSnapshotRaw(
     AppDatabase.toPet(petRow).toJson(),
     [for (final r in records) AppDatabase.toHealthRecord(r).toJson()],
-    [for (final r in moments) AppDatabase.toMoment(r).toJson()],
+    [for (final r in moments) _momentForFamily(AppDatabase.toMoment(r))],
     [for (final r in expenses) AppDatabase.toExpense(r).toJson()],
     dailyCare: careOut,
   );
@@ -811,6 +889,11 @@ Future<String> applySnapshot(AppDatabase db, SpaceSnapshot snapshot) async {
 
 /// 不依赖 path_provider 的版本（单测用，传入本机图片目录）。
 Future<String> applySnapshotIn(
+        AppDatabase db, SpaceSnapshot snapshot, String imagesDirPath) =>
+    // 事务：中途失败不留半份数据，也避免逐条写入触发界面反复刷新。
+    db.transaction(() => _applySnapshotIn(db, snapshot, imagesDirPath));
+
+Future<String> _applySnapshotIn(
     AppDatabase db, SpaceSnapshot snapshot, String imagesDirPath) async {
   String localPath(String name) => p.join(imagesDirPath, name);
 
@@ -850,39 +933,8 @@ Future<String> applySnapshotIn(
     }
   }
 
-  // 删除对齐：远端快照里没有的记录 = 已被其他成员删除。
-  // 保护本地未推送的新建：只删「本地最后修改早于快照内最新时间戳」的记录——
-  // 快照上界 = 各表 updatedAt 最大值（主人推送时的时间基准）。
-  DateTime snapMax(Iterable<Map<String, dynamic>> rows, String key) {
-    var latest = DateTime(2000);
-    for (final j in rows) {
-      final t = DateTime.tryParse('${j[key]}');
-      if (t != null && t.isAfter(latest)) latest = t;
-    }
-    return latest;
-  }
-
-  final snapTime = [
-    snapMax(snapshot.records, 'updatedAt'),
-    snapMax(snapshot.moments, 'updatedAt'),
-    snapMax(snapshot.expenses, 'updatedAt'),
-  ].reduce((a, b) => a.isAfter(b) ? a : b);
-  final snapRecordIds = snapshot.records
-      .map((j) => j['id'] as String?)
-      .whereType<String>()
-      .toSet();
-  final localRecords = await (db.select(db.healthRecords)
-        ..where((t) => t.petId.equals(remotePet.id)))
-      .get();
-  for (final row in localRecords) {
-    final r = AppDatabase.toHealthRecord(row);
-    if (!snapRecordIds.contains(r.id) &&
-        (r.updatedAt.isBefore(snapTime) ||
-            r.updatedAt.isAtSameMomentAs(snapTime))) {
-      await (db.delete(db.healthRecords)..where((t) => t.id.equals(r.id)))
-          .go();
-    }
-  }
+  // 注意：快照里「没有」某条记录不代表它被删了。删除一律以墓碑
+  // （deletedAt）同步；缺席只可能是本机还没推送，绝不能据此删本地数据。
   for (final j in snapshot.moments) {
     final m = Map<String, dynamic>.from(j);
     m['imagePaths'] = mapPaths(m['imagePaths']);
@@ -890,6 +942,12 @@ Future<String> applySnapshotIn(
     final local = await (db.select(db.moments)
           ..where((t) => t.id.equals(remote.id)))
         .get();
+    // 本机「仅自己」的时刻在云端只有空墓碑，不能被它反过来删掉。
+    if (local.isNotEmpty &&
+        local.first.visibility == 'private' &&
+        local.first.deletedAt == null) {
+      continue;
+    }
     if (local.isEmpty ||
         remote.updatedAt.isAfter(AppDatabase.toMoment(local.first).updatedAt)) {
       await db

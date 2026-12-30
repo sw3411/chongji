@@ -1,5 +1,3 @@
-import 'dart:ui' as ui;
-
 import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -10,7 +8,10 @@ import '../../app/image_store.dart';
 import '../../app/theme.dart';
 import '../../domain/models/enums.dart';
 import '../../domain/models/pet.dart';
+import '../motion.dart';
 import 'photo_viewer.dart';
+
+export '../motion.dart';
 
 /// 页面骨架：环境光渐变头 + 滚动感知液态玻璃顶栏。
 ///
@@ -44,7 +45,14 @@ class PageScaffold extends StatefulWidget {
 }
 
 class _PageScaffoldState extends State<PageScaffold> {
-  double _glass = 0; // 0=透明，1=全玻璃
+  /// 0=透明，1=全玻璃。用通知器只重绘页头，滚动时不重建整页。
+  final _glass = ValueNotifier<double>(0);
+
+  @override
+  void dispose() {
+    _glass.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -78,16 +86,17 @@ class _PageScaffoldState extends State<PageScaffold> {
         ),
         child: Column(
           children: [
-            Stack(
+            ValueListenableBuilder<double>(
+              valueListenable: _glass,
+              builder: (context, glass, _) => Stack(
               children: [
                 // 玻璃浮层：叠在标题行之下，上滚渐现（保留 Opacity 供动画与测试检测）。
+                if (glass > 0)
                 Positioned.fill(
                   child: IgnorePointer(
                     child: ClipRect(
-                      child: BackdropFilter(
-                        filter: ui.ImageFilter.blur(sigmaX: 18, sigmaY: 18),
-                        child: Opacity(
-                          opacity: _glass,
+                      child: Opacity(
+                          opacity: glass,
                           child: Container(
                             decoration: BoxDecoration(
                               color: p.canvas.withValues(alpha: 0.80),
@@ -100,20 +109,17 @@ class _PageScaffoldState extends State<PageScaffold> {
                             ),
                           ),
                         ),
-                      ),
                     ),
                   ),
                 ),
                 SafeArea(
                   bottom: false,
-                  child: AnimatedContainer(
-                    duration: Motion.fast,
-                    curve: Motion.curve,
+                  child: Padding(
                     padding: EdgeInsets.fromLTRB(
                       widget.showBack ? 12 : 20,
-                      10 - 4 * _glass,
+                      10,
                       8,
-                      8 - 2 * _glass,
+                      8,
                     ),
                     child: Row(
                       children: [
@@ -147,23 +153,24 @@ class _PageScaffoldState extends State<PageScaffold> {
                               if (widget.titleWidget != null)
                                 widget.titleWidget!
                               else
-                                AnimatedDefaultTextStyle(
-                                  duration: Motion.fast,
-                                  curve: Motion.curve,
-                                  // 继承主题字体族，标题与正文字形一致。
-                                  style: Theme.of(context)
-                                      .textTheme
-                                      .titleLarge!
-                                      .merge(
-                                        AppTheme.largeTitle(
-                                          p.textPrimary,
-                                          size: 21 - 3 * _glass,
-                                        ),
-                                      ),
+                                // 只缩放不改排版，滚动时页面主体不必重新布局。
+                                Transform.scale(
+                                  scale: 1 - 0.18 * glass,
+                                  alignment: Alignment.centerLeft,
                                   child: Text(
                                     widget.title,
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
+                                    // 继承主题字体族，标题与正文字形一致。
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .titleLarge!
+                                        .merge(
+                                          AppTheme.largeTitle(
+                                            p.textPrimary,
+                                            size: 23,
+                                          ),
+                                        ),
                                   ),
                                 ),
                               if (widget.subtitle != null &&
@@ -184,12 +191,13 @@ class _PageScaffoldState extends State<PageScaffold> {
                 ),
               ],
             ),
+            ),
             Expanded(
               child: NotificationListener<ScrollUpdateNotification>(
                 onNotification: (n) {
-                  final t = (n.metrics.pixels / 80).clamp(0.0, 1.0);
-                  if ((t - _glass).abs() > 0.01) {
-                    setState(() => _glass = t);
+                  // 横向滑动（筛选条、照片）不影响页头。
+                  if (n.metrics.axis == Axis.vertical) {
+                    _glass.value = (n.metrics.pixels / 80).clamp(0.0, 1.0);
                   }
                   return false;
                 },
@@ -198,36 +206,6 @@ class _PageScaffoldState extends State<PageScaffold> {
             ),
           ],
         ),
-      ),
-    );
-  }
-}
-
-/// 签名按压缩放反馈（150ms easeOut 收紧，松开 easeOutBack 轻弹）。
-class PressScale extends StatefulWidget {
-  const PressScale({super.key, required this.child, this.scale = 0.96});
-
-  final Widget child;
-  final double scale;
-
-  @override
-  State<PressScale> createState() => _PressScaleState();
-}
-
-class _PressScaleState extends State<PressScale> {
-  bool _down = false;
-
-  @override
-  Widget build(BuildContext context) {
-    return Listener(
-      onPointerDown: (_) => setState(() => _down = true),
-      onPointerUp: (_) => setState(() => _down = false),
-      onPointerCancel: (_) => setState(() => _down = false),
-      child: AnimatedScale(
-        scale: _down ? widget.scale : 1.0,
-        duration: Motion.fast,
-        curve: _down ? Curves.easeOut : Curves.easeOutBack,
-        child: widget.child,
       ),
     );
   }
@@ -1238,10 +1216,11 @@ class CheckDot extends StatelessWidget {
                   width: 1.6,
                 ),
               ),
-              child: AnimatedScale(
-                scale: checked ? 1 : 0,
-                duration: Motion.normal,
-                curve: Curves.easeOutBack,
+              child: SpringBuilder(
+                value: checked ? 1 : 0,
+                spring: Springs.snappy,
+                builder: (_, v, __, child) =>
+                    Transform.scale(scale: v.clamp(0.0, 1.6), child: child),
                 child: const Icon(
                   PhosphorIconsBold.check,
                   size: 14,
@@ -1504,78 +1483,125 @@ class AppSegmentedControl<T> extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = context.palette;
-    final children = <Widget>[
-      for (var i = 0; i < items.length; i++) ...[
-        if (i > 0) const SizedBox(width: 2),
-        (() {
-          final item = items[i];
-          final selected = item.value == value;
-          final tile = InkWell(
-            onTap: () {
-              if (!selected) {
+    final n = items.length;
+    final index = items.indexWhere((e) => e.value == value);
+    final row = Row(
+      children: [
+        for (final item in items)
+          Expanded(
+            child: _SegmentTile(
+              label: item.label,
+              icon: item.icon,
+              compact: compact,
+              selected: item.value == value,
+              onTap: () {
+                if (item.value == value) return;
                 HapticFeedback.selectionClick();
                 onChanged(item.value);
-              }
-            },
-            borderRadius: BorderRadius.circular(9),
-            child: AnimatedContainer(
-              duration: Motion.fast,
-              curve: Motion.curve,
-              padding: EdgeInsets.symmetric(
-                horizontal: compact ? 10 : 14,
-                vertical: compact ? 5 : 7,
-              ),
-              decoration: BoxDecoration(
-                color: selected ? p.surface : Colors.transparent,
-                borderRadius: BorderRadius.circular(9),
-                border: selected
-                    ? Border.all(color: p.divider, width: 0.7)
-                    : null,
-              ),
-              child: Row(
-                mainAxisSize: expand ? MainAxisSize.max : MainAxisSize.min,
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  if (item.icon != null) ...[
-                    Icon(
-                      item.icon,
-                      size: compact ? 13 : 15,
-                      color: selected ? p.accentText : p.textSecondary,
-                    ),
-                    const SizedBox(width: 4),
-                  ],
-                  Flexible(
-                    child: Text(
-                      item.label,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: compact ? 11.5 : 12.5,
-                        fontWeight:
-                            selected ? FontWeight.w700 : FontWeight.w500,
-                        color: selected ? p.accentText : p.textSecondary,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
+              },
             ),
-          );
-          return expand ? Expanded(child: tile) : tile;
-        })(),
+          ),
       ],
-    ];
-
-    return Container(
+    );
+    final track = Container(
       padding: const EdgeInsets.all(3),
       decoration: BoxDecoration(
         color: p.surfaceAlt,
         borderRadius: BorderRadius.circular(12),
         border: Border.all(color: p.divider, width: 0.8),
       ),
-      child: Row(
-        mainAxisSize: expand ? MainAxisSize.max : MainAxisSize.min,
-        children: children,
+      child: Stack(
+        children: [
+          if (index >= 0)
+            Positioned.fill(
+              // 选中底片滑过去，快的时候略微拉长。
+              child: SpringBuilder(
+                value: index.toDouble(),
+                spring: Springs.bouncy,
+                builder: (context, v, vel, child) {
+                  final stretch = (vel.abs() * 0.03).clamp(0.0, 0.35);
+                  return Align(
+                    alignment: Alignment(n == 1 ? 0 : -1 + 2 * v / (n - 1), 0),
+                    child: FractionallySizedBox(
+                      widthFactor: 1 / n,
+                      child: Transform.scale(
+                        scaleX: 1 + stretch,
+                        scaleY: 1 - stretch * 0.3,
+                        child: child,
+                      ),
+                    ),
+                  );
+                },
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: p.surface,
+                    borderRadius: BorderRadius.circular(9),
+                    border: Border.all(color: p.divider, width: 0.7),
+                  ),
+                  child: const SizedBox.expand(),
+                ),
+              ),
+            ),
+          row,
+        ],
+      ),
+    );
+    return expand ? track : IntrinsicWidth(child: track);
+  }
+}
+
+class _SegmentTile extends StatelessWidget {
+  const _SegmentTile({
+    required this.label,
+    required this.icon,
+    required this.compact,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String label;
+  final IconData? icon;
+  final bool compact;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    final color = selected ? p.accentText : p.textSecondary;
+    return Semantics(
+      button: true,
+      selected: selected,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: Padding(
+          padding: EdgeInsets.symmetric(
+            horizontal: compact ? 10 : 14,
+            vertical: compact ? 6 : 8,
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              if (icon != null) ...[
+                Icon(icon, size: compact ? 13 : 15, color: color),
+                const SizedBox(width: 4),
+              ],
+              Flexible(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: compact ? 12 : 13,
+                    fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                    color: color,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -1702,6 +1728,7 @@ class PhotoPickerStrip extends StatelessWidget {
     }
     final choice = await showModalBottomSheet<String>(
       context: context,
+      useRootNavigator: true, // 盖住底部导航栏
       builder: (sheetCtx) => SafeArea(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -1881,6 +1908,7 @@ class PetSwitcherChip extends StatelessWidget {
     required this.onSelect,
     this.onAddPet,
     this.onPhoto = false,
+    this.photoColor = Colors.white,
   });
 
   final Pet pet;
@@ -1889,10 +1917,14 @@ class PetSwitcherChip extends StatelessWidget {
   final VoidCallback? onAddPet;
   final bool onPhoto;
 
+  /// 照片上的文字颜色；顶栏变成玻璃时会渐变成正文色。
+  final Color photoColor;
+
   void _openPicker(BuildContext context) {
     HapticFeedback.selectionClick();
     showModalBottomSheet<void>(
       context: context,
+      useRootNavigator: true, // 盖住底部导航栏
       builder: (sheetCtx) {
         final p = sheetCtx.palette;
         return SafeArea(
@@ -1983,15 +2015,17 @@ class PetSwitcherChip extends StatelessWidget {
                 pet.name,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: AppTheme.largeTitle(Colors.white, size: 20).copyWith(
-                  shadows: AppTheme.bannerShadow,
+                style: AppTheme.largeTitle(photoColor, size: 20).copyWith(
+                  shadows: photoColor.computeLuminance() > 0.7
+                      ? AppTheme.bannerShadow
+                      : null,
                 ),
               ),
             ),
             const SizedBox(width: 3),
             Icon(
               PhosphorIconsBold.caretDown,
-              color: Colors.white.withValues(alpha: 0.8),
+              color: photoColor.withValues(alpha: 0.8),
               size: 18,
             ),
           ],

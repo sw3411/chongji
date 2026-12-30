@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import '../../core/constants/breeds.dart';
 import '../models/health_record.dart';
 import '../models/meal_plan.dart';
 import '../models/pet.dart';
@@ -65,6 +66,16 @@ class DietCalculator {
   static double waterMl(double weightKg, PetSpecies species) {
     final perKg = species == PetSpecies.cat ? 50.0 : 55.0;
     return (weightKg * perKg).roundToDouble();
+  }
+
+  /// 每天建议饮水量：优先用饮食计划，其次按体重（没有体重按品种均值）估算。
+  static int waterGoal(Pet pet, MealPlan? plan, List<HealthRecord> records) {
+    final planned = plan?.waterMl;
+    if (planned != null) return planned.round();
+    final breed = findBreed(pet.breed, pet.species);
+    final weight = HealthCalculator.latestWeight(records)?.value ??
+        (breed == null ? null : (breed.minKg + breed.maxKg) / 2);
+    return weight == null ? 0 : waterMl(weight, pet.species).round();
   }
 
   /// 查某天生效的计划：优先当天精确匹配；

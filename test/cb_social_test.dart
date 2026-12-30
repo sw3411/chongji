@@ -67,6 +67,8 @@ void main() {
             200,
           );
         }
+        // 云端未执行加固脚本时没有该函数，退回直接查表。
+        if (req.url.path.contains('/rpc/')) return http.Response('{}', 404);
         uri = req.url;
         return http.Response('[]', 200);
       }),
@@ -272,13 +274,16 @@ void main() {
     await social.feed('public', limit: 20, offset: 40);
     await social.momentsOf('u2', limit: 15, offset: 15);
 
-    expect(queries.length, 2);
+    // momentsOf 先查好友关系，再按关系限定可见范围。
+    expect(queries.length, 3);
     final qFeed = Uri.splitQueryString(queries[0].query);
     expect(qFeed['limit'], '20');
     expect(qFeed['offset'], '40');
-    final qMoments = Uri.splitQueryString(queries[1].query);
+    final qMoments = Uri.splitQueryString(queries[2].query);
     expect(qMoments['limit'], '15');
     expect(qMoments['offset'], '15');
     expect(qMoments['owner_sub'], 'eq.u2');
+    expect(qMoments['visibility'], 'eq.public',
+        reason: '不是好友时不能拿到「朋友」可见的动态');
   });
 }

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:phosphor_flutter/phosphor_flutter.dart';
 
+import '../../app/features.dart';
 import '../../app/theme.dart';
 import '../../core/constants/app_info.dart';
 import '../../shared/widgets/common.dart';
@@ -73,7 +74,7 @@ class AboutPage extends StatelessWidget {
                   Text(
                     '· 数据默认保存在手机本地；加入家庭后仅同步你选择的宠物，'
                     '家庭数据端到端加密后存入 CloudBase 云数据库（零知识：服务器也只有密文）。\n'
-                    '· 只有你主动设为「朋友 / 全网」可见的动态会以明文上传，供好友浏览。\n'
+                    '${kSocialEnabled ? '· 只有你主动设为「朋友 / 全网」可见的动态会以明文上传，供好友浏览。\n' : ''}'
                     '· AI 功能会把相关宠物数据发送到你自行配置的 API 服务商；不配置则完全不发送，'
                     'API Key 保存在系统钥匙串。\n'
                     '· 备份文件包含照片，请妥善保管。',

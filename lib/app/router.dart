@@ -144,8 +144,15 @@ final routerProvider = Provider<GoRouter>((ref) {
       ),
       GoRoute(
         path: '/moment/:id/detail',
-        builder: (context, state) =>
-            MomentDetailPage(momentId: state.pathParameters['id']!),
+        // 透明页：照片从列表原位放大，下拉时能看到后面的列表。
+        pageBuilder: (context, state) => CustomTransitionPage(
+          key: state.pageKey,
+          opaque: false,
+          transitionDuration: const Duration(milliseconds: 420),
+          reverseTransitionDuration: const Duration(milliseconds: 340),
+          transitionsBuilder: (_, __, ___, child) => child,
+          child: MomentDetailPage(momentId: state.pathParameters['id']!),
+        ),
       ),
       GoRoute(
         path: '/moment/:id/edit',
@@ -202,7 +209,9 @@ final routerProvider = Provider<GoRouter>((ref) {
         path: '/settings/about',
         builder: (context, state) => const AboutPage(),
       ),
-      StatefulShellRoute.indexedStack(
+      StatefulShellRoute(
+        navigatorContainerBuilder: (context, shell, children) =>
+            BranchSwitcher(index: shell.currentIndex, children: children),
         builder: (context, state, navigationShell) =>
             AppShell(navigationShell: navigationShell),
         branches: [

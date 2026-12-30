@@ -252,6 +252,7 @@ class _DietPageState extends ConsumerState<DietPage> {
   ) async {
     await showModalBottomSheet<void>(
       context: context,
+      useRootNavigator: true, // 盖住底部导航栏
       isScrollControlled: true,
       builder: (_) => _ManualMealPlanSheet(
         pet: pet,
@@ -266,6 +267,7 @@ class _DietPageState extends ConsumerState<DietPage> {
     if (!mounted) return;
     final mode = await showModalBottomSheet<String>(
       context: context,
+      useRootNavigator: true, // 盖住底部导航栏
       builder: (sheetCtx) {
         final p = sheetCtx.palette;
         return SafeArea(
@@ -428,6 +430,7 @@ class _DietPageState extends ConsumerState<DietPage> {
   void _showPlanSheet(BuildContext context, MealPlan plan) {
     showModalBottomSheet<void>(
       context: context,
+      useRootNavigator: true, // 盖住底部导航栏
       isScrollControlled: true,
       builder: (context) => DraggableScrollableSheet(
         expand: false,
@@ -591,14 +594,12 @@ class _NutritionOverviewCard extends StatelessWidget {
                 ],
               ),
               const SizedBox(height: 8),
-              ClipRRect(
-                borderRadius: BorderRadius.circular(4),
-                child: LinearProgressIndicator(
-                  value: progress,
-                  minHeight: 7,
-                  backgroundColor: p.surfaceAlt,
-                  color: progress >= 1.0 ? p.success : p.info,
-                ),
+              LiquidBar(
+                value: progress,
+                background: p.surfaceAlt,
+                colors: progress >= 1.0
+                    ? [p.success.withValues(alpha: 0.7), p.success]
+                    : [p.info.withValues(alpha: 0.6), p.info],
               ),
             ] else ...[
               const SizedBox(height: 6),
@@ -698,6 +699,7 @@ class _PlanCard extends StatelessWidget {
         borderRadius: BorderRadius.circular(AppTheme.cardRadius),
         onTap: () => showModalBottomSheet<void>(
           context: context,
+          useRootNavigator: true, // 盖住底部导航栏
           isScrollControlled: true,
           builder: (context) => DraggableScrollableSheet(
             expand: false,

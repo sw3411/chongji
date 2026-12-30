@@ -129,34 +129,85 @@ class HealthCalculator {
   /// 品种典型体重区间文本（找不到返回 null）。
   static String? breedRangeLabel(Pet pet) => findBreed(pet.breed, pet.species)?.rangeLabel;
 
-  /// 体重异常波动预警（本地规则，不依赖 AI）：
-  /// 30 天窗口内体重记录 ≥2 条且首尾跌幅 >5% 或涨幅 >8% 时返回提示文案。
-  /// 成年猫狗短期体重骤变常与饮食/内分泌/寄生虫相关，值得提醒就医。
-  static String? weightAlert(List<HealthRecord> records, {DateTime? now}) {
-    final n = now ?? DateTime.now();
-    final windowStart = DateTime(n.year, n.month, n.day)
-        .subtract(const Duration(days: 30));
-    final weights = records
-        .where((r) =>
-            r.type == HealthRecordType.weight &&
-            r.value != null &&
-            !r.date.isBefore(windowStart))
-        .toList()
-      ..sort((a, b) => a.date.compareTo(b.date));
+  /// 体重异常波动预警（本地规则，不依赖 AI）：先看下降，再看上涨。
+  ///
+  /// 传入 [pet] 时，幼宠长身体、偏瘦增重等正常上涨不提示。
+  static String? weightAlert(List<HealthRecord> records,
+      {DateTime? now, Pet? pet}) {
+    final decline = weightDeclineAlert(records, now: now, pet: pet);
+    if (decline != null) return decline;
+    final weights = _dailyWeights(records, 30, now ?? DateTime.now());
     if (weights.length < 2) return null;
     final first = weights.first.value!;
     final last = weights.last.value!;
     if (first <= 0) return null;
     final delta = (last - first) / first;
-    if (delta <= -0.05) {
-      return '近 30 天体重下降 ${(delta * 100).abs().toStringAsFixed(1)}%，'
-          '建议关注食欲与精神状态，必要时就医检查';
+    if (delta < 0.08) return null;
+    if (pet != null &&
+        weightDeltaTone(pet, records, last - first, now: now) ==
+            DeltaSemanticTone.positive) {
+      return null;
     }
-    if (delta >= 0.08) {
-      return '近 30 天体重上涨 ${(delta * 100).toStringAsFixed(1)}%，'
-          '注意控制食量与零食，避免超重';
+    return '近 30 天体重上涨 ${(delta * 100).toStringAsFixed(1)}%，'
+        '注意控制食量与零食，避免超重';
+  }
+
+  /// 体重下降预警，满足其一：
+  /// - 30 天内首尾跌幅 ≥5%；
+  /// - 最近至少 3 次称重一次比一次轻（60 天内），且合计 ≥3%。
+  ///   3% 以内多半是称重误差；传入 [pet] 时，超重宠物按目标减重不提示。
+  static String? weightDeclineAlert(List<HealthRecord> records,
+      {DateTime? now, Pet? pet}) {
+    final n = now ?? DateTime.now();
+    final month = _dailyWeights(records, 30, n);
+    if (month.length >= 2 && month.first.value! > 0) {
+      final drop = 1 - month.last.value! / month.first.value!;
+      if (drop >= 0.05) {
+        return '近 30 天体重下降 ${(drop * 100).toStringAsFixed(1)}%，'
+            '建议关注食欲与精神状态，必要时就医检查';
+      }
     }
-    return null;
+
+    // 最近一个月没称过，旧趋势不再提醒。
+    if (month.isEmpty) return null;
+    final weights = _dailyWeights(records, 60, n);
+    var start = weights.length - 1;
+    while (start > 0 && weights[start - 1].value! > weights[start].value!) {
+      start--;
+    }
+    final times = weights.length - start;
+    if (times < 3) return null;
+    final from = weights[start].value!, to = weights.last.value!;
+    final drop = 1 - to / from;
+    if (drop < 0.03) return null;
+    if (pet != null &&
+        weightDeltaTone(pet, records, to - from, now: n) ==
+            DeltaSemanticTone.positive) {
+      return null;
+    }
+    return '最近 $times 次称重一次比一次轻，共下降 ${(drop * 100).toStringAsFixed(1)}%，'
+        '建议关注食欲与精神状态，必要时就医检查';
+  }
+
+  /// 最近 [days] 天的体重，按日期升序；同一天称多次只留最后一次。
+  static List<HealthRecord> _dailyWeights(
+      List<HealthRecord> records, int days, DateTime now) {
+    final start = DateTime(now.year, now.month, now.day - days);
+    final sorted = records
+        .where((r) =>
+            r.type == HealthRecordType.weight &&
+            r.value != null &&
+            !r.date.isBefore(start))
+        .toList()
+      ..sort((a, b) {
+        final d = a.date.compareTo(b.date);
+        return d != 0 ? d : a.createdAt.compareTo(b.createdAt);
+      });
+    final byDay = <DateTime, HealthRecord>{};
+    for (final r in sorted) {
+      byDay[DateTime(r.date.year, r.date.month, r.date.day)] = r;
+    }
+    return byDay.values.toList();
   }
 
   /// 体重状态评估：优先对比 [pet.targetWeight]，无目标体重时对比品种参考区间。

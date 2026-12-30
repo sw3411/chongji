@@ -30,10 +30,17 @@ class MedicationPlan {
 
   bool get isOngoing => covers(DateTime.now());
 
+  /// 每天几点服药（通知与文案共用）。
+  List<int> get slotHours =>
+      const {
+        1: [8],
+        2: [8, 20],
+        3: [8, 14, 20],
+      }[timesPerDay] ??
+      const [8];
+
   String get slotTimesLabel {
-    const hours = {1: [8], 2: [8, 20], 3: [8, 14, 20]};
-    final list = hours[timesPerDay] ?? const [8];
-    return list.map((h) => '${h.toString().padLeft(2, '0')}:00').join(' / ');
+    return slotHours.map((h) => '${h.toString().padLeft(2, '0')}:00').join(' / ');
   }
 
   static MedicationPlan fromRow(MedicationPlanRow r) => MedicationPlan(

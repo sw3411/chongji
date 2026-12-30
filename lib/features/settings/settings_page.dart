@@ -169,6 +169,54 @@ class SettingsPage extends ConsumerWidget {
               if (settings.reminderEnabled) ...[
                 SwitchListTile(
                   secondary: _SettingIconBadge(
+                    icon: PhosphorIconsDuotone.bowlFood,
+                    color: p.accentText,
+                    bgColor: p.accentSoft,
+                  ),
+                  title: Text('喂食提醒', style: AppTheme.cardTitle(p.textPrimary)),
+                  subtitle: Text(
+                    '按饮食计划的时间，通知上可直接记录',
+                    style: AppTheme.footnote(p.textSecondary),
+                  ),
+                  value: settings.mealReminderEnabled,
+                  onChanged: (v) => ref
+                      .read(appSettingsProvider.notifier)
+                      .update(settings.copy()..mealReminderEnabled = v),
+                ),
+                SwitchListTile(
+                  secondary: _SettingIconBadge(
+                    icon: PhosphorIconsDuotone.drop,
+                    color: p.info,
+                    bgColor: p.infoSoft,
+                  ),
+                  title: Text('喝水提醒', style: AppTheme.cardTitle(p.textPrimary)),
+                  subtitle: Text(
+                    '每天 10、15、20 点，喝够了就不提醒',
+                    style: AppTheme.footnote(p.textSecondary),
+                  ),
+                  value: settings.waterReminderEnabled,
+                  onChanged: (v) => ref
+                      .read(appSettingsProvider.notifier)
+                      .update(settings.copy()..waterReminderEnabled = v),
+                ),
+                SwitchListTile(
+                  secondary: _SettingIconBadge(
+                    icon: PhosphorIconsDuotone.warningCircle,
+                    color: p.danger,
+                    bgColor: p.dangerSoft,
+                  ),
+                  title: Text('异常预警', style: AppTheme.cardTitle(p.textPrimary)),
+                  subtitle: Text(
+                    '体重连续下降、食量变少时提醒',
+                    style: AppTheme.footnote(p.textSecondary),
+                  ),
+                  value: settings.careAlertEnabled,
+                  onChanged: (v) => ref
+                      .read(appSettingsProvider.notifier)
+                      .update(settings.copy()..careAlertEnabled = v),
+                ),
+                SwitchListTile(
+                  secondary: _SettingIconBadge(
                     icon: PhosphorIconsDuotone.sun,
                     color: p.goldText,
                     bgColor: p.goldSoft,
@@ -328,7 +376,7 @@ class SettingsPage extends ConsumerWidget {
                 ),
                 title: Text('云服务账号', style: AppTheme.cardTitle(p.textPrimary)),
                 subtitle: Text(
-                  CloudBaseConfig.configured ? '腾讯云 · 数据同步与社交用' : '未配置',
+                  CloudBaseConfig.configured ? '腾讯云，家庭同步用' : '未配置',
                   style: AppTheme.footnote(p.textSecondary),
                 ),
                 trailing: Icon(
@@ -430,20 +478,8 @@ class SettingsPage extends ConsumerWidget {
   }
 
   /// 按当前设置重排全部宠物提醒。
-  static Future<void> _rescheduleAll(WidgetRef ref) async {
-    final pets = await ref.read(petRepoProvider).getAll();
-    final settings = ref.read(appSettingsProvider);
-    for (final pet in pets.where((p) => !p.isDeleted)) {
-      final records = await ref.read(healthRepoProvider).getByPet(pet.id);
-      await NotificationService.syncPetReminders(
-        pet,
-        records,
-        enabled: settings.reminderEnabled,
-        daysBefore: settings.reminderDaysBefore,
-      );
-    }
-    await rescheduleDailyDigest(ref.read);
-  }
+  static Future<void> _rescheduleAll(WidgetRef ref) =>
+      rescheduleAllReminders(ref.read);
 }
 
 class _SettingIconBadge extends StatelessWidget {

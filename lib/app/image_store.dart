@@ -7,6 +7,7 @@ import 'package:phosphor_flutter/phosphor_flutter.dart';
 import 'package:image/image.dart' as img;
 import 'package:image_picker/image_picker.dart';
 import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
 import 'package:uuid/uuid.dart';
 
 import '../core/utils/image_dir.dart';
@@ -139,6 +140,18 @@ class ImageStore {
       return total;
     } catch (_) {
       return 0;
+    }
+  }
+
+  /// 本机是否留有原生安卓版（2.0.x）的数据库。它和本 App 共用图片目录，
+  /// 但记录不在我们的库里：这时清理会把只在那边用到的照片永久删掉。
+  static Future<bool> hasNativeAppData() async {
+    try {
+      final docs = await getApplicationDocumentsDirectory();
+      return File(p.join(docs.parent.path, 'databases', 'chongji.db'))
+          .existsSync();
+    } catch (_) {
+      return false;
     }
   }
 

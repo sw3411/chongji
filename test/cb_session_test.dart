@@ -61,8 +61,26 @@ void main() {
     expect(paths.any((p) => p.contains('anonymously')), isFalse);
   });
 
+  for (final kind in [null, 'anon']) {
+    test('旧版会话（标记 $kind）性质不明：不静默换成匿名账号', () async {
+      store.remove('chongji.cb.kind');
+      if (kind != null) store['chongji.cb.kind'] = kind;
+      final (cb, paths) = client(() => http.Response('{}', 400));
+      await expectLater(cb.ensureSession(), throwsA(isA<CbException>()));
+      expect(cb.sub, 'me');
+      expect(paths.any((p) => p.contains('anonymously')), isFalse);
+    });
+  }
+
+  test('用户名密码登录后按正式账号保存', () async {
+    final (cb, _) = client(() => http.Response('{}', 400));
+    await cb.signInWithPassword('doudou1', 'abc12345');
+    expect(cb.isFormalSession, isTrue);
+    expect(store['chongji.cb.kind'], 'formal');
+  });
+
   test('匿名会话被拒绝续期：重新匿名登录', () async {
-    store['chongji.cb.kind'] = 'anon';
+    store['chongji.cb.kind'] = 'anonymous';
     final (cb, _) = client(() => http.Response('{}', 400));
     await cb.ensureSession();
     expect(cb.sub, 'anon');

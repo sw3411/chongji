@@ -38,7 +38,7 @@ class _SocialFeedPageState extends ConsumerState<SocialFeedPage> {
   int _offset = 0;
   String? _error;
 
-  /// 错误是否源于「未登录」——决定是否追加「手机号登录后即可使用」引导。
+  /// 错误是否源于「未登录」——决定是否追加「登录后即可使用」引导。
   /// 服务端故障（如环境到期隔离）不该把锅甩给登录态。
   bool _errorNeedsLogin = false;
   int _pendingCount = 0;
@@ -245,7 +245,7 @@ class _SocialFeedPageState extends ConsumerState<SocialFeedPage> {
         title: _isProfile ? '暂时看不了' : '暂时看不了动态',
         subtitle: _isProfile || !_errorNeedsLogin
             ? '$_error'
-            : '$_error\n手机号登录后即可使用社交功能',
+            : '$_error\n登录后即可使用社交功能',
         action: FilledButton(
           onPressed: _load,
           child: const Text('重试'),

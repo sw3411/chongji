@@ -273,7 +273,7 @@ class CbClient {
 
   /// 冷启动「恢复上次会话」的 Future（幂等缓存）。
   /// 必须在任何会发请求的入口前完成，否则恢复还没跑完就先匿名登录、
-  /// 把手机号身份顶掉（表现为"登录态时有时无"）。
+  /// 把已登录的账号顶掉（表现为"登录态时有时无"）。
   Future<void>? _restoring;
 
   /// 冷启动恢复会话（幂等）。main/provider 只负责点火，真正等在这里。
@@ -285,9 +285,12 @@ class CbClient {
   String? get sub => _sub;
   bool get isLoggedIn => _accessToken != null;
 
-  /// 当前会话是否由手机号登录得到。手机号会话失效时绝不能静默换成匿名身份，
+  /// 当前会话是否为正式账号（邮箱 / 用户名 / 手机号），null = 还不确定。
+  /// 旧版没存标记，或把正式账号误存成 `anon`，恢复时都按「不确定」处理。
+  /// 只有确定是匿名的会话，失效后才能静默重新匿名登录，
   /// 否则用户的家庭成员身份和动态会「换了个人」。
-  bool _phoneSession = false;
+  bool? _formalSession;
+  bool get isFormalSession => _formalSession == true;
 
   static const _storage = FlutterSecureStorage(
     aOptions: AndroidOptions(encryptedSharedPreferences: true),
@@ -306,7 +309,11 @@ class CbClient {
     await _storage.write(key: _kRefresh, value: _refreshToken ?? '');
     await _storage.write(key: _kExpiry, value: _expiry.toIso8601String());
     await _storage.write(key: _kSub, value: _sub ?? '');
-    await _storage.write(key: _kKind, value: _phoneSession ? 'phone' : 'anon');
+    await _storage.write(key: _kKind, value: switch (_formalSession) {
+      true => 'formal',
+      false => 'anonymous',
+      null => '',
+    });
   }
 
   Future<bool> restoreSession() async {
@@ -316,7 +323,11 @@ class CbClient {
     final e = await _storage.read(key: _kExpiry);
     final s = await _storage.read(key: _kSub);
     if (a == null || a.isEmpty) return false;
-    _phoneSession = await _storage.read(key: _kKind) == 'phone';
+    _formalSession = switch (await _storage.read(key: _kKind)) {
+      'formal' || 'phone' => true,
+      'anonymous' => false,
+      _ => null,
+    };
     _accessToken = a;
     _refreshToken = r;
     _sub = (s == null || s.isEmpty) ? _extractJwtSub(a) : s;
@@ -330,7 +341,7 @@ class CbClient {
     _accessToken = null;
     _refreshToken = null;
     _sub = null;
-    _phoneSession = false;
+    _formalSession = null;
     _expiry = DateTime.fromMillisecondsSinceEpoch(0);
     await _storage.delete(key: _kAccess);
     await _storage.delete(key: _kRefresh);
@@ -457,7 +468,7 @@ class CbClient {
       headers: {'x-device-id': await CbDeviceId.get()},
     );
     _applyTokenResponse(resp);
-    _phoneSession = false;
+    _formalSession = false;
     await saveSession();
   }
 
@@ -465,7 +476,7 @@ class CbClient {
   ///
   /// 续期没成功要分清原因：断网/服务端临时故障只报错，保留原身份；
   /// 服务端明确拒绝时，匿名会话重新匿名登录（设备号稳定），
-  /// 手机号会话要求用户重新登录，不静默换成匿名身份。
+  /// 正式账号要求用户重新登录，不静默换成匿名身份。
   Future<void> ensureSession() async {
     await restoreOnce(); // 先等冷启动恢复，别把已登录身份匿名化
     if (_accessToken != null && DateTime.now().isBefore(_expiry)) return;
@@ -473,7 +484,7 @@ class CbClient {
     if (_envDownCode != null) _throwKnownEnvDown(_envDownCode!);
     if (_accessToken != null) {
       if (_refreshUnavailable) throw CbException('网络不稳定，暂时无法连接云服务，请稍后重试');
-      if (_phoneSession) {
+      if (_formalSession != false) {
         onSessionExpired?.call();
         throw CbException('登录已过期，请重新登录', code: 'unauthorized');
       }
@@ -708,14 +719,14 @@ class CbClient {
       try {
         final resp = await doSignUp();
         _applyTokenResponse(resp);
-        _phoneSession = true;
+        _formalSession = true;
         await saveSession();
         return;
       } on CbException catch (e) {
         if (!_isUserAlreadyExistsError(e)) rethrow;
         final resp = await doSignIn();
         _applyTokenResponse(resp);
-        _phoneSession = true;
+        _formalSession = true;
         await saveSession();
         return;
       }
@@ -724,20 +735,20 @@ class CbClient {
     try {
       final resp = await doSignIn();
       _applyTokenResponse(resp);
-      _phoneSession = true;
+      _formalSession = true;
       await saveSession();
     } on CbException catch (e) {
       if (!_isUserNotFoundError(e)) rethrow;
       try {
         final resp = await doSignUp();
         _applyTokenResponse(resp);
-        _phoneSession = true;
+        _formalSession = true;
         await saveSession();
       } on CbException catch (e2) {
         if (_isUserAlreadyExistsError(e2)) {
           final resp = await doSignIn();
           _applyTokenResponse(resp);
-          _phoneSession = true;
+          _formalSession = true;
           await saveSession();
         } else {
           rethrow;
@@ -760,6 +771,7 @@ class CbClient {
       body: {'username': u, 'password': password},
     );
     _applyTokenResponse(resp);
+    _formalSession = true;
     await saveSession();
   }
 
@@ -813,6 +825,7 @@ class CbClient {
       rethrow;
     }
     _applyTokenResponse(resp);
+    _formalSession = true;
     await saveSession();
   }
 
@@ -828,7 +841,20 @@ class CbClient {
   /// 账号信息（含 phone_number，无则匿名）。
   Future<Map<String, dynamic>> profile() async {
     await restoreOnce();
-    return await _get('/auth/v1/user/me');
+    final me = await _get('/auth/v1/user/me');
+    // 顺带认定会话性质：补上旧版没存或存错的标记。
+    final formal = ['username', 'email', 'phone_number'].any((k) {
+      final v = me[k];
+      return v is String && v.trim().isNotEmpty;
+    });
+    if (formal || me['is_anonymous'] == true) {
+      final next = me['is_anonymous'] != true;
+      if (_formalSession != next) {
+        _formalSession = next;
+        await saveSession();
+      }
+    }
+    return me;
   }
 
   // ---------- 请求基建 ----------

@@ -116,7 +116,8 @@ class MealPlan {
       };
 
   factory MealPlan.fromJson(Map<String, dynamic> json) {
-    final content = json['content'] as Map<String, dynamic>? ?? {};
+    // 原生安卓版（2.0.x）的备份把这些字段直接放在外层。
+    final content = json['content'] as Map<String, dynamic>? ?? json;
     return MealPlan(
       id: json['id'] as String,
       petId: json['petId'] as String,

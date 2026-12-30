@@ -80,7 +80,7 @@ final cbClientProvider = Provider<CbClient>((ref) {
   final client = CbClient();
   // 冷启动恢复上次会话（失败静默——未登录状态）。
   // 只是"点火"：真正等恢复完成由 ensureSession()/restoreOnce() 兜住，
-  // 避免恢复还没跑完就先匿名登录、把手机号身份顶掉。
+  // 避免恢复还没跑完就先匿名登录、把已登录的账号顶掉。
   client.restoreOnce();
   return client;
 });

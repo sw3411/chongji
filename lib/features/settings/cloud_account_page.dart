@@ -68,6 +68,10 @@ class _CloudAccountPageState extends ConsumerState<CloudAccountPage> {
 
   CbClient get _cb => ref.read(cbClientProvider);
 
+  /// 登出后再登别的账号也算换身份，所以记住本页见过的上一个。
+  String? _signedOutSub;
+  String? get _lastSub => _cb.sub ?? _signedOutSub;
+
   bool get _pwdRegister => _pwdRegisterChoice ?? _isAnon;
 
   @override
@@ -115,6 +119,7 @@ class _CloudAccountPageState extends ConsumerState<CloudAccountPage> {
 
   bool get _isAnon =>
       _cb.isLoggedIn &&
+      !_cb.isFormalSession &&
       (_profile?['is_anonymous'] == true || _identityLabel == null);
 
   Future<void> _loadProfile() async {
@@ -182,6 +187,7 @@ class _CloudAccountPageState extends ConsumerState<CloudAccountPage> {
   Future<void> _afterSignedIn({
     required bool bound,
     required String what,
+    required String? previousSub,
   }) async {
     _serviceDownCode = null;
     ref.invalidate(cbAuthStateProvider);
@@ -189,7 +195,15 @@ class _CloudAccountPageState extends ConsumerState<CloudAccountPage> {
       await CbSocial(_cb).upsertMyProfile();
     } catch (_) {}
     await _loadProfile();
-    _toast(bound ? '$what绑定成功 🎉' : '登录成功 🎉');
+    // 该账号早已注册，或服务端没接受匿名转正时，云端身份会变，不能说「绑定成功」。
+    final kept = previousSub == null || previousSub == _cb.sub;
+    _toast(!bound
+        ? '登录成功 🎉'
+        : kept
+            ? '$what绑定成功 🎉'
+            : '已登录该$what账号，本机记录和家庭都还在');
+    // 账号变了要尽快把家庭成员登记换过来。
+    if (!kept) unawaited(syncAllSpaces(ref.read));
   }
 
   // ---------- 匿名登录 ----------
@@ -323,6 +337,7 @@ class _CloudAccountPageState extends ConsumerState<CloudAccountPage> {
       return;
     }
     final wasAnon = _isAnon;
+    final previousSub = _lastSub;
     try {
       if (id.key == 'email') {
         await _cb.signInWithEmailCode(
@@ -351,6 +366,7 @@ class _CloudAccountPageState extends ConsumerState<CloudAccountPage> {
     await _afterSignedIn(
       bound: wasAnon,
       what: id.key == 'email' ? '邮箱' : '手机号',
+      previousSub: previousSub,
     );
   });
 
@@ -373,6 +389,7 @@ class _CloudAccountPageState extends ConsumerState<CloudAccountPage> {
     }
     final register = _pwdRegister;
     final wasAnon = _isAnon;
+    final previousSub = _lastSub;
     if (register) {
       final err = CbClient.checkNewPassword(pwd);
       if (err != null) {
@@ -394,7 +411,11 @@ class _CloudAccountPageState extends ConsumerState<CloudAccountPage> {
     _pwdCtl.clear();
     _pwd2Ctl.clear();
     _pwdRegisterChoice = null;
-    await _afterSignedIn(bound: wasAnon && register, what: '用户名');
+    await _afterSignedIn(
+      bound: wasAnon && register,
+      what: '用户名',
+      previousSub: previousSub,
+    );
   });
 
   // ---------- 登出 / 环境 ----------
@@ -409,6 +430,7 @@ class _CloudAccountPageState extends ConsumerState<CloudAccountPage> {
     );
     if (ok != true || !mounted) return;
     await _run(() async {
+      _signedOutSub = _cb.sub;
       await _cb.signOut();
       ref.invalidate(cbAuthStateProvider);
       if (mounted) {

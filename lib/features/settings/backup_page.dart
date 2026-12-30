@@ -116,6 +116,13 @@ class _BackupPageState extends ConsumerState<BackupPage> {
       _isError = false;
     });
     try {
+      if (await ImageStore.hasNativeAppData()) {
+        setState(() {
+          _message = '本机还留有 2.0 版的记录，清理会误删它用到的照片，暂不清理';
+          _isError = true;
+        });
+        return;
+      }
       final referenced =
           await ref.read(backupServiceProvider).referencedImages();
       final removed = await ImageStore.cleanUnreferenced(referenced);

@@ -329,6 +329,32 @@ void main() {
     expect(await seen(owner), ['secret', 'shared']);
   });
 
+  test('主人换登录账号：成员表换成新身份，仍是主人，照常同步', () async {
+    await join();
+    final next = Phone(cloud, '${owner.uid}-email');
+    addTearDown(next.db.close);
+    await next.signIn(store);
+    final snap = await collectSnapshot(owner.db, 'pet-1');
+    await applySnapshotIn(next.db, snap, docs.path);
+    await next.spaces.upsert(await owner.space);
+    await next.writeWeight(
+        'after', 4, DateTime.now().add(const Duration(seconds: 5)));
+    expect(await next.doSync(), SyncOutcome.pushed);
+
+    final space = await next.space;
+    expect(space.deviceId, next.uid);
+    expect(space.role, 'manage');
+    final fam = (await next.client
+            .pgQuery('families', 'code=eq.${space.code}', limit: 1))
+        .single;
+    expect(fam['ownerUid'], next.uid);
+    expect((fam['members'] as List).map((m) => m['uid']),
+        unorderedEquals([next.uid, family.uid]));
+
+    await family.doSync();
+    expect(await family.recordIds(), contains('after'));
+  }, skip: _hardened ? '加固后旧身份的行不可见，走重新登记' : false);
+
   test('图片只上传一次', () async {
     final dir = Directory('${docs.path}/images')..createSync();
     File('${dir.path}/a.jpg').writeAsBytesSync([1, 2, 3]);

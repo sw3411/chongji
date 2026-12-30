@@ -323,6 +323,12 @@ class CbSpaceSync {
         }
       }
       if (fam == null) throw CbException('家庭已被解散');
+      final adopted = await _adoptIdentity(fam, space);
+      if (adopted != null) {
+        space = adopted;
+        fam = await _familyMeta(space.code);
+        if (fam == null) throw CbException('家庭已被解散');
+      }
       final remoteVersion = fam['version'] as int? ?? 0;
 
       // 必须在拉取之前判断离线修改（拉取会推进水位线）。
@@ -368,6 +374,35 @@ class CbSpaceSync {
       return SyncOutcome.pushed;
     }
     throw CbException(_busyMessage);
+  }
+
+  /// 本机换了登录账号（如手机号换邮箱）：把成员表里的旧身份换成新身份，
+  /// 角色不变，不用重新加入家庭。没换账号返回 null。
+  Future<CloudSpace?> _adoptIdentity(
+      Map<String, dynamic> fam, CloudSpace space) async {
+    final uid = _cb.sub ?? '';
+    final old = space.deviceId;
+    if (uid.isEmpty || old.isEmpty || uid == old) return null;
+    List<Map<String, dynamic>> membersOf(Map<String, dynamic> f) =>
+        (f['members'] as List<dynamic>? ?? const [])
+            .whereType<Map<String, dynamic>>()
+            .toList();
+    bool has(List<Map<String, dynamic>> ms, String id) =>
+        ms.any((m) => m['uid'] == id);
+
+    await _updateFamily(space.code, space.memberName, (latest) {
+      final members = membersOf(latest);
+      if (has(members, uid) || !has(members, old)) return null;
+      return {
+        if (space.canManage) 'ownerUid': uid,
+        'members': [
+          for (final m in members) m['uid'] == old ? {...m, 'uid': uid} : m,
+        ],
+      };
+    });
+    final next = space.copyWith(deviceId: uid);
+    await _spaces.upsert(next);
+    return next;
   }
 
   Future<(int, SpaceSnapshot)> _fetchSnapshot(

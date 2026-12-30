@@ -12,6 +12,7 @@ import 'package:chongji/data/repositories/moment_repository.dart';
 import 'package:chongji/data/repositories/pet_repository.dart';
 import 'package:chongji/data/repositories/settings_repository.dart';
 import 'package:chongji/domain/models/chat_session.dart';
+import 'package:chongji/domain/models/meal_plan.dart';
 import 'package:chongji/domain/models/medication.dart';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -178,6 +179,22 @@ void main() {
     expect(backup.validate(payload), isNull);
     await backup.restore(payload, overwrite: true);
     expect(await settings.getBool(SettingsRepository.keyOnboarded), isTrue);
+  });
+
+  test('原生安卓版备份：喂食计划字段在外层也能读到', () {
+    final plan = MealPlan.fromJson({
+      'id': 'm1',
+      'petId': 'p1',
+      'date': '2026-12-25T00:00:00.000',
+      'source': 'manual',
+      'totalKcal': 240,
+      'advice': '少量多餐',
+      'repeatWeekly': true,
+      'createdAt': '2026-12-25T00:00:00.000',
+    });
+    expect(plan.totalKcal, 240);
+    expect(plan.advice, '少量多餐');
+    expect(plan.repeatWeekly, isTrue);
   });
 
   test('validate：格式错/版本过新报错', () {

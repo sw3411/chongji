@@ -1,7 +1,7 @@
 name: chongji
 description: "宠迹 - 宠物健康管理与生活记录 App"
 publish_to: "none"
-version: 1.2.0+2200
+version: 1.2.0+6000
 
 environment:
   sdk: ^3.8.0

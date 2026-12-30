@@ -1,15 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- 暖阳肉垫浅色画布 (#FFFBF6)，与 Flutter AppTheme.lightBg 严格对齐防冷暖闪屏 -->
-    <color name="launch_bg_light">#FFFFFBF6</color>
-    <!-- 深焙暖炭底色 (#1D1713)，与 Flutter AppTheme.darkBg 严格对齐 -->
-    <color name="launch_bg_dark">#FF1D1713</color>
+    <!-- 暖阳肉垫浅色画布 (#FAF7F2)，与 Flutter AppTheme.lightBg 严格对齐防冷暖闪屏 -->
+    <color name="launch_bg_light">#FFFAF7F2</color>
+    <!-- 深焙暖炭底色 (#141210)，与 Flutter AppTheme.darkBg 严格对齐 -->
+    <color name="launch_bg_dark">#FF141210</color>
 
     <!-- 桌面小组件浅色语义色 -->
-    <color name="widget_bg_color">#FFFFFBF6</color>
-    <color name="widget_stroke_color">#FFE9DCCE</color>
-    <color name="widget_title_color">#FF2E2018</color>
-    <color name="widget_body_color">#FF6B5748</color>
-    <color name="widget_accent_color">#FFB5440A</color>
-    <color name="widget_accent_soft">#33FF9A4D</color>
+    <color name="widget_bg_color">#FFFAF7F2</color>
+    <color name="widget_stroke_color">#FFE9E1D6</color>
+    <color name="widget_title_color">#FF231E1A</color>
+    <color name="widget_body_color">#FF645A52</color>
+    <color name="widget_accent_color">#FFD96B43</color>
+    <color name="widget_accent_soft">#1FD96B43</color>
 </resources>

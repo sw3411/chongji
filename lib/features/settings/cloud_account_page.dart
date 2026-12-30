@@ -228,7 +228,7 @@ class _CloudAccountPageState extends ConsumerState<CloudAccountPage> {
     final ok = await showConfirmDialog(
       context,
       title: '确定退出云服务账号？',
-      content: '本机宠物数据保留，之后可重新登录同步或查看社交动态。',
+      content: '本机宠物数据保留，之后可重新登录继续同步。',
       confirmLabel: '退出登录',
       destructive: true,
     );
@@ -740,7 +740,7 @@ class _ImageCaptchaDialogState extends State<_ImageCaptchaDialog> {
               height: 64,
               decoration: BoxDecoration(
                 color: p.surfaceAlt,
-                borderRadius: BorderRadius.circular(16),
+                borderRadius: BorderRadius.circular(12),
                 border: Border.all(color: p.divider),
               ),
               alignment: Alignment.center,

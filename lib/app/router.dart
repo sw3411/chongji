@@ -20,8 +20,6 @@ import '../features/home/home_page.dart';
 import '../features/onboarding/onboarding_page.dart';
 import '../features/pets/pet_detail_page.dart';
 import '../features/pets/pet_form_page.dart';
-import '../features/profile/profile_page.dart';
-import '../features/record/record_page.dart';
 import '../features/settings/about_page.dart';
 import '../features/settings/ai_settings_page.dart';
 import '../features/settings/backup_page.dart';
@@ -108,9 +106,6 @@ final routerProvider = Provider<GoRouter>((ref) {
         builder: (context, state) => HealthRecordFormPage(
           initialType: state.extra is String ? state.extra as String : null,
           initialDate: _dateParam(state),
-          initialValue: state.uri.queryParameters['value'],
-          initialSymptoms: state.uri.queryParameters['symptoms'],
-          initialSeverity: state.uri.queryParameters['severity'],
         ),
       ),
       GoRoute(
@@ -145,32 +140,24 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/moment/new',
         builder: (context, state) =>
-            MomentFormPage(
-          initialDate: _dateParam(state),
-          initialImages: state.extra is List<String>
-              ? state.extra! as List<String>
-              : const [],
-        ),
+            MomentFormPage(initialDate: _dateParam(state)),
       ),
       GoRoute(
         path: '/moment/:id/detail',
-        builder: (context, state) =>
-            MomentDetailPage(momentId: state.pathParameters['id']!),
+        // 透明页：照片从列表原位放大，下拉时能看到后面的列表。
+        pageBuilder: (context, state) => CustomTransitionPage(
+          key: state.pageKey,
+          opaque: false,
+          transitionDuration: const Duration(milliseconds: 420),
+          reverseTransitionDuration: const Duration(milliseconds: 340),
+          transitionsBuilder: (_, __, ___, child) => child,
+          child: MomentDetailPage(momentId: state.pathParameters['id']!),
+        ),
       ),
       GoRoute(
         path: '/moment/:id/edit',
         builder: (context, state) =>
             MomentFormPage(existingId: state.pathParameters['id']),
-      ),
-      GoRoute(
-        path: '/record',
-        builder: (context, state) => RecordPage(
-          initial: RecordKind.fromName(state.uri.queryParameters['type']),
-        ),
-      ),
-      GoRoute(
-        path: '/diet',
-        builder: (context, state) => const DietPage(),
       ),
       GoRoute(
         path: '/diet/preferences',
@@ -179,11 +166,7 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/expense/new',
         builder: (context, state) =>
-            ExpenseFormPage(
-          initialDate: _dateParam(state),
-          initialAmount: state.uri.queryParameters['amount'],
-          initialCategory: state.uri.queryParameters['category'],
-        ),
+            ExpenseFormPage(initialDate: _dateParam(state)),
       ),
       GoRoute(
         path: '/expense/:id/edit',
@@ -196,9 +179,7 @@ final routerProvider = Provider<GoRouter>((ref) {
       ),
       GoRoute(
         path: '/ai/quick-add',
-        builder: (context, state) => AiQuickAddPage(
-          initialText: state.extra is String ? state.extra! as String : null,
-        ),
+        builder: (context, state) => const AiQuickAddPage(),
       ),
       GoRoute(
         path: '/ai/weekly',
@@ -228,7 +209,9 @@ final routerProvider = Provider<GoRouter>((ref) {
         path: '/settings/about',
         builder: (context, state) => const AboutPage(),
       ),
-      StatefulShellRoute.indexedStack(
+      StatefulShellRoute(
+        navigatorContainerBuilder: (context, shell, children) =>
+            BranchSwitcher(index: shell.currentIndex, children: children),
         builder: (context, state, navigationShell) =>
             AppShell(navigationShell: navigationShell),
         branches: [
@@ -246,14 +229,14 @@ final routerProvider = Provider<GoRouter>((ref) {
           ]),
           StatefulShellBranch(routes: [
             GoRoute(
-              path: '/timeline',
-              builder: (context, state) => const TimelinePage(),
+              path: '/diet',
+              builder: (context, state) => const DietPage(),
             ),
           ]),
           StatefulShellBranch(routes: [
             GoRoute(
-              path: '/profile',
-              builder: (context, state) => const ProfilePage(),
+              path: '/timeline',
+              builder: (context, state) => const TimelinePage(),
             ),
           ]),
         ],

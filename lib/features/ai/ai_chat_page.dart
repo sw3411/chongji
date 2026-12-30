@@ -480,11 +480,11 @@ class _AiChatPageState extends ConsumerState<AiChatPage> {
                           PressScale(
                             child: CircleAvatar(
                               radius: 20,
-                              backgroundColor: _busy ? p.surfaceAlt : p.buttonBg,
+                              backgroundColor: _busy ? p.surfaceAlt : p.accent,
                               child: IconButton(
                                 icon: Icon(
                                   PhosphorIconsFill.paperPlaneRight,
-                                  color: _busy ? p.textTertiary : AppTheme.onFill,
+                                  color: _busy ? p.textTertiary : Colors.white,
                                   size: 18,
                                 ),
                                 onPressed: _busy ? null : _send,
@@ -591,7 +591,7 @@ class _BubbleState extends State<_Bubble> {
                           padding: const EdgeInsets.all(10),
                           decoration: BoxDecoration(
                             color: p.surfaceAlt,
-                            borderRadius: BorderRadius.circular(16),
+                            borderRadius: BorderRadius.circular(10),
                           ),
                           child: Text(
                             m.thinking,
@@ -646,7 +646,7 @@ class _BubbleState extends State<_Bubble> {
               Align(
                 alignment: Alignment.centerRight,
                 child: InkWell(
-                  borderRadius: BorderRadius.circular(16),
+                  borderRadius: BorderRadius.circular(8),
                   onTap: () async {
                     await Clipboard.setData(ClipboardData(text: m.answer));
                     HapticFeedback.lightImpact();

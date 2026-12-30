@@ -161,6 +161,7 @@ class _DietPreferencesPageState extends ConsumerState<DietPreferencesPage> {
                           (e) => SelectChip(
                             e.$2,
                             selected: _foodType == e.$1,
+                            color: e.$3,
                             onSelected: (_) => setState(() => _foodType = e.$1),
                           ),
                         )

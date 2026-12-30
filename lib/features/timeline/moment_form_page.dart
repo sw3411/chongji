@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:phosphor_flutter/phosphor_flutter.dart';
 
+import '../../app/features.dart';
 import '../../app/image_store.dart';
 import '../../app/providers.dart';
 import '../../app/theme.dart';
@@ -17,20 +18,12 @@ import '../../shared/widgets/common.dart';
 
 /// 添加 / 编辑时刻。
 class MomentFormPage extends ConsumerStatefulWidget {
-  const MomentFormPage({
-    super.key,
-    this.existingId,
-    this.initialDate,
-    this.initialImages = const [],
-  });
+  const MomentFormPage({super.key, this.existingId, this.initialDate});
 
   final String? existingId;
 
   /// 新建时预填的日期（日历页带入）。
   final DateTime? initialDate;
-
-  /// 「记一笔」里已经选好的照片。
-  final List<String> initialImages;
 
   @override
   ConsumerState<MomentFormPage> createState() => _MomentFormPageState();
@@ -101,8 +94,6 @@ class _MomentFormPageState extends ConsumerState<MomentFormPage> {
     if (mounted) {
       _snapText = _textSnap();
       _snapState = _stateSnap();
-      // 在快照之后放入：直接返回时会提醒还没保存。
-      if (!_isEdit) _imagePaths = [...widget.initialImages];
       setState(() => _loading = false);
     }
   }
@@ -418,6 +409,7 @@ class _MomentFormPageState extends ConsumerState<MomentFormPage> {
                               t.label,
                               icon: momentTypeIcon(t),
                               selected: _type == t,
+                              color: momentTypeColor(t, p),
                               onSelected: (_) => setState(() => _type = t),
                             ),
                           )
@@ -463,15 +455,21 @@ class _MomentFormPageState extends ConsumerState<MomentFormPage> {
                       spacing: 8,
                       runSpacing: 8,
                       children: [
-                        for (final (v, label) in const [
+                        for (final (v, label) in [
                           ('family', '家庭'),
-                          ('friends', '朋友'),
-                          ('public', '全网公开'),
+                          // 社交隐藏期间不提供新发布；已发布的仍显示，方便改回家庭或撤下。
+                          if (kSocialEnabled || _visibility == 'friends')
+                            ('friends', '朋友'),
+                          if (kSocialEnabled || _visibility == 'public')
+                            ('public', '全网公开'),
                           ('private', '仅自己'),
                         ])
                           SelectChip(
                             label,
                             selected: _visibility == v,
+                            color: (v == 'friends' || v == 'public')
+                                ? p.goldText
+                                : null,
                             onSelected: (_) => setState(() => _visibility = v),
                           ),
                       ],
@@ -479,7 +477,7 @@ class _MomentFormPageState extends ConsumerState<MomentFormPage> {
                     const SizedBox(height: 10),
                     Text(
                       _visibility == 'family'
-                          ? '仅家庭内可见（家人同步查看），不会出现在动态圈'
+                          ? '家人同步后可以看到'
                           : _visibility == 'private'
                               ? '只保存在本机，任何人都看不到'
                               : _visibility == 'friends'

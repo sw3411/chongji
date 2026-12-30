@@ -90,6 +90,14 @@ void main() {
                       ListTile(title: Text('条目二')),
                     ],
                   ),
+                  const SizedBox(height: 8),
+                  const DataTableCard(
+                    title: '表格测试',
+                    headers: ['日期', '体重'],
+                    rows: [
+                      ['8/1', '5.2kg'],
+                    ],
+                  ),
                 ],
               ),
             ),
@@ -101,6 +109,8 @@ void main() {
     expect(find.text('健康概览'), findsOneWidget);
     expect(find.text('提示信息'), findsOneWidget);
     expect(find.text('条目一'), findsOneWidget);
+    expect(find.text('表格测试'), findsOneWidget);
+    expect(find.text('5.2kg'), findsOneWidget);
 
     await tester.tap(find.text('近30天'));
     await tester.pump();

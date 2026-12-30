@@ -242,7 +242,7 @@ class _CalendarPageState extends ConsumerState<CalendarPage> {
                   Row(
                     children: [
                       IconButton(
-                        icon: const Icon(PhosphorIconsDuotone.caretLeft),
+                        icon: const Icon(PhosphorIconsBold.caretLeft),
                         tooltip: '上个月',
                         onPressed: () => setState(() {
                           _month = DateTime(_month.year, _month.month - 1);
@@ -250,6 +250,8 @@ class _CalendarPageState extends ConsumerState<CalendarPage> {
                         }),
                       ),
                       Expanded(
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
                         child: Row(
                           mainAxisAlignment: MainAxisAlignment.center,
                           children: [
@@ -287,9 +289,10 @@ class _CalendarPageState extends ConsumerState<CalendarPage> {
                             ],
                           ],
                         ),
+                        ),
                       ),
                       IconButton(
-                        icon: const Icon(PhosphorIconsDuotone.caretRight),
+                        icon: const Icon(PhosphorIconsBold.caretRight),
                         tooltip: '下个月',
                         onPressed: canNext
                             ? () => setState(() {
@@ -317,13 +320,29 @@ class _CalendarPageState extends ConsumerState<CalendarPage> {
                         .toList(),
                   ),
                   const SizedBox(height: 4),
-                  GridView.builder(
+                  GestureDetector(
+                    // 左右滑动翻月。
+                    onHorizontalDragEnd: (d) {
+                      final v = d.primaryVelocity ?? 0;
+                      if (v.abs() < 200 || (v < 0 && !canNext)) return;
+                      HapticFeedback.selectionClick();
+                      setState(() {
+                        _month = DateTime(
+                          _month.year,
+                          _month.month + (v < 0 ? 1 : -1),
+                        );
+                        _selected = null;
+                      });
+                    },
+                    child: GridView.builder(
                     shrinkWrap: true,
+                    // 不清零会吃进状态栏高度，在第一行上方留一截空白。
+                    padding: EdgeInsets.zero,
                     physics: const NeverScrollableScrollPhysics(),
                     gridDelegate:
                         const SliverGridDelegateWithFixedCrossAxisCount(
                       crossAxisCount: 7,
-                      childAspectRatio: 0.90,
+                      mainAxisExtent: 54,
                       mainAxisSpacing: 3,
                       crossAxisSpacing: 2,
                     ),
@@ -347,12 +366,12 @@ class _CalendarPageState extends ConsumerState<CalendarPage> {
                           duration: const Duration(milliseconds: 140),
                           decoration: BoxDecoration(
                             color: isSelected
-                                ? p.accentSoft.withValues(alpha: 0.72)
+                                ? p.accentSoft
                                 : null,
                             borderRadius: BorderRadius.circular(11),
                             border: isSelected
                                 ? Border.all(
-                                    color: p.accent.withValues(alpha: 0.55),
+                                    color: p.accent.withValues(alpha: 0.4),
                                   )
                                 : null,
                           ),
@@ -387,9 +406,11 @@ class _CalendarPageState extends ConsumerState<CalendarPage> {
                                   ),
                                 ),
                               ),
-                              const SizedBox(height: 3),
+                              const SizedBox(height: 2),
                               if (entries.isNotEmpty)
-                                Row(
+                                FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  child: Row(
                                   mainAxisAlignment: MainAxisAlignment.center,
                                   children: [
                                     for (final e in entries.take(3))
@@ -411,11 +432,13 @@ class _CalendarPageState extends ConsumerState<CalendarPage> {
                                       ),
                                   ],
                                 ),
+                                ),
                             ],
                           ),
                         ),
                       );
                     },
+                  ),
                   ),
                 ],
               ),
@@ -487,7 +510,7 @@ class _CalendarPageState extends ConsumerState<CalendarPage> {
                             overflow: TextOverflow.ellipsis,
                           ),
                     trailing: Icon(
-                      PhosphorIconsDuotone.caretRight,
+                      PhosphorIconsBold.caretRight,
                       size: 16,
                       color: p.textTertiary,
                     ),
@@ -501,6 +524,11 @@ class _CalendarPageState extends ConsumerState<CalendarPage> {
 
   Future<void> _openQuickAddSheet() async {
     final p = context.palette;
+    // 在哪一天上点「记一笔」，表单日期就预填那一天。
+    final d = _selected;
+    final dateQuery = d == null
+        ? ''
+        : '?date=${d.toIso8601String().substring(0, 10)}';
     await showModalBottomSheet<void>(
       context: context,
       builder: (sheetCtx) => Padding(
@@ -534,13 +562,13 @@ class _CalendarPageState extends ConsumerState<CalendarPage> {
                     style: AppTheme.footnote(p.textSecondary),
                   ),
                   trailing: Icon(
-                    PhosphorIconsDuotone.caretRight,
+                    PhosphorIconsBold.caretRight,
                     size: 16,
                     color: p.textTertiary,
                   ),
                   onTap: () {
                     Navigator.pop(sheetCtx);
-                    context.push('/health/record/new');
+                    context.push('/health/record/new$dateQuery');
                   },
                 ),
                 ListTile(
@@ -563,13 +591,13 @@ class _CalendarPageState extends ConsumerState<CalendarPage> {
                     style: AppTheme.footnote(p.textSecondary),
                   ),
                   trailing: Icon(
-                    PhosphorIconsDuotone.caretRight,
+                    PhosphorIconsBold.caretRight,
                     size: 16,
                     color: p.textTertiary,
                   ),
                   onTap: () {
                     Navigator.pop(sheetCtx);
-                    context.push('/moment/new');
+                    context.push('/moment/new$dateQuery');
                   },
                 ),
                 ListTile(
@@ -592,13 +620,13 @@ class _CalendarPageState extends ConsumerState<CalendarPage> {
                     style: AppTheme.footnote(p.textSecondary),
                   ),
                   trailing: Icon(
-                    PhosphorIconsDuotone.caretRight,
+                    PhosphorIconsBold.caretRight,
                     size: 16,
                     color: p.textTertiary,
                   ),
                   onTap: () {
                     Navigator.pop(sheetCtx);
-                    context.push('/expense/new');
+                    context.push('/expense/new$dateQuery');
                   },
                 ),
               ],

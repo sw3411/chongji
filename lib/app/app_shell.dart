@@ -407,8 +407,11 @@ class AppShell extends StatelessWidget {
           );
         },
         borderRadius: BorderRadius.circular(16),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 3, horizontal: 6),
+        child: Container(
+          // 整格可点，不必瞄准图标。
+          width: double.infinity,
+          height: 60,
+          alignment: Alignment.center,
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -459,7 +462,21 @@ class AppShell extends StatelessWidget {
       extendBody: true,
       bottomNavigationBar: SafeArea(
         minimum: const EdgeInsets.fromLTRB(14, 0, 14, 10),
-        child: ClipRRect(
+        // 投影画在裁剪层之外，否则会被圆角裁掉并在玻璃内侧留下暗边。
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(28),
+            boxShadow: [
+              BoxShadow(
+                color: dark
+                    ? Colors.black.withValues(alpha: 0.32)
+                    : const Color(0x1C3D2818),
+                blurRadius: 24,
+                offset: const Offset(0, 8),
+              ),
+            ],
+          ),
+          child: ClipRRect(
           borderRadius: BorderRadius.circular(28),
           child: BackdropFilter(
             filter: ImageFilter.compose(
@@ -474,27 +491,11 @@ class AppShell extends StatelessWidget {
             child: Container(
               height: 62,
               decoration: BoxDecoration(
+                // 注意：BoxDecoration 同时给 color 与 gradient 时 color 会被忽略，
+                // 所以底色必须单独给，图标文字才不会和下方内容糊在一起。
                 color: p.glassSurface,
                 borderRadius: BorderRadius.circular(28),
                 border: Border.all(color: p.glassBorder, width: 1),
-                gradient: LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: [
-                    Colors.white.withValues(alpha: dark ? 0.06 : 0.35),
-                    Colors.transparent,
-                  ],
-                  stops: const [0.0, 0.45],
-                ),
-                boxShadow: [
-                  BoxShadow(
-                    color: dark
-                        ? Colors.black.withValues(alpha: 0.32)
-                        : const Color(0x1C3D2818),
-                    blurRadius: 24,
-                    offset: const Offset(0, 8),
-                  ),
-                ],
               ),
               child: Row(
                 children: [
@@ -543,6 +544,7 @@ class AppShell extends StatelessWidget {
               ),
             ),
           ),
+        ),
         ),
       ),
     );

@@ -78,12 +78,12 @@ class _ExpenseYearbookPageState extends ConsumerState<ExpenseYearbookPage> {
       actions: [
         IconButton(
           tooltip: '上一年',
-          icon: const Icon(PhosphorIconsDuotone.caretLeft),
+          icon: const Icon(PhosphorIconsBold.caretLeft),
           onPressed: () => setState(() => year--),
         ),
         IconButton(
           tooltip: '下一年',
-          icon: const Icon(PhosphorIconsDuotone.caretRight),
+          icon: const Icon(PhosphorIconsBold.caretRight),
           onPressed: year >= nowYear ? null : () => setState(() => year++),
         ),
         IconButton(
@@ -239,7 +239,7 @@ class _ExpenseYearbookPageState extends ConsumerState<ExpenseYearbookPage> {
                         _sectionLabel(p, '月度走势'),
                         const SizedBox(height: 12),
                         SizedBox(
-                          height: 96,
+                          height: 104,
                           child: Row(
                             crossAxisAlignment: CrossAxisAlignment.end,
                             children: [
@@ -248,24 +248,30 @@ class _ExpenseYearbookPageState extends ConsumerState<ExpenseYearbookPage> {
                                   child: Column(
                                     mainAxisAlignment: MainAxisAlignment.end,
                                     children: [
-                                      Container(
-                                        height:
-                                            4 +
-                                            76 *
-                                                (trend
-                                                        .where(
-                                                          (t) => t.month == m,
-                                                        )
-                                                        .firstOrNull
-                                                        ?.total ??
-                                                    0) /
-                                                maxMonthTotal,
-                                        decoration: BoxDecoration(
-                                          color: p.gold.withValues(
-                                            alpha: 0.75,
-                                          ),
-                                          borderRadius: BorderRadius.circular(
-                                            3,
+                                      // 柱高按剩余空间比例算，大字号下也不会溢出。
+                                      Expanded(
+                                        child: FractionallySizedBox(
+                                          alignment: Alignment.bottomCenter,
+                                          widthFactor: 1,
+                                          heightFactor:
+                                              0.05 +
+                                              0.95 *
+                                                  (trend
+                                                          .where(
+                                                            (t) => t.month == m,
+                                                          )
+                                                          .firstOrNull
+                                                          ?.total ??
+                                                      0) /
+                                                  maxMonthTotal,
+                                          child: DecoratedBox(
+                                            decoration: BoxDecoration(
+                                              color: p.gold.withValues(
+                                                alpha: 0.75,
+                                              ),
+                                              borderRadius:
+                                                  BorderRadius.circular(3),
+                                            ),
                                           ),
                                         ),
                                       ),

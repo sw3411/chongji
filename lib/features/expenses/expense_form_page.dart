@@ -15,9 +15,12 @@ import '../../shared/widgets/common.dart';
 
 /// 添加 / 编辑消费。
 class ExpenseFormPage extends ConsumerStatefulWidget {
-  const ExpenseFormPage({super.key, this.existingId});
+  const ExpenseFormPage({super.key, this.existingId, this.initialDate});
 
   final String? existingId;
+
+  /// 新建时预填的日期（日历页带入）。
+  final DateTime? initialDate;
 
   @override
   ConsumerState<ExpenseFormPage> createState() => _ExpenseFormPageState();
@@ -44,6 +47,7 @@ class _ExpenseFormPageState extends ConsumerState<ExpenseFormPage> {
   @override
   void initState() {
     super.initState();
+    _date = widget.initialDate ?? DateTime.now();
     _load();
   }
 
@@ -118,7 +122,9 @@ class _ExpenseFormPageState extends ConsumerState<ExpenseFormPage> {
               id: widget.existingId ?? '',
               petId: _petId,
               category: _category,
-              title: _titleController.text.trim(),
+              title: _titleController.text.trim().isEmpty
+                  ? _category.label
+                  : _titleController.text.trim(),
               amount: amount,
               date: DateTime(_date.year, _date.month, _date.day),
               notes: _notesController.text.trim().isEmpty
@@ -221,9 +227,40 @@ class _ExpenseFormPageState extends ConsumerState<ExpenseFormPage> {
           child: ListView(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 20),
             children: [
+              // 记账先记数：金额放第一位，新建时直接弹数字键盘。
+              FormSection(
+                label: '金额与事项',
+                child: Column(
+                  children: [
+                    UnitInput(
+                      controller: _amountController,
+                      label: '金额',
+                      hint: '0.00',
+                      currencyPrefix: '¥ ',
+                      autofocus: !_isEdit,
+                      textInputAction: TextInputAction.next,
+                      style: AppTheme.bigNumber(p.textPrimary, size: 26),
+                      validator: (v) =>
+                          Money.parse(v ?? '') == null ? '请输入金额' : null,
+                    ),
+                    const SizedBox(height: 14),
+                    TextFormField(
+                      controller: _titleController,
+                      maxLength: 100,
+                      textInputAction: TextInputAction.done,
+                      decoration: InputDecoration(
+                        labelText: '事项（可选）',
+                        hintText: '不填则记为「${_category.label}」',
+                        counterText: '',
+                      ),
+                      style: AppTheme.body(p.textPrimary),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 12),
               FormSection(
                 label: '分类',
-                subtitle: '分对类，年度账单和 AI 建议才准',
                 child: Wrap(
                   spacing: 8,
                   runSpacing: 8,
@@ -231,44 +268,13 @@ class _ExpenseFormPageState extends ConsumerState<ExpenseFormPage> {
                       .map(
                         (c) => SelectChip(
                           c.label,
+                          icon: expenseCategoryIcon(c),
                           selected: _category == c,
                           color: expenseCategoryColor(c, p),
                           onSelected: (_) => setState(() => _category = c),
                         ),
                       )
                       .toList(),
-                ),
-              ),
-              const SizedBox(height: 12),
-              FormSection(
-                label: '事项与金额',
-                child: Column(
-                  children: [
-                    TextFormField(
-                      controller: _titleController,
-                      maxLength: 100,
-                      textInputAction: TextInputAction.next,
-                      decoration: const InputDecoration(
-                        labelText: '事项',
-                        hintText: '如 狂犬疫苗 / 买猫粮',
-                        counterText: '',
-                      ),
-                      style: AppTheme.body(p.textPrimary),
-                      validator: (v) =>
-                          v == null || v.trim().isEmpty ? '请填写事项' : null,
-                    ),
-                    const SizedBox(height: 16),
-                    UnitInput(
-                      controller: _amountController,
-                      label: '金额',
-                      hint: '0.00',
-                      currencyPrefix: '¥',
-                      textInputAction: TextInputAction.next,
-                      style: AppTheme.bigNumber(p.textPrimary, size: 20),
-                      validator: (v) =>
-                          Money.parse(v ?? '') == null ? '请输入金额' : null,
-                    ),
-                  ],
                 ),
               ),
               const SizedBox(height: 12),

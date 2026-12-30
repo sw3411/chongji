@@ -169,7 +169,7 @@ class _ExpensesPageState extends ConsumerState<ExpensesPage> {
                           Row(
                             children: [
                               IconButton(
-                                icon: const Icon(PhosphorIconsDuotone.caretLeft),
+                                icon: const Icon(PhosphorIconsBold.caretLeft),
                                 tooltip: '上个月',
                                 onPressed: () => setState(() {
                                   _month =
@@ -187,7 +187,7 @@ class _ExpensesPageState extends ConsumerState<ExpensesPage> {
                               ),
                               IconButton(
                                 icon:
-                                    const Icon(PhosphorIconsDuotone.caretRight),
+                                    const Icon(PhosphorIconsBold.caretRight),
                                 tooltip: '下个月',
                                 onPressed: _isCurrentMonth()
                                     ? null
@@ -425,7 +425,14 @@ class _ExpensesPageState extends ConsumerState<ExpensesPage> {
                                                         ),
                                                       ),
                                                     ),
-                                                    Text(
+                                                    // 金额变长时等比缩小，不顶破一行。
+                                                    Expanded(
+                                                      flex: 2,
+                                                      child: FittedBox(
+                                                        fit: BoxFit.scaleDown,
+                                                        alignment: Alignment
+                                                            .centerRight,
+                                                        child: Text(
                                                       '${total == 0 ? 0 : (s.total / total * 100).round()}% · ${Money.formatCompact(s.total)}',
                                                       style: AppTheme.captionSm(
                                                         p.textSecondary,
@@ -434,6 +441,8 @@ class _ExpensesPageState extends ConsumerState<ExpensesPage> {
                                                           FontFeature
                                                               .tabularFigures(),
                                                         ],
+                                                      ),
+                                                    ),
                                                       ),
                                                     ),
                                                   ],

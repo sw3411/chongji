@@ -53,7 +53,17 @@ class _PageScaffoldState extends State<PageScaffold> {
 
     return Scaffold(
       backgroundColor: p.canvas,
-      floatingActionButton: widget.floatingActionButton,
+      // 主导航页的 body 延伸到悬浮底导之下，FAB 需让出底导高度，否则会被盖住。
+      floatingActionButton: widget.floatingActionButton == null
+          ? null
+          : Padding(
+              padding: EdgeInsets.only(
+                bottom: widget.bottomNavigationBar == null
+                    ? MediaQuery.paddingOf(context).bottom
+                    : 0,
+              ),
+              child: widget.floatingActionButton,
+            ),
       bottomNavigationBar: widget.bottomNavigationBar,
       body: Container(
         decoration: BoxDecoration(
@@ -118,7 +128,7 @@ class _PageScaffoldState extends State<PageScaffold> {
                               padding: EdgeInsets.zero,
                             ),
                             icon: Icon(
-                              PhosphorIconsDuotone.caretLeft,
+                              PhosphorIconsBold.caretLeft,
                               size: 19,
                               color: p.textPrimary,
                             ),
@@ -140,10 +150,16 @@ class _PageScaffoldState extends State<PageScaffold> {
                                 AnimatedDefaultTextStyle(
                                   duration: Motion.fast,
                                   curve: Motion.curve,
-                                  style: AppTheme.largeTitle(
-                                    p.textPrimary,
-                                    size: 20 - 3 * _glass,
-                                  ),
+                                  // 继承主题字体族，标题与正文字形一致。
+                                  style: Theme.of(context)
+                                      .textTheme
+                                      .titleLarge!
+                                      .merge(
+                                        AppTheme.largeTitle(
+                                          p.textPrimary,
+                                          size: 21 - 3 * _glass,
+                                        ),
+                                      ),
                                   child: Text(
                                     widget.title,
                                     maxLines: 1,
@@ -258,10 +274,10 @@ class FormSaveBar extends StatelessWidget {
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(AppTheme.fieldRadius),
               ),
-              textStyle: const TextStyle(
-                fontSize: 15.5,
-                fontWeight: FontWeight.w700,
-              ),
+              textStyle: Theme.of(context).textTheme.labelLarge?.copyWith(
+                    fontSize: 15.5,
+                    fontWeight: FontWeight.w700,
+                  ),
             ),
             onPressed: loading ? null : onPressed,
             child: Row(
@@ -501,7 +517,10 @@ class SelectChip extends StatelessWidget {
     final base = color ?? p.accentText;
     final fg = selected ? base : p.textPrimary;
     return PressScale(
-      child: InkWell(
+      child: Semantics(
+        selected: selected,
+        button: true,
+        child: InkWell(
         onTap: onSelected == null
             ? null
             : () {
@@ -512,7 +531,7 @@ class SelectChip extends StatelessWidget {
         child: AnimatedContainer(
           duration: Motion.fast,
           curve: Motion.curve,
-          constraints: const BoxConstraints(minHeight: 36),
+          constraints: const BoxConstraints(minHeight: 40),
           padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 7),
           decoration: BoxDecoration(
             color: selected
@@ -523,31 +542,33 @@ class SelectChip extends StatelessWidget {
               color: selected
                   ? base.withValues(alpha: dark ? 0.55 : 0.45)
                   : AppTheme.hairline(dark),
-              width: selected ? 1.25 : 1,
+              width: 1.25,
             ),
           ),
+          // 选中态只改颜色与字重、不插入对勾：避免芯片变宽导致整组换行跳动。
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
               if (icon != null) ...[
-                Icon(icon, size: 15, color: selected ? fg : p.textSecondary),
+                Icon(icon, size: 16, color: selected ? fg : p.textSecondary),
                 const SizedBox(width: 5),
               ],
-              if (selected) ...[
-                Icon(PhosphorIconsBold.check, size: 13, color: fg),
-                const SizedBox(width: 4),
-              ],
-              Text(
+              Flexible(
+                child: Text(
                 label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
                 style: TextStyle(
                   fontSize: 13,
                   height: 1.2,
-                  fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                  fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
                   color: fg,
                 ),
               ),
+              ),
             ],
           ),
+        ),
         ),
       ),
     );
@@ -1088,15 +1109,19 @@ class AppSectionHeader extends StatelessWidget {
             ),
             const SizedBox(width: 8),
           ],
+          // 标题 + 角标占满剩余宽度，右侧动作始终贴右边缘。
+          Expanded(
+            child: Row(
+              children: [
           Flexible(
             child: Text(
               title,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: AppTheme.label(p.textSecondary).copyWith(
-                fontSize: 12.5,
+              style: AppTheme.label(p.textPrimary).copyWith(
+                fontSize: 14,
                 fontWeight: FontWeight.w700,
-                letterSpacing: 0.2,
+                letterSpacing: 0,
               ),
             ),
           ),
@@ -1117,9 +1142,166 @@ class AppSectionHeader extends StatelessWidget {
               ),
             ),
           ],
-          const Spacer(),
+              ],
+            ),
+          ),
           if (trailing != null) trailing!,
         ],
+      ),
+    );
+  }
+}
+
+/// 区块标题右侧的文字入口（「全部 ›」），点按区高 40。
+class SectionLink extends StatelessWidget {
+  const SectionLink(this.label, {super.key, required this.onTap, this.icon});
+
+  final String label;
+  final VoidCallback onTap;
+
+  /// 传入时显示在文字左侧（动作型入口，如「新增」），不传则右侧带箭头。
+  final IconData? icon;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(10),
+      child: Container(
+        constraints: const BoxConstraints(minHeight: 40),
+        padding: const EdgeInsets.symmetric(horizontal: 6),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (icon != null) ...[
+              Icon(icon, size: 15, color: p.accentText),
+              const SizedBox(width: 4),
+            ],
+            Text(
+              label,
+              style: AppTheme.footnote(p.accentText)
+                  .copyWith(fontWeight: FontWeight.w600),
+            ),
+            if (icon == null) ...[
+              const SizedBox(width: 2),
+              Icon(PhosphorIconsBold.caretRight, size: 11, color: p.accentText),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// 打卡圆点：未完成是空心圈、完成后填色出勾，一眼可辨；
+/// 视觉 26、实际点按区 40。
+class CheckDot extends StatelessWidget {
+  const CheckDot({
+    super.key,
+    required this.checked,
+    required this.onTap,
+    required this.semanticLabel,
+    this.color,
+  });
+
+  final bool checked;
+  final VoidCallback onTap;
+  final String semanticLabel;
+  final Color? color;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    final tint = color ?? p.success;
+    return Semantics(
+      label: semanticLabel,
+      button: true,
+      checked: checked,
+      child: InkResponse(
+        onTap: onTap,
+        radius: 22,
+        child: SizedBox(
+          width: 40,
+          height: 40,
+          child: Center(
+            child: AnimatedContainer(
+              duration: Motion.normal,
+              curve: Motion.curve,
+              width: 26,
+              height: 26,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: checked ? tint : Colors.transparent,
+                border: Border.all(
+                  color: checked ? tint : p.textTertiary.withValues(alpha: 0.55),
+                  width: 1.6,
+                ),
+              ),
+              child: AnimatedScale(
+                scale: checked ? 1 : 0,
+                duration: Motion.normal,
+                curve: Curves.easeOutBack,
+                child: const Icon(
+                  PhosphorIconsBold.check,
+                  size: 14,
+                  color: Colors.white,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 描边小按钮：到期行尾「完成」、饮水「+50」等行内快捷动作，点按区高 40。
+class MiniActionButton extends StatelessWidget {
+  const MiniActionButton(
+    this.label, {
+    super.key,
+    required this.onTap,
+    this.color,
+    this.filled = false,
+  });
+
+  final String label;
+  final VoidCallback onTap;
+  final Color? color;
+  final bool filled;
+
+  @override
+  Widget build(BuildContext context) {
+    final tint = color ?? context.palette.accentText;
+    return PressScale(
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(12),
+        child: SizedBox(
+          height: 40,
+          child: Center(
+            widthFactor: 1,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 5),
+              decoration: BoxDecoration(
+                color: filled ? tint.withValues(alpha: 0.13) : null,
+                borderRadius: BorderRadius.circular(10),
+                border: filled
+                    ? null
+                    : Border.all(color: tint.withValues(alpha: 0.45)),
+              ),
+              child: Text(
+                label,
+                style: AppTheme.footnote(tint).copyWith(
+                  fontWeight: FontWeight.w700,
+                  height: 1.25,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+            ),
+          ),
+        ),
       ),
     );
   }
@@ -1808,7 +1990,7 @@ class PetSwitcherChip extends StatelessWidget {
             ),
             const SizedBox(width: 3),
             Icon(
-              PhosphorIconsDuotone.caretDown,
+              PhosphorIconsBold.caretDown,
               color: Colors.white.withValues(alpha: 0.8),
               size: 18,
             ),
@@ -1845,7 +2027,7 @@ class PetSwitcherChip extends StatelessWidget {
             ),
             const SizedBox(width: 2),
             Icon(
-              PhosphorIconsDuotone.caretDown,
+              PhosphorIconsBold.caretDown,
               size: 14,
               color: p.textSecondary,
             ),
@@ -1940,7 +2122,7 @@ void showAutoToast(
       ),
     );
   Future.delayed(duration, () {
-    if (token == _autoToastSerial) {
+    if (token == _autoToastSerial && messenger.mounted) {
       messenger.hideCurrentSnackBar();
     }
   });
@@ -2089,7 +2271,10 @@ class LoadingButton extends StatelessWidget {
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(AppTheme.fieldRadius),
         ),
-        textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+        textStyle: Theme.of(context)
+            .textTheme
+            .labelLarge
+            ?.copyWith(fontSize: 15, fontWeight: FontWeight.w600),
       ),
       onPressed: loading ? null : onPressed,
       child: Row(

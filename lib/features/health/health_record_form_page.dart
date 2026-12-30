@@ -13,13 +13,17 @@ import '../../core/notifications/notification_service.dart';
 import '../../domain/models/enums.dart';
 import '../../domain/models/expense.dart';
 import '../../domain/models/health_record.dart';
+import '../../domain/models/pet.dart';
 import '../../shared/widgets/common.dart';
 
 /// 添加 / 编辑健康记录。按类型动态展示字段。
 class HealthRecordFormPage extends ConsumerStatefulWidget {
-  const HealthRecordFormPage({super.key, this.existingId, this.initialType});
+  const HealthRecordFormPage({super.key, this.existingId, this.initialType, this.initialDate});
 
   final String? existingId;
+
+  /// 新建时预填的日期（日历页带入）。
+  final DateTime? initialDate;
   final String? initialType;
 
   @override
@@ -65,7 +69,11 @@ class _HealthRecordFormPageState extends ConsumerState<HealthRecordFormPage> {
   @override
   void initState() {
     super.initState();
-    _type = HealthRecordType.fromName(widget.initialType);
+    // 未指定类型时默认「体重」（最常记）；fromName(null) 会落到「其他」。
+    if (widget.initialType != null) {
+      _type = HealthRecordType.fromName(widget.initialType);
+    }
+    _date = widget.initialDate ?? DateTime.now();
     _showAllTypes = widget.initialType == null && widget.existingId == null;
     _load();
   }
@@ -308,6 +316,10 @@ class _HealthRecordFormPageState extends ConsumerState<HealthRecordFormPage> {
     final p = context.palette;
     if (_loading) return Scaffold(body: loadingView);
     final typeColor = recordTypeColor(_type, p);
+    final petName = (ref.watch(petsProvider).valueOrNull ?? const <Pet>[])
+        .where((e) => e.id == _petId)
+        .firstOrNull
+        ?.name;
     final activeSymptomTokens = _parseSymptomTokens(_diagnosisController.text);
 
     return FormExitGuard(
@@ -333,11 +345,24 @@ class _HealthRecordFormPageState extends ConsumerState<HealthRecordFormPage> {
             ),
             const SizedBox(width: 10),
             Flexible(
-              child: Text(
-                _isEdit ? '编辑记录' : '健康记录',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: AppTheme.title(p.textPrimary),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    _isEdit ? '编辑记录' : '健康记录',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: AppTheme.title(p.textPrimary),
+                  ),
+                  // 多宠家庭防记错：始终标明这条记到谁名下。
+                  if (petName != null)
+                    Text(
+                      '记到 $petName 名下',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppTheme.captionSm(p.textSecondary),
+                    ),
+                ],
               ),
             ),
           ],
@@ -363,7 +388,7 @@ class _HealthRecordFormPageState extends ConsumerState<HealthRecordFormPage> {
         body: Form(
           key: _formKey,
           child: ListView(
-            padding: const EdgeInsets.all(16),
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 20),
             children: [
               if (!_showAllTypes)
                 Card(
@@ -413,7 +438,7 @@ class _HealthRecordFormPageState extends ConsumerState<HealthRecordFormPage> {
                           ),
                           const SizedBox(width: 4),
                           Icon(
-                            PhosphorIconsDuotone.caretDown,
+                            PhosphorIconsBold.caretDown,
                             size: 14,
                             color: p.textSecondary,
                           ),
@@ -430,7 +455,7 @@ class _HealthRecordFormPageState extends ConsumerState<HealthRecordFormPage> {
                       ? GestureDetector(
                           onTap: () => setState(() => _showAllTypes = false),
                           child: Text(
-                            '收起 ▴',
+                            '收起',
                             style: AppTheme.captionSm(p.accentText),
                           ),
                         )
@@ -442,6 +467,7 @@ class _HealthRecordFormPageState extends ConsumerState<HealthRecordFormPage> {
                         .map(
                           (t) => SelectChip(
                             t.label,
+                            icon: recordTypeIcon(t),
                             selected: _type == t,
                             color: recordTypeColor(t, p),
                             onSelected: (_) => setState(() {
@@ -661,7 +687,10 @@ class _HealthRecordFormPageState extends ConsumerState<HealthRecordFormPage> {
                     ],
                   ),
                 ),
-              const SizedBox(height: 12),
+              // 「其他」类型没有专属字段，不留双倍间距。
+              if (_type != HealthRecordType.other &&
+                  _type != HealthRecordType.surgery)
+                const SizedBox(height: 12),
               FormSection(
                 label: '日期',
                 child: FormDateField(

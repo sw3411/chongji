@@ -101,11 +101,6 @@ class _DietPageState extends ConsumerState<DietPage> {
           tooltip: '饮食偏好',
           onPressed: () => context.push('/diet/preferences'),
         ),
-        IconButton(
-          icon: Icon(PhosphorIconsDuotone.plus, color: p.accentText),
-          tooltip: '手动制定计划',
-          onPressed: () => _openManualSheet(pet, today, todayPlan),
-        ),
       ],
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 108),
@@ -157,18 +152,10 @@ class _DietPageState extends ConsumerState<DietPage> {
             title: '喂食计划',
             icon: PhosphorIconsDuotone.bowlFood,
             iconColor: p.accentText,
-            trailing: InkWell(
+            trailing: SectionLink(
+              '手动制定',
+              icon: PhosphorIconsDuotone.pencilSimple,
               onTap: () => _openManualSheet(pet, today, todayPlan),
-              borderRadius: BorderRadius.circular(10),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
-                child: Text(
-                  '手动制定',
-                  style: AppTheme.footnote(p.accentText).copyWith(
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ),
             ),
           ),
           _PlanCard(
@@ -212,7 +199,7 @@ class _DietPageState extends ConsumerState<DietPage> {
               label: Text(
                 _generating
                     ? _progressLabel
-                    : 'AI 生成喂食计划（单日 / 一周 / 月度循环）',
+                    : 'AI 生成喂食计划',
               ),
             ),
           ),
@@ -506,7 +493,7 @@ class _NutritionOverviewCard extends StatelessWidget {
                       vertical: 2,
                     ),
                     child: Text(
-                      '编辑偏好 →',
+                      '编辑偏好',
                       style: AppTheme.footnote(p.accentText)
                           .copyWith(fontWeight: FontWeight.w600),
                     ),
@@ -588,9 +575,19 @@ class _NutritionOverviewCard extends StatelessWidget {
                     ),
                     const SizedBox(width: 4),
                   ],
-                  _waterChip(p, '+50ml', () => onAddWater(50)),
+                  MiniActionButton(
+                    '+50',
+                    color: p.info,
+                    filled: true,
+                    onTap: () => onAddWater(50),
+                  ),
                   const SizedBox(width: 6),
-                  _waterChip(p, '+100ml', () => onAddWater(100)),
+                  MiniActionButton(
+                    '+100',
+                    color: p.info,
+                    filled: true,
+                    onTap: () => onAddWater(100),
+                  ),
                 ],
               ),
               const SizedBox(height: 8),
@@ -641,26 +638,6 @@ class _NutritionOverviewCard extends StatelessWidget {
   Widget _vDiv(ChongjiPalette p) =>
       Container(width: 1, height: 34, color: p.divider);
 
-  Widget _waterChip(ChongjiPalette p, String label, VoidCallback onTap) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(10),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-        decoration: BoxDecoration(
-          color: p.infoSoft,
-          borderRadius: BorderRadius.circular(10),
-        ),
-        child: Text(
-          label,
-          style: AppTheme.captionSm(p.info).copyWith(
-            fontWeight: FontWeight.w700,
-            fontFeatures: const [FontFeature.tabularFigures()],
-          ),
-        ),
-      ),
-    );
-  }
 }
 
 class _PlanCard extends StatelessWidget {
@@ -739,8 +716,13 @@ class _PlanCard extends StatelessWidget {
             children: [
               Row(
                 children: [
+                  Expanded(
+                    child: Wrap(
+                      spacing: 6,
+                      runSpacing: 4,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
                   Text(label, style: AppTheme.cardTitle(p.textPrimary)),
-                  const SizedBox(width: 8),
                   if (item.repeatWeekly)
                     TypeChip(
                       date.year == item.date.year &&
@@ -755,8 +737,7 @@ class _PlanCard extends StatelessWidget {
                     TypeChip('AI', color: p.accentText, compact: true)
                   else
                     TypeChip('手动', color: p.info, compact: true),
-                  if (checkedMeals != null && item.meals.isNotEmpty) ...[
-                    const SizedBox(width: 6),
+                  if (checkedMeals != null && item.meals.isNotEmpty)
                     TypeChip(
                       '$doneCount/${item.meals.length} 餐',
                       color: doneCount >= item.meals.length
@@ -764,8 +745,9 @@ class _PlanCard extends StatelessWidget {
                           : p.textSecondary,
                       compact: true,
                     ),
-                  ],
-                  const Spacer(),
+                      ],
+                    ),
+                  ),
                   if (item.totalKcal != null)
                     Text(
                       '${item.totalKcal!.round()} kcal',
@@ -792,43 +774,22 @@ class _PlanCard extends StatelessWidget {
               ),
               const SizedBox(height: 12),
               for (var idx = 0; idx < item.meals.length; idx++) ...[
-                if (idx > 0) const SizedBox(height: 8),
+                if (idx > 0) SizedBox(height: onToggleMeal != null ? 0 : 8),
                 (() {
                   final meal = item.meals[idx];
                   final checked = checkedMeals?.contains(idx) ?? false;
                   return Row(
                     children: [
                       if (onToggleMeal != null) ...[
-                        InkWell(
+                        CheckDot(
+                          checked: checked,
+                          semanticLabel: '${meal.name} 喂食打卡',
                           onTap: () => onToggleMeal!(idx),
-                          borderRadius: BorderRadius.circular(12),
-                          child: AnimatedScale(
-                            scale: checked ? 1.08 : 1.0,
-                            duration: Motion.fast,
-                            curve: Curves.easeOutBack,
-                            child: Container(
-                              width: 24,
-                              height: 24,
-                              decoration: BoxDecoration(
-                                shape: BoxShape.circle,
-                                color: checked ? p.success : p.surfaceAlt,
-                                border: Border.all(
-                                  color: checked ? p.success : p.divider,
-                                  width: 0.9,
-                                ),
-                              ),
-                              child: Icon(
-                                PhosphorIconsBold.check,
-                                size: 12,
-                                color: checked ? Colors.white : p.textTertiary,
-                              ),
-                            ),
-                          ),
                         ),
-                        const SizedBox(width: 10),
+                        const SizedBox(width: 4),
                       ],
-                      SizedBox(
-                        width: 44,
+                      ConstrainedBox(
+                        constraints: const BoxConstraints(minWidth: 44),
                         child: Text(
                           meal.time,
                           style: AppTheme.caption(p.textSecondary).copyWith(

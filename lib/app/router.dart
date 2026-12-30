@@ -38,6 +38,10 @@ import '../features/timeline/friends_page.dart';
 /// 全局导航 key：本地通知点击跳转用。
 final rootNavigatorKey = GlobalKey<NavigatorState>();
 
+/// 新建表单的预填日期（`?date=2026-12-30`，日历页带入）。
+DateTime? _dateParam(GoRouterState state) =>
+    DateTime.tryParse(state.uri.queryParameters['date'] ?? '');
+
 /// 路由集中配置。
 final routerProvider = Provider<GoRouter>((ref) {
   final repo = ref.read(settingsRepoProvider);
@@ -101,6 +105,7 @@ final routerProvider = Provider<GoRouter>((ref) {
         path: '/health/record/new',
         builder: (context, state) => HealthRecordFormPage(
           initialType: state.extra is String ? state.extra as String : null,
+          initialDate: _dateParam(state),
         ),
       ),
       GoRoute(
@@ -134,7 +139,8 @@ final routerProvider = Provider<GoRouter>((ref) {
       ),
       GoRoute(
         path: '/moment/new',
-        builder: (context, state) => const MomentFormPage(),
+        builder: (context, state) =>
+            MomentFormPage(initialDate: _dateParam(state)),
       ),
       GoRoute(
         path: '/moment/:id/detail',
@@ -152,7 +158,8 @@ final routerProvider = Provider<GoRouter>((ref) {
       ),
       GoRoute(
         path: '/expense/new',
-        builder: (context, state) => const ExpenseFormPage(),
+        builder: (context, state) =>
+            ExpenseFormPage(initialDate: _dateParam(state)),
       ),
       GoRoute(
         path: '/expense/:id/edit',

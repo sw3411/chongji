@@ -144,7 +144,7 @@ class _TimelinePageState extends ConsumerState<TimelinePage> {
           ),
           onPressed: () => setState(() => _twoColumn = !_twoColumn),
         ),
-        const _GlobeEntry(),
+        const SizedBox(width: 4),
       ],
       floatingActionButton: PressScale(
         child: FloatingActionButton(
@@ -205,74 +205,10 @@ class _TimelinePageState extends ConsumerState<TimelinePage> {
                         ),
                       ),
                     ),
-                  SliverToBoxAdapter(
+                  const SliverToBoxAdapter(
                     child: Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 6, 16, 8),
-                      child: PressScale(
-                        child: InkWell(
-                          borderRadius:
-                              BorderRadius.circular(AppTheme.cardRadius),
-                          onTap: () => context.push('/social/feed'),
-                          child: Container(
-                            padding: const EdgeInsets.all(14),
-                            decoration: BoxDecoration(
-                              gradient: LinearGradient(
-                                colors: [p.accentSoft, p.goldSoft],
-                                begin: Alignment.centerLeft,
-                                end: Alignment.centerRight,
-                              ),
-                              borderRadius:
-                                  BorderRadius.circular(AppTheme.cardRadius),
-                              border: Border.all(
-                                color: p.divider,
-                                width: 0.8,
-                              ),
-                            ),
-                            child: Row(
-                              children: [
-                                Container(
-                                  width: 40,
-                                  height: 40,
-                                  decoration: BoxDecoration(
-                                    color: p.surface.withValues(alpha: 0.72),
-                                    shape: BoxShape.circle,
-                                  ),
-                                  child: Icon(
-                                    PhosphorIconsDuotone.globeHemisphereWest,
-                                    size: 22,
-                                    color: p.accentText,
-                                  ),
-                                ),
-                                const SizedBox(width: 12),
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      Text(
-                                        '动态圈',
-                                        style: AppTheme.cardTitle(p.textPrimary),
-                                      ),
-                                      const SizedBox(height: 2),
-                                      Text(
-                                        '朋友和全网的宠物时刻 · 点赞评论',
-                                        style: AppTheme.captionSm(
-                                          p.textSecondary,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                                Icon(
-                                  PhosphorIconsDuotone.caretRight,
-                                  size: 18,
-                                  color: p.textSecondary,
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ),
+                      padding: EdgeInsets.fromLTRB(16, 6, 16, 8),
+                      child: _SocialEntry(),
                     ),
                   ),
                   if (flashbacks.isNotEmpty)
@@ -288,7 +224,7 @@ class _TimelinePageState extends ConsumerState<TimelinePage> {
                   if (pets.length > 1)
                     SliverToBoxAdapter(
                       child: SizedBox(
-                        height: 46,
+                        height: 48,
                         child: ListView(
                           scrollDirection: Axis.horizontal,
                           padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
@@ -324,7 +260,7 @@ class _TimelinePageState extends ConsumerState<TimelinePage> {
                         height: 48,
                         child: ListView(
                           scrollDirection: Axis.horizontal,
-                          padding: const EdgeInsets.fromLTRB(16, 4, 16, 6),
+                          padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
                           children: [
                             SelectChip(
                               '全部',
@@ -339,6 +275,7 @@ class _TimelinePageState extends ConsumerState<TimelinePage> {
                               if (presentTypes.contains(t)) ...[
                                 SelectChip(
                                   t.label,
+                                  icon: momentTypeIcon(t),
                                   selected: _filter == t,
                                   color: momentTypeColor(t, p),
                                   onSelected: (_) => setState(() {
@@ -463,7 +400,7 @@ class _TimelineFlashbackCard extends StatelessWidget {
                 ],
               ),
             ),
-            Icon(PhosphorIconsDuotone.caretRight, size: 16, color: p.goldText),
+            Icon(PhosphorIconsBold.caretRight, size: 16, color: p.goldText),
           ],
         ),
       ),
@@ -735,11 +672,12 @@ class _MomentCellState extends State<_MomentCell> {
                         Icon(visIcon, size: 12, color: visColor),
                         const SizedBox(width: 2),
                         Text(visLabel, style: AppTheme.captionSm(visColor)),
-                        const Spacer(),
+                        const SizedBox(width: 6),
                         if (petName.isNotEmpty)
-                          Flexible(
+                          Expanded(
                             child: Text(
                               petName,
+                              textAlign: TextAlign.end,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: AppTheme.captionSm(p.textSecondary),
@@ -793,31 +731,56 @@ class _CoverImage extends StatelessWidget {
   }
 }
 
-class _GlobeEntry extends ConsumerWidget {
-  const _GlobeEntry();
+/// 动态圈入口：有新申请 / 互动时亮红点并改写副文案。
+class _SocialEntry extends ConsumerWidget {
+  const _SocialEntry();
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final p = context.palette;
     final hasNews = ref.watch(socialDotProvider).valueOrNull ?? false;
-    return Stack(
-      alignment: Alignment.center,
-      children: [
-        IconButton(
-          tooltip: '动态圈（朋友/全网）',
-          icon: Icon(
-            PhosphorIconsDuotone.globeHemisphereWest,
-            color: p.textSecondary,
+    return PressScale(
+      child: Card(
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: () => context.push('/social/feed'),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+            child: Row(
+              children: [
+                Badge(
+                  isLabelVisible: hasNews,
+                  backgroundColor: p.danger,
+                  smallSize: 9,
+                  child: Icon(
+                    PhosphorIconsDuotone.globeHemisphereWest,
+                    size: 22,
+                    color: p.accentText,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Text('动态圈', style: AppTheme.cardTitle(p.textPrimary)),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    hasNews ? '有新的好友申请或互动' : '看看朋友们的宠物时刻',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: AppTheme.footnote(
+                      hasNews ? p.danger : p.textSecondary,
+                    ),
+                  ),
+                ),
+                Icon(
+                  PhosphorIconsBold.caretRight,
+                  size: 14,
+                  color: p.textTertiary,
+                ),
+              ],
+            ),
           ),
-          onPressed: () => context.push('/social/feed'),
         ),
-        if (hasNews)
-          Positioned(
-            top: 8,
-            right: 8,
-            child: CircleAvatar(radius: 4, backgroundColor: p.danger),
-          ),
-      ],
+      ),
     );
   }
 }

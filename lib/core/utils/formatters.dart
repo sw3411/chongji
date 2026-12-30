@@ -11,7 +11,7 @@ class Fmt {
   static String dateCn(DateTime d) => DateFormat('yyyy年M月d日').format(d);
 
   /// 简短月份：25年3月。
-  static String monthCn(DateTime d) => '${d.year % 100}年${d.month}月';
+  static String monthCn(DateTime d) => '${d.year}年${d.month}月';
 
   static String dateTime(DateTime d) => DateFormat('yyyy-MM-dd HH:mm').format(d);
 

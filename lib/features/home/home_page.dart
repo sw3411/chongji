@@ -122,10 +122,7 @@ class _HomePageState extends ConsumerState<HomePage> {
               bcs: bcs?.value?.toInt(),
               nextDue: nextDue,
             ),
-            const Padding(
-              padding: EdgeInsets.fromLTRB(16, 14, 16, 0),
-              child: _QuickBentoBar(),
-            ),
+            // 每天都要做的事排最前，工具入口随后。
             _TodayCareCard(pet: pet, records: records),
             if (HealthCalculator.weightAlert(records) case final alertText?)
               Padding(
@@ -135,15 +132,6 @@ class _HomePageState extends ConsumerState<HomePage> {
                   tone: StatusBannerTone.warning,
                 ),
               ),
-            if (flashbacks.isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
-                child: _FlashbackBanner(moment: flashbacks.first),
-              ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
-              child: _InsightCard(pet: pet, records: records),
-            ),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16),
               child: Column(
@@ -156,21 +144,7 @@ class _HomePageState extends ConsumerState<HomePage> {
                     badge: dues.isEmpty ? null : '${dues.length}',
                     trailing: dues.isEmpty
                         ? null
-                        : InkWell(
-                            onTap: () => context.go('/health'),
-                            borderRadius: BorderRadius.circular(10),
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 6,
-                                vertical: 3,
-                              ),
-                              child: Text(
-                                '全部 →',
-                                style: AppTheme.footnote(p.accentText)
-                                    .copyWith(fontWeight: FontWeight.w600),
-                              ),
-                            ),
-                          ),
+                        : SectionLink('全部', onTap: () => context.go('/health')),
                   ),
                   if (dues.isEmpty)
                     _MiniCard(
@@ -187,6 +161,19 @@ class _HomePageState extends ConsumerState<HomePage> {
                 ],
               ),
             ),
+            const Padding(
+              padding: EdgeInsets.fromLTRB(16, 16, 16, 0),
+              child: _QuickBentoBar(),
+            ),
+            if (flashbacks.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
+                child: _FlashbackBanner(moment: flashbacks.first),
+              ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
+              child: _InsightCard(pet: pet, records: records),
+            ),
             if (petMoments.isNotEmpty)
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -198,21 +185,7 @@ class _HomePageState extends ConsumerState<HomePage> {
                       icon: PhosphorIconsDuotone.camera,
                       iconColor: p.goldText,
                       badge: '${petMoments.length}',
-                      trailing: InkWell(
-                        onTap: () => context.go('/timeline'),
-                        borderRadius: BorderRadius.circular(10),
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 6,
-                            vertical: 3,
-                          ),
-                          child: Text(
-                            '全部 →',
-                            style: AppTheme.footnote(p.accentText)
-                                .copyWith(fontWeight: FontWeight.w600),
-                          ),
-                        ),
-                      ),
+                      trailing: SectionLink('全部', onTap: () => context.go('/timeline')),
                     ),
                     SizedBox(
                       height: 152,
@@ -558,7 +531,7 @@ class _HeroSectionState extends ConsumerState<_HeroSection> {
                             ),
                             const SizedBox(width: 5),
                             Text(
-                              '记录一张生活照，点亮它的专属封面 →',
+                              '记录一张生活照，点亮它的专属封面',
                               style: AppTheme.captionSm(Colors.white).copyWith(
                                 fontWeight: FontWeight.w600,
                               ),
@@ -766,13 +739,17 @@ class _HeroGlassTray extends StatelessWidget {
                     children: [
                       Row(
                         children: [
-                          Text(
-                            '当前体重',
-                            style: TextStyle(
-                              fontSize: 11,
-                              fontWeight: FontWeight.w600,
-                              letterSpacing: 0.8,
-                              color: Colors.white.withValues(alpha: 0.78),
+                          Flexible(
+                            child: Text(
+                              '体重',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w600,
+                                letterSpacing: 0.8,
+                                color: Colors.white.withValues(alpha: 0.78),
+                              ),
                             ),
                           ),
                           if (delta != null && delta.abs() >= 0.05) ...[
@@ -843,7 +820,7 @@ class _HeroGlassTray extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.center,
                     children: [
                       Text(
-                        '体型 BCS',
+                        '体型',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
@@ -889,20 +866,43 @@ class _HeroGlassTray extends StatelessWidget {
                           color: Colors.white.withValues(alpha: 0.78),
                         ),
                       ),
-                      const SizedBox(height: 8),
-                      Text(
+                      const SizedBox(height: 5),
+                      FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(
                         nextDue == null
                             ? '近期无'
-                            : '${nextDue!.title.replaceAll('到期', '')} · ${nextDue!.daysLeft < 0 ? '已过期' : nextDue!.daysLeft == 0 ? '今天' : '${nextDue!.daysLeft}天后'}',
+                            : nextDue!.daysLeft < 0
+                                ? '已过 ${-nextDue!.daysLeft} 天'
+                                : nextDue!.daysLeft == 0
+                                    ? '就是今天'
+                                    : '${nextDue!.daysLeft} 天后',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         textAlign: TextAlign.end,
-                        style: const TextStyle(
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.w600,
-                          color: Colors.white,
+                        style: TextStyle(
+                          fontSize: 14.5,
+                          height: 1.25,
+                          fontWeight: FontWeight.w700,
+                          color: (nextDue?.daysLeft ?? 1) <= 0
+                              ? const Color(0xFFFFC7C4)
+                              : Colors.white,
+                          fontFeatures: const [FontFeature.tabularFigures()],
                         ),
                       ),
+                      ),
+                      if (nextDue != null)
+                        Text(
+                          nextDue!.title.replaceAll('到期', ''),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          textAlign: TextAlign.end,
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            height: 1.3,
+                            color: Colors.white.withValues(alpha: 0.82),
+                          ),
+                        ),
                     ],
                   ),
                 ),
@@ -1097,7 +1097,7 @@ class _FlashbackBanner extends StatelessWidget {
                 ),
               ),
               Icon(
-                PhosphorIconsDuotone.caretRight,
+                PhosphorIconsBold.caretRight,
                 size: 18,
                 color: p.goldText,
               ),
@@ -1115,6 +1115,29 @@ class _TodayCareCard extends ConsumerWidget {
 
   final Pet pet;
   final List<HealthRecord> records;
+
+  Future<void> _addWater(
+    BuildContext context,
+    WidgetRef ref,
+    int ml,
+    DateTime day,
+  ) async {
+    HapticFeedback.selectionClick();
+    if (!await ensureWritable(ref, context, pet.id)) return;
+    final notifier = ref.read(dailyCareProvider.notifier);
+    await notifier.addWater(pet.id, ml, day);
+    autoPushIfNeeded(ref, pet.id);
+    if (!context.mounted) return;
+    showAutoToast(
+      context,
+      '饮水 +$ml ml',
+      actionLabel: '撤销',
+      onAction: () async {
+        await notifier.addWater(pet.id, -ml, day);
+        if (context.mounted) autoPushIfNeeded(ref, pet.id);
+      },
+    );
+  }
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -1174,20 +1197,16 @@ class _TodayCareCard extends ConsumerWidget {
             icon: PhosphorIconsDuotone.bowlFood,
             iconColor: p.success,
             badge: totalTasks > 0 ? '$doneTasks/$totalTasks' : null,
-            trailing: InkWell(
-              onTap: () => context.go('/diet'),
-              borderRadius: BorderRadius.circular(10),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
-                child: Text(
-                  '饮食计划 →',
-                  style: AppTheme.footnote(p.accentText).copyWith(
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
+            trailing: SectionLink('饮食计划', onTap: () => context.go('/diet')),
+          ),
+          if (totalTasks > 0 && doneTasks >= totalTasks)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: StatusBanner(
+                message: '今天的照护都完成啦，${pet.name}一定很开心',
+                tone: StatusBannerTone.success,
               ),
             ),
-          ),
           Card(
             child: Padding(
               padding: const EdgeInsets.all(14),
@@ -1271,33 +1290,15 @@ class _TodayCareCard extends ConsumerWidget {
                             ),
                           ),
                         ),
-                        _WaterAddBtn(
-                          label: '+50',
-                          onTap: () async {
-                            HapticFeedback.selectionClick();
-                            if (!await ensureWritable(ref, context, pet.id)) {
-                              return;
-                            }
-                            await ref
-                                .read(dailyCareProvider.notifier)
-                                .addWater(pet.id, 50, today);
-                            autoPushIfNeeded(ref, pet.id);
-                          },
-                        ),
-                        const SizedBox(width: 6),
-                        _WaterAddBtn(
-                          label: '+100',
-                          onTap: () async {
-                            HapticFeedback.selectionClick();
-                            if (!await ensureWritable(ref, context, pet.id)) {
-                              return;
-                            }
-                            await ref
-                                .read(dailyCareProvider.notifier)
-                                .addWater(pet.id, 100, today);
-                            autoPushIfNeeded(ref, pet.id);
-                          },
-                        ),
+                        for (final ml in const [50, 100]) ...[
+                          const SizedBox(width: 6),
+                          MiniActionButton(
+                            '+$ml',
+                            color: p.info,
+                            filled: true,
+                            onTap: () => _addWater(context, ref, ml, today),
+                          ),
+                        ],
                       ],
                     ),
                     const SizedBox(height: 8),
@@ -1378,11 +1379,11 @@ class _TodayCareCard extends ConsumerWidget {
                               for (var slot = 0;
                                   slot < plan.timesPerDay;
                                   slot++)
-                                Padding(
-                                  padding: EdgeInsets.only(
-                                    left: slot == 0 ? 8 : 6,
-                                  ),
-                                  child: InkWell(
+                                CheckDot(
+                                  checked: takenSet.contains(slot),
+                                  color: p.gold,
+                                  semanticLabel:
+                                      '${plan.name} 第${slot + 1}次用药',
                                     onTap: () async {
                                       HapticFeedback.selectionClick();
                                       if (!await ensureWritable(
@@ -1421,43 +1422,6 @@ class _TodayCareCard extends ConsumerWidget {
                                         );
                                       }
                                     },
-                                    borderRadius: BorderRadius.circular(12),
-                                    child: Semantics(
-                                      label:
-                                          '${plan.name} 第${slot + 1}次用药${takenSet.contains(slot) ? '已打卡' : '未打卡'}',
-                                      button: true,
-                                      child: AnimatedScale(
-                                        scale: takenSet.contains(slot)
-                                            ? 1.08
-                                            : 1.0,
-                                        duration: Motion.normal,
-                                        curve: Curves.easeOutBack,
-                                        child: Container(
-                                          width: 26,
-                                          height: 26,
-                                          decoration: BoxDecoration(
-                                            shape: BoxShape.circle,
-                                            color: takenSet.contains(slot)
-                                                ? p.gold
-                                                : p.surfaceAlt,
-                                            border: Border.all(
-                                              color: takenSet.contains(slot)
-                                                  ? p.gold
-                                                  : p.divider,
-                                              width: 0.9,
-                                            ),
-                                          ),
-                                          child: Icon(
-                                            PhosphorIconsBold.check,
-                                            size: 13,
-                                            color: takenSet.contains(slot)
-                                                ? Colors.white
-                                                : p.textTertiary,
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                  ),
                                 ),
                             ],
                           );
@@ -1498,7 +1462,8 @@ class _MealCheckPill extends StatelessWidget {
         child: AnimatedContainer(
           duration: Motion.fast,
           curve: Motion.curve,
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          constraints: const BoxConstraints(minHeight: 40),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
           decoration: BoxDecoration(
             color: checked ? p.successSoft : p.surfaceAlt,
             borderRadius: BorderRadius.circular(12),
@@ -1513,8 +1478,8 @@ class _MealCheckPill extends StatelessWidget {
               Icon(
                 checked
                     ? PhosphorIconsFill.checkCircle
-                    : PhosphorIconsDuotone.circle,
-                size: 15,
+                    : PhosphorIconsRegular.circle,
+                size: 17,
                 color: checked ? p.success : p.textTertiary,
               ),
               const SizedBox(width: 5),
@@ -1531,36 +1496,6 @@ class _MealCheckPill extends StatelessWidget {
                 ),
               ),
             ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _WaterAddBtn extends StatelessWidget {
-  const _WaterAddBtn({required this.label, required this.onTap});
-
-  final String label;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final p = context.palette;
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(10),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-        decoration: BoxDecoration(
-          color: p.infoSoft,
-          borderRadius: BorderRadius.circular(10),
-        ),
-        child: Text(
-          label,
-          style: AppTheme.captionSm(p.info).copyWith(
-            fontWeight: FontWeight.w700,
-            fontFeatures: const [FontFeature.tabularFigures()],
           ),
         ),
       ),
@@ -1803,7 +1738,7 @@ class _DueGroup extends ConsumerWidget {
                 Text(due.title, style: AppTheme.cardTitle(p.textPrimary)),
                 const SizedBox(height: 1),
                 Text(
-                  '${due.date.month}月${due.date.day}日 到期',
+                  '${due.date.month}月${due.date.day}日',
                   style: AppTheme.captionSm(p.textSecondary).copyWith(
                     fontFeatures: const [FontFeature.tabularFigures()],
                   ),
@@ -1814,7 +1749,10 @@ class _DueGroup extends ConsumerWidget {
           DueBadge(daysLeft: due.daysLeft),
           if (canComplete) ...[
             const SizedBox(width: 8),
-            _CompleteButton(onTap: () => _confirmComplete(context, ref, due)),
+            MiniActionButton(
+              '完成',
+              onTap: () => _confirmComplete(context, ref, due),
+            ),
           ],
         ],
       ),
@@ -1914,41 +1852,6 @@ class _DueGroup extends ConsumerWidget {
         },
       );
     }
-  }
-}
-
-/// 「已完成」小圆钮：到期行尾一键闭环。
-class _CompleteButton extends StatelessWidget {
-  const _CompleteButton({required this.onTap});
-
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final p = context.palette;
-    return PressScale(
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(14),
-        child: Container(
-          width: 28,
-          height: 28,
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            color: p.accentSoft.withValues(alpha: 0.4),
-            border: Border.all(
-              color: p.accentText.withValues(alpha: 0.5),
-              width: 1.3,
-            ),
-          ),
-          child: Icon(
-            PhosphorIconsDuotone.check,
-            size: 15,
-            color: p.accentText,
-          ),
-        ),
-      ),
-    );
   }
 }
 
@@ -2130,7 +2033,7 @@ class _InsightCardState extends ConsumerState<_InsightCard> {
                         vertical: 5,
                       ),
                       child: Text(
-                        '问 AI →',
+                        '继续问 AI',
                         style: AppTheme.captionSm(p.accentText)
                             .copyWith(fontWeight: FontWeight.w700),
                       ),

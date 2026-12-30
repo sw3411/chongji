@@ -420,7 +420,7 @@ class AppTheme {
           ),
           padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
           minimumSize: const Size(48, 46),
-          textStyle: const TextStyle(
+          textStyle: base.textTheme.labelLarge?.copyWith(
             fontWeight: FontWeight.w600,
             fontSize: 14,
             letterSpacing: 0.1,
@@ -436,7 +436,7 @@ class AppTheme {
           ),
           padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
           minimumSize: const Size(48, 46),
-          textStyle: const TextStyle(
+          textStyle: base.textTheme.labelLarge?.copyWith(
             fontWeight: FontWeight.w600,
             fontSize: 14,
           ),
@@ -448,7 +448,7 @@ class AppTheme {
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(chipRadius),
           ),
-          textStyle: const TextStyle(
+          textStyle: base.textTheme.labelLarge?.copyWith(
             fontWeight: FontWeight.w600,
             fontSize: 13.5,
           ),
@@ -596,6 +596,8 @@ class AppTheme {
       ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
+        // 多行输入框的标签对齐首行，而不是悬在正中。
+        alignLabelWithHint: true,
         fillColor: fieldFill(dark),
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(fieldRadius),

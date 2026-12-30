@@ -591,7 +591,7 @@ class _BubbleState extends State<_Bubble> {
                           padding: const EdgeInsets.all(10),
                           decoration: BoxDecoration(
                             color: p.surfaceAlt,
-                            borderRadius: BorderRadius.circular(10),
+                            borderRadius: BorderRadius.circular(16),
                           ),
                           child: Text(
                             m.thinking,
@@ -646,7 +646,7 @@ class _BubbleState extends State<_Bubble> {
               Align(
                 alignment: Alignment.centerRight,
                 child: InkWell(
-                  borderRadius: BorderRadius.circular(8),
+                  borderRadius: BorderRadius.circular(16),
                   onTap: () async {
                     await Clipboard.setData(ClipboardData(text: m.answer));
                     HapticFeedback.lightImpact();

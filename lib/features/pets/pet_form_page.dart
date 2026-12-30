@@ -499,6 +499,7 @@ class _CollarPicker extends StatelessWidget {
             button: true,
             selected: c == value,
             label: c.label,
+            onTap: () => onChanged(c),
             excludeSemantics: true,
             child: InkResponse(
               radius: 26,

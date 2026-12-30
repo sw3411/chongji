@@ -7,6 +7,7 @@ import '../../app/providers.dart';
 import '../../app/theme.dart';
 import '../../domain/models/medication.dart';
 import '../../domain/models/pet.dart';
+import '../../shared/widgets/collar_widgets.dart';
 import '../../shared/widgets/common.dart';
 
 /// 健康页「用药计划」区块：进行中计划（带疗程进度）+ 可折叠已结束计划 + 添加。
@@ -28,10 +29,10 @@ class _MedicationSectionState extends ConsumerState<MedicationSection> {
     final pet = widget.pet;
     final plans =
         ref.watch(medicationPlansProvider(pet.id)).valueOrNull ??
-            const <MedicationPlan>[];
+        const <MedicationPlan>[];
     final logs =
         ref.watch(medLogsProvider(pet.id)).valueOrNull ??
-            const <String, Set<int>>{};
+        const <String, Set<int>>{};
 
     final ongoing = plans.where((x) => x.isOngoing).toList();
     final finished = plans.where((x) => !x.isOngoing).toList()
@@ -40,45 +41,26 @@ class _MedicationSectionState extends ConsumerState<MedicationSection> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        AppSectionHeader(
-          title: '用药计划',
-          icon: PhosphorIconsDuotone.pill,
-          iconColor: p.goldText,
-          badge: ongoing.isEmpty ? null : '${ongoing.length}',
-          padding: const EdgeInsets.fromLTRB(4, 4, 4, 10),
-          trailing: SectionLink(
-            '新增',
-            icon: PhosphorIconsDuotone.plusCircle,
-            onTap: () => _openForm(context, pet, null),
-          ),
+        Row(
+          children: [
+            Expanded(child: Text('用药', style: AppTheme.title(p.textPrimary))),
+            SectionLink(
+              '添加',
+              icon: PhosphorIconsBold.plus,
+              onTap: () => _openForm(context, pet, null),
+            ),
+          ],
         ),
         if (ongoing.isEmpty)
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
-              child: Row(
-                children: [
-                  Icon(
-                    PhosphorIconsDuotone.pill,
-                    size: 18,
-                    color: p.textTertiary,
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Text(
-                      finished.isNotEmpty
-                          ? '当前没有进行中的用药计划'
-                          : '生病或慢病期，可建用药计划按时段打卡与提醒',
-                      style: AppTheme.footnote(p.textSecondary),
-                    ),
-                  ),
-                ],
-              ),
+          Padding(
+            padding: const EdgeInsets.only(top: 2, bottom: 4),
+            child: Text(
+              finished.isNotEmpty ? '现在没有在吃的药' : '在吃药时加进来，会按时提醒，也能打卡',
+              style: AppTheme.body(p.textSecondary),
             ),
           )
         else
-          GroupedCard(
-            dividerIndent: 62,
+          SoftCard(
             children: [
               for (final plan in ongoing)
                 _PlanRow(
@@ -90,70 +72,68 @@ class _MedicationSectionState extends ConsumerState<MedicationSection> {
             ],
           ),
         if (finished.isNotEmpty) ...[
-          const SizedBox(height: 8),
           InkWell(
             onTap: () => setState(() => _showFinished = !_showFinished),
-            borderRadius: BorderRadius.circular(12),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 44),
               child: Row(
                 children: [
+                  Text(
+                    '吃完的药 ${finished.length}',
+                    style: AppTheme.subhead(
+                      p.textSecondary,
+                    ).copyWith(fontWeight: FontWeight.w600),
+                  ),
+                  const SizedBox(width: 6),
                   Icon(
                     _showFinished
                         ? PhosphorIconsBold.caretUp
                         : PhosphorIconsBold.caretDown,
-                    size: 14,
-                    color: p.textTertiary,
-                  ),
-                  const SizedBox(width: 6),
-                  Text(
-                    '已结束的计划（${finished.length}）',
-                    style: AppTheme.caption(p.textTertiary)
-                        .copyWith(fontWeight: FontWeight.w600),
+                    size: 13,
+                    color: p.textSecondary,
                   ),
                 ],
               ),
             ),
           ),
-          if (_showFinished) ...[
-            const SizedBox(height: 4),
-            GroupedCard(
-              dividerIndent: 52,
+          if (_showFinished)
+            SoftCard(
               children: [
                 for (final plan in finished)
-                  ListTile(
-                    dense: true,
+                  InkWell(
                     onTap: () => _openForm(context, pet, plan),
-                    leading: Container(
-                      width: 32,
-                      height: 32,
-                      decoration: BoxDecoration(
-                        color: p.surfaceAlt,
-                        shape: BoxShape.circle,
+                    child: Container(
+                      constraints: const BoxConstraints(minHeight: 54),
+                      padding: const EdgeInsets.symmetric(vertical: 8),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  '${plan.name}${plan.dose.isEmpty ? '' : '，${plan.dose}'}',
+                                  style: AppTheme.body(p.textPrimary),
+                                ),
+                                Text(
+                                  '${plan.startAt.month}月${plan.startAt.day}日到${plan.endAt.month}月${plan.endAt.day}日，每天 ${plan.timesPerDay} 次',
+                                  style: AppTheme.footnote(p.textSecondary),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Icon(
+                            PhosphorIconsBold.caretRight,
+                            size: 15,
+                            color: p.textSecondary,
+                          ),
+                        ],
                       ),
-                      child: Icon(
-                        PhosphorIconsDuotone.pill,
-                        size: 16,
-                        color: p.textTertiary,
-                      ),
-                    ),
-                    title: Text(
-                      '${plan.name}${plan.dose.isEmpty ? '' : ' · ${plan.dose}'}',
-                      style: AppTheme.subhead(p.textSecondary),
-                    ),
-                    subtitle: Text(
-                      '${plan.startAt.month}/${plan.startAt.day} – ${plan.endAt.month}/${plan.endAt.day} · 每日 ${plan.timesPerDay} 次',
-                      style: AppTheme.captionSm(p.textTertiary),
-                    ),
-                    trailing: Icon(
-                      PhosphorIconsBold.caretRight,
-                      size: 15,
-                      color: p.textTertiary,
                     ),
                   ),
               ],
             ),
-          ],
         ],
       ],
     );
@@ -188,65 +168,52 @@ class _PlanRow extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final p = context.palette;
-    final done = taken.length;
     final all = plan.timesPerDay;
-    final complete = done >= all;
 
     final now = DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
-    final start =
-        DateTime(plan.startAt.year, plan.startAt.month, plan.startAt.day);
+    final start = DateTime(
+      plan.startAt.year,
+      plan.startAt.month,
+      plan.startAt.day,
+    );
     final end = DateTime(plan.endAt.year, plan.endAt.month, plan.endAt.day);
     final totalDays = (end.difference(start).inDays + 1).clamp(1, 3650);
     final dayIdx = (today.difference(start).inDays + 1).clamp(1, totalDays);
 
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+    return Container(
+      padding: const EdgeInsets.symmetric(vertical: 8),
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
-              Container(
-                width: 36,
-                height: 36,
-                decoration: BoxDecoration(
-                  color: p.goldSoft,
-                  shape: BoxShape.circle,
-                ),
-                child: Icon(
-                  PhosphorIconsDuotone.pill,
-                  size: 19,
-                  color: p.goldText,
-                ),
-              ),
-              const SizedBox(width: 12),
               Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      '${plan.name}${plan.dose.isEmpty ? '' : ' · ${plan.dose}'}',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: AppTheme.cardTitle(p.textPrimary),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      '第 $dayIdx/$totalDays 天 · ${plan.slotTimesLabel}',
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: AppTheme.captionSm(p.textSecondary).copyWith(
-                        fontFeatures: const [FontFeature.tabularFigures()],
+                child: InkWell(
+                  onTap: onEdit,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '${plan.name}${plan.dose.isEmpty ? '' : '，${plan.dose}'}',
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: AppTheme.cardTitle(
+                          p.textPrimary,
+                        ).copyWith(fontSize: 17),
                       ),
-                    ),
-                  ],
+                      const SizedBox(height: 2),
+                      Text(
+                        '第 $dayIdx 天，共 $totalDays 天\n${plan.slotTimesLabel.replaceAll(' / ', '、')}',
+                        style: AppTheme.footnote(p.textSecondary),
+                      ),
+                    ],
+                  ),
                 ),
               ),
+              const SizedBox(width: 8),
               for (var slot = 0; slot < all; slot++)
                 CheckDot(
                   checked: taken.contains(slot),
-                  color: p.gold,
                   semanticLabel: '${plan.name} 第${slot + 1}次用药',
                   onTap: () async {
                     HapticFeedback.selectionClick();
@@ -264,40 +231,23 @@ class _PlanRow extends ConsumerWidget {
                     autoPushIfNeeded(ref, pet.id);
                   },
                 ),
-              if (complete)
-                Padding(
-                  padding: const EdgeInsets.only(left: 6),
-                  child: Icon(
-                    PhosphorIconsFill.sealCheck,
-                    size: 16,
-                    color: p.success,
-                  ),
-                ),
               IconButton(
                 icon: Icon(
-                  PhosphorIconsDuotone.dotsThreeVertical,
+                  PhosphorIconsBold.dotsThreeVertical,
                   size: 19,
-                  color: p.textTertiary,
+                  color: p.textSecondary,
                 ),
-                constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
-                padding: EdgeInsets.zero,
-                tooltip: '编辑',
+                tooltip: '修改${plan.name}',
                 onPressed: onEdit,
               ),
             ],
           ),
           const SizedBox(height: 8),
-          Padding(
-            padding: const EdgeInsets.only(left: 48),
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(3),
-              child: LinearProgressIndicator(
-                value: (dayIdx / totalDays).clamp(0.0, 1.0),
-                minHeight: 4,
-                backgroundColor: p.surfaceAlt,
-                color: p.gold,
-              ),
-            ),
+          LinearProgressIndicator(
+            value: (dayIdx / totalDays).clamp(0.0, 1.0),
+            minHeight: 6,
+            backgroundColor: p.surfaceAlt,
+            color: p.buttonBg,
           ),
         ],
       ),
@@ -355,7 +305,9 @@ class _MedicationFormSheetState extends ConsumerState<_MedicationFormSheet> {
     try {
       final now = DateTime.now();
       final e = widget.existing;
-      await ref.read(medicationRepoProvider).upsert(
+      await ref
+          .read(medicationRepoProvider)
+          .upsert(
             MedicationPlan(
               id: e?.id ?? '',
               petId: widget.pet.id,

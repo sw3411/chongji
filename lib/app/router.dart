@@ -21,6 +21,7 @@ import '../features/onboarding/onboarding_page.dart';
 import '../features/pets/pet_detail_page.dart';
 import '../features/pets/pet_form_page.dart';
 import '../features/profile/profile_page.dart';
+import '../features/record/record_page.dart';
 import '../features/settings/about_page.dart';
 import '../features/settings/ai_settings_page.dart';
 import '../features/settings/backup_page.dart';
@@ -107,6 +108,9 @@ final routerProvider = Provider<GoRouter>((ref) {
         builder: (context, state) => HealthRecordFormPage(
           initialType: state.extra is String ? state.extra as String : null,
           initialDate: _dateParam(state),
+          initialValue: state.uri.queryParameters['value'],
+          initialSymptoms: state.uri.queryParameters['symptoms'],
+          initialSeverity: state.uri.queryParameters['severity'],
         ),
       ),
       GoRoute(
@@ -141,7 +145,12 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/moment/new',
         builder: (context, state) =>
-            MomentFormPage(initialDate: _dateParam(state)),
+            MomentFormPage(
+          initialDate: _dateParam(state),
+          initialImages: state.extra is List<String>
+              ? state.extra! as List<String>
+              : const [],
+        ),
       ),
       GoRoute(
         path: '/moment/:id/detail',
@@ -154,6 +163,12 @@ final routerProvider = Provider<GoRouter>((ref) {
             MomentFormPage(existingId: state.pathParameters['id']),
       ),
       GoRoute(
+        path: '/record',
+        builder: (context, state) => RecordPage(
+          initial: RecordKind.fromName(state.uri.queryParameters['type']),
+        ),
+      ),
+      GoRoute(
         path: '/diet',
         builder: (context, state) => const DietPage(),
       ),
@@ -164,7 +179,11 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/expense/new',
         builder: (context, state) =>
-            ExpenseFormPage(initialDate: _dateParam(state)),
+            ExpenseFormPage(
+          initialDate: _dateParam(state),
+          initialAmount: state.uri.queryParameters['amount'],
+          initialCategory: state.uri.queryParameters['category'],
+        ),
       ),
       GoRoute(
         path: '/expense/:id/edit',
@@ -177,7 +196,9 @@ final routerProvider = Provider<GoRouter>((ref) {
       ),
       GoRoute(
         path: '/ai/quick-add',
-        builder: (context, state) => const AiQuickAddPage(),
+        builder: (context, state) => AiQuickAddPage(
+          initialText: state.extra is String ? state.extra! as String : null,
+        ),
       ),
       GoRoute(
         path: '/ai/weekly',

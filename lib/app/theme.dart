@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'collar.dart';
 
-/// 主题：暖白底、细线、一种项圈色。
+/// 主题：奶油底、白色圆角卡片、一种项圈色。
 ///
 /// 界面只有一种强调色，来自当前宠物的项圈（见 [CollarColor]）；
 /// 黄色 [ChongjiPalette.due] 只表示「该做了」，红色只用于删除与出错。
@@ -63,6 +63,11 @@ class ChongjiPalette {
   final Color accent;
   final Color accentText;
 
+  /// 图标与特大数字用的中间档，比 [accentText] 软（≥ 3:1）。
+  Color get accentIcon => canvas.computeLuminance() > 0.5
+      ? Color.lerp(collar.fill, collar.base, 0.6)!
+      : collar.onDark;
+
   /// 项圈色淡底（选中行、当天日期）。
   final Color accentSoft;
 
@@ -71,7 +76,7 @@ class ChongjiPalette {
   final Color divider;
 
   /// 「该做了」的黄与压在上面的字。
-  Color get due => const Color(0xFFFFD23F);
+  Color get due => const Color(0xFFFFDB70);
   Color get onDue => AppTheme.ink;
 
   /// 纪念日与提醒的文字级黄。
@@ -104,14 +109,14 @@ class ChongjiPalette {
   static ChongjiPalette _light(CollarColor c) => ChongjiPalette._(
         collar: c,
         canvas: AppTheme.lightBg,
-        surface: AppTheme.lightBg,
+        surface: Colors.white,
         surfaceAlt: AppTheme.lightSurfaceAlt,
         textPrimary: AppTheme.ink,
         textSecondary: AppTheme.inkSecondary,
         textTertiary: AppTheme.inkTertiary,
         accent: c.base,
         accentText: c.base,
-        accentSoft: c.base.withValues(alpha: 0.10),
+        accentSoft: c.fill.withValues(alpha: 0.22),
         divider: AppTheme.lightDivider,
         gold: const Color(0xFFE0A800),
         goldText: const Color(0xFF7A5800),
@@ -121,7 +126,7 @@ class ChongjiPalette {
         warning: const Color(0xFF7A5800),
         warningSoft: const Color(0x47FFD23F),
         danger: AppTheme.warnRed,
-        dangerSoft: const Color(0x14B3202E),
+        dangerSoft: const Color(0x14B8323C),
         info: const Color(0xFF2F6699),
         infoSoft: const Color(0x142F6699),
         catTerracotta: const Color(0xFFC4521B),
@@ -201,35 +206,38 @@ class Motion {
 class AppTheme {
   AppTheme._();
 
-  /// 数字字体：时间、天数、重量、金额。窄而清楚，像项圈牌上的刻字。
-  static const String numberFont = 'BarlowSemiCondensed';
+  /// 数字字体：时间、天数、重量、金额。窄而清楚，像爪垫一样圆。
+  static const String numberFont = 'Fredoka';
 
-  static const Color ink = Color(0xFF2E2018);
+  /// 正文圆体；没收录的字回退系统字体。
+  static const String textFont = 'ChongjiRound';
+
+  static const Color ink = Color(0xFF4A372B);
 
   /// 压在项圈色块上的字和图标。
   static const Color onFill = ink;
-  static const Color inkSecondary = Color(0xFF6B5748);
-  static const Color inkTertiary = Color(0xFF725F50);
+  static const Color inkSecondary = Color(0xFF76604F);
+  static const Color inkTertiary = Color(0xFF78634F);
 
-  static const Color lightBg = Color(0xFFFFFBF6);
-  static const Color lightSurfaceAlt = Color(0xFFFBF2E8);
-  static const Color lightDivider = Color(0xFFE9DCCE);
+  static const Color lightBg = Color(0xFFFFF8EE);
+  static const Color lightSurfaceAlt = Color(0xFFFFF1E1);
+  static const Color lightDivider = Color(0xFFF5E8D8);
 
-  static const Color darkBg = Color(0xFF1D1713);
-  static const Color darkSurface = Color(0xFF28211B);
-  static const Color darkSurfaceAlt = Color(0xFF362C25);
-  static const Color darkDivider = Color(0xFF463A31);
+  static const Color darkBg = Color(0xFF211A16);
+  static const Color darkSurface = Color(0xFF2D2520);
+  static const Color darkSurfaceAlt = Color(0xFF3B312A);
+  static const Color darkDivider = Color(0xFF43382F);
   static const Color dInk = Color(0xFFFBF3EA);
   static const Color dInkSecondary = Color(0xFFBDAEA0);
   static const Color dInkTertiary = Color(0xFFB3A494);
 
-  static const Color warnRed = Color(0xFFB3202E);
+  static const Color warnRed = Color(0xFFB8323C);
   static const Color okGreen = Color(0xFF1B7A4F);
 
-  /// 圆角：照片与分组 12，控件槽 8，按钮与筛选为胶囊。
-  static const double cardRadius = 12;
+  /// 圆角：照片与分组 24，控件槽 18，按钮与筛选为胶囊。
+  static const double cardRadius = 24;
   static const double chipRadius = 20;
-  static const double fieldRadius = 8;
+  static const double fieldRadius = 18;
 
   /// 单行表单控件最小高度。
   static const double fieldHeight = 52;
@@ -260,6 +268,7 @@ class AppTheme {
     return _common(
       ThemeData(
         useMaterial3: true,
+        fontFamily: textFont,
         brightness: brightness,
         colorScheme: scheme,
         scaffoldBackgroundColor: p.canvas,
@@ -307,7 +316,6 @@ class AppTheme {
         surfaceTintColor: Colors.transparent,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(cardRadius),
-          side: BorderSide(color: p.divider),
         ),
         margin: EdgeInsets.zero,
       ),
@@ -330,7 +338,8 @@ class AppTheme {
       outlinedButtonTheme: OutlinedButtonThemeData(
         style: OutlinedButton.styleFrom(
           foregroundColor: p.textPrimary,
-          side: BorderSide(color: p.divider, width: 1.5),
+          backgroundColor: p.accentSoft,
+          side: BorderSide.none,
           shape: const StadiumBorder(),
           padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
           minimumSize: const Size(48, 48),
@@ -354,7 +363,7 @@ class AppTheme {
         style: IconButton.styleFrom(
           foregroundColor: p.textSecondary,
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(12),
+            borderRadius: BorderRadius.circular(18),
           ),
         ),
       ),
@@ -385,7 +394,7 @@ class AppTheme {
         trackOutlineWidth: const WidgetStatePropertyAll(1),
       ),
       checkboxTheme: CheckboxThemeData(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(9)),
         fillColor: WidgetStateProperty.resolveWith((states) {
           if (states.contains(WidgetState.selected)) return p.buttonBg;
           return Colors.transparent;
@@ -409,9 +418,9 @@ class AppTheme {
             if (states.contains(WidgetState.selected)) return p.accentText;
             return p.textSecondary;
           }),
-          side: WidgetStatePropertyAll(BorderSide(color: p.divider, width: 0.8)),
+          side: WidgetStatePropertyAll(BorderSide.none),
           shape: WidgetStatePropertyAll(
-            RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
           ),
           textStyle: const WidgetStatePropertyAll(
             TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
@@ -431,7 +440,7 @@ class AppTheme {
       bottomSheetTheme: BottomSheetThemeData(
         showDragHandle: true,
         dragHandleColor: p.divider,
-        dragHandleSize: const Size(36, 4),
+        dragHandleSize: const Size(44, 5),
         backgroundColor: p.surface,
         surfaceTintColor: Colors.transparent,
         clipBehavior: Clip.antiAlias,
@@ -486,7 +495,7 @@ class AppTheme {
         elevation: 2,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(16),
-          side: BorderSide(color: p.divider, width: 0.8),
+          side: BorderSide.none,
         ),
       ),
       inputDecorationTheme: InputDecorationTheme(
@@ -584,7 +593,7 @@ class AppTheme {
         ),
         actionTextColor: const Color(0xFFFFD23F),
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(12),
+          borderRadius: BorderRadius.circular(18),
         ),
         elevation: 0,
       ),
@@ -596,8 +605,9 @@ class AppTheme {
         ),
       ),
       progressIndicatorTheme: ProgressIndicatorThemeData(
-        color: p.accent,
+        color: p.buttonBg,
         linearTrackColor: p.surfaceAlt,
+        borderRadius: BorderRadius.circular(99),
       ),
       expansionTileTheme: const ExpansionTileThemeData(
         shape: Border(),
@@ -609,7 +619,7 @@ class AppTheme {
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(chipRadius),
         ),
-        side: BorderSide(color: p.divider, width: 0.8),
+        side: BorderSide.none,
       ),
       dividerTheme: DividerThemeData(
         color: p.divider,
@@ -639,7 +649,7 @@ class AppTheme {
   /// 大标题：页面主视觉与汇总大数字。
   static TextStyle largeTitle(Color color, {double size = 22}) => TextStyle(
         fontSize: size,
-        fontWeight: FontWeight.w900,
+        fontWeight: FontWeight.w700,
         height: 1.2,
         color: color,
       );
@@ -647,7 +657,7 @@ class AppTheme {
   /// 区块大标题：17/w600。
   static TextStyle title(Color color) => TextStyle(
         fontSize: 18,
-        fontWeight: FontWeight.w800,
+        fontWeight: FontWeight.w700,
         height: 1.3,
         color: color,
       );
@@ -700,22 +710,26 @@ class AppTheme {
         color: color,
       );
 
-  /// 大数字：Barlow 数字字体 + w700/等宽。
+  /// 大数字：Fredoka 圆数字。
   static TextStyle bigNumber(Color color, {double size = 20}) => TextStyle(
         fontFamily: numberFont,
+        // 数字旁的汉字用正文圆体。
+        fontFamilyFallback: const [textFont],
         fontSize: size,
-        fontWeight: FontWeight.w600,
+        fontWeight: FontWeight.w500,
         height: 1.1,
         color: color,
         fontFeatures: const [FontFeature.tabularFigures()],
       );
 
-  /// 展示级大数字（体重/金额主位）：Barlow w500。
+  /// 展示级大数字（体重/金额主位）。
   static TextStyle displayNumber(Color color, {double size = 56}) =>
       TextStyle(
         fontFamily: numberFont,
+        // 数字旁的汉字用正文圆体。
+        fontFamilyFallback: const [textFont],
         fontSize: size,
-        fontWeight: FontWeight.w600,
+        fontWeight: FontWeight.w500,
         height: 1.05,
         color: color,
         fontFeatures: const [FontFeature.tabularFigures()],

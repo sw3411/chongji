@@ -204,7 +204,6 @@ class FormSaveBar extends StatelessWidget {
     return DecoratedBox(
       decoration: BoxDecoration(
         color: p.canvas,
-        border: Border(top: BorderSide(color: p.divider)),
       ),
       child: SafeArea(
         minimum: const EdgeInsets.fromLTRB(20, 10, 20, 12),
@@ -301,7 +300,7 @@ class TypeChip extends StatelessWidget {
       ),
       decoration: BoxDecoration(
         color: color.withValues(alpha: 0.12),
-        borderRadius: BorderRadius.circular(8),
+        borderRadius: BorderRadius.circular(16),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -497,7 +496,7 @@ class DatePill extends StatelessWidget {
       ),
       decoration: BoxDecoration(
         color: base.withValues(alpha: 0.11),
-        borderRadius: BorderRadius.circular(8),
+        borderRadius: BorderRadius.circular(16),
       ),
       child: Text(
         text,
@@ -750,7 +749,7 @@ class DueBadge extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
       decoration: BoxDecoration(
         color: due ? p.due : p.surfaceAlt,
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(16),
       ),
       child: Text(
         label,
@@ -974,7 +973,7 @@ class AppSectionHeader extends StatelessWidget {
               padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 1.5),
               decoration: BoxDecoration(
                 color: p.surfaceAlt,
-                borderRadius: BorderRadius.circular(10),
+                borderRadius: BorderRadius.circular(16),
               ),
               child: Text(
                 badge!,
@@ -1010,7 +1009,7 @@ class SectionLink extends StatelessWidget {
     final p = context.palette;
     return InkWell(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(10),
+      borderRadius: BorderRadius.circular(16),
       child: Container(
         constraints: const BoxConstraints(minHeight: 44),
         padding: const EdgeInsets.symmetric(horizontal: 6),
@@ -1120,7 +1119,7 @@ class MiniActionButton extends StatelessWidget {
     return PressScale(
       child: InkWell(
         onTap: onTap,
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(16),
         child: SizedBox(
           height: 40,
           child: Center(
@@ -1201,125 +1200,6 @@ class GroupedCard extends StatelessWidget {
             ],
           ],
         ),
-      ),
-    );
-  }
-}
-
-/// 数据表格：浅灰表头带 + 发丝分隔线 + 等宽数字对齐。
-class DataTableCard extends StatelessWidget {
-  const DataTableCard({
-    super.key,
-    required this.headers,
-    required this.rows,
-    this.alignments,
-    this.flexes,
-    this.title,
-    this.trailing,
-  });
-
-  final List<String> headers;
-  final List<List<String>> rows;
-  final List<TextAlign>? alignments;
-  final List<int>? flexes;
-  final String? title;
-  final Widget? trailing;
-
-  @override
-  Widget build(BuildContext context) {
-    final p = context.palette;
-    final cols = headers.length;
-    int flexAt(int i) =>
-        (flexes != null && i < flexes!.length && flexes![i] > 0)
-            ? flexes![i]
-            : 1;
-    TextAlign alignAt(int i) =>
-        (alignments != null && i < alignments!.length)
-            ? alignments![i]
-            : TextAlign.start;
-
-    return Card(
-      clipBehavior: Clip.antiAlias,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          if (title != null || trailing != null)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 14, 14, 10),
-              child: Row(
-                children: [
-                  if (title != null)
-                    Expanded(
-                      child: Text(
-                        title!,
-                        style: AppTheme.cardTitle(p.textPrimary),
-                      ),
-                    )
-                  else
-                    const Spacer(),
-                  if (trailing != null) trailing!,
-                ],
-              ),
-            ),
-          Container(
-            color: p.surfaceAlt,
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
-            child: Row(
-              children: [
-                for (var i = 0; i < cols; i++)
-                  Expanded(
-                    flex: flexAt(i),
-                    child: Text(
-                      headers[i],
-                      textAlign: alignAt(i),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: AppTheme.caption(p.textSecondary).copyWith(
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-          ),
-          for (var r = 0; r < rows.length; r++) ...[
-            if (r > 0)
-              Divider(
-                height: 1,
-                thickness: 0.8,
-                indent: 14,
-                endIndent: 14,
-                color: p.divider,
-              ),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  for (var i = 0; i < cols; i++)
-                    Expanded(
-                      flex: flexAt(i),
-                      child: Padding(
-                        padding: EdgeInsets.only(right: i == cols - 1 ? 0 : 8),
-                        child: Text(
-                          i < rows[r].length ? rows[r][i] : '',
-                          textAlign: alignAt(i),
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: AppTheme.footnote(p.textPrimary).copyWith(
-                            fontWeight: i == cols - 1
-                                ? FontWeight.w600
-                                : FontWeight.w400,
-                            fontFeatures: const [FontFeature.tabularFigures()],
-                          ),
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-            ),
-          ],
-        ],
       ),
     );
   }
@@ -1488,13 +1368,13 @@ class StatusBanner extends StatelessWidget {
             const SizedBox(width: 8),
             InkWell(
               onTap: onAction,
-              borderRadius: BorderRadius.circular(10),
+              borderRadius: BorderRadius.circular(16),
               child: Container(
                 padding:
                     const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
                 decoration: BoxDecoration(
                   color: fg.withValues(alpha: 0.14),
-                  borderRadius: BorderRadius.circular(10),
+                  borderRadius: BorderRadius.circular(16),
                 ),
                 child: Text(
                   actionLabel!,
@@ -1615,13 +1495,13 @@ class PhotoPickerStrip extends StatelessWidget {
           if (paths.length < maxCount)
             InkWell(
               onTap: () => _handleAdd(context),
-              borderRadius: BorderRadius.circular(12),
+              borderRadius: BorderRadius.circular(16),
               child: Container(
                 width: itemSize,
                 height: itemSize,
                 decoration: BoxDecoration(
                   color: p.surfaceAlt,
-                  borderRadius: BorderRadius.circular(12),
+                  borderRadius: BorderRadius.circular(16),
                   border: Border.all(color: p.divider, width: 1),
                 ),
                 child: Column(

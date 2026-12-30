@@ -201,7 +201,7 @@ class _WeeklyReportPageState extends ConsumerState<WeeklyReportPage> {
                                   ),
                                   decoration: BoxDecoration(
                                     color: p.accentSoft,
-                                    borderRadius: BorderRadius.circular(8),
+                                    borderRadius: BorderRadius.circular(16),
                                   ),
                                   child: Text(
                                     '历史第 ${_history.length - _viewIndex} 期',

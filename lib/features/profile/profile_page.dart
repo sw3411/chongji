@@ -50,9 +50,15 @@ class ProfilePage extends ConsumerWidget {
                       child: const Text('添加宠物'),
                     ),
                   ),
-                  LineRow('家人与同步',
-                      onTap: () => context.push('/settings/cloud')),
-                  LineRow('设置', onTap: () => context.push('/settings')),
+                  SoftCard(
+                    children: [
+                      LineRow(
+                        '家人与同步',
+                        onTap: () => context.push('/settings/cloud'),
+                      ),
+                      LineRow('设置', onTap: () => context.push('/settings')),
+                    ],
+                  ),
                 ],
               ),
       );
@@ -89,64 +95,85 @@ class ProfilePage extends ConsumerWidget {
           children: [
             _Header(pet: pet),
             Padding(
-              padding: const EdgeInsets.fromLTRB(20, 24, 20, 0),
+              padding: const EdgeInsets.fromLTRB(16, 22, 16, 0),
               child: Column(
                 children: [
                   _MonthSpend(month: _months[now.month - 1], items: expenses),
-                  const SizedBox(height: 20),
-                  LineRow(
-                    '资料',
-                    detail: '生日、品种、项圈颜色',
-                    onTap: () => context.push('/pet/${pet.id}'),
+                  const SizedBox(height: 14),
+                  SoftCard(
+                    children: [
+                      LineRow(
+                        '资料',
+                        icon: PhosphorIconsFill.pawPrint,
+                        detail: '生日、品种、项圈颜色',
+                        onTap: () => context.push('/pet/${pet.id}'),
+                      ),
+                      LineRow(
+                        '饮食计划',
+                        icon: PhosphorIconsFill.bowlFood,
+                        detail: plan == null
+                            ? '还没有计划'
+                            : '每天 ${plan.meals.length} 餐'
+                                  '${plan.waterMl == null ? '' : '，饮水 ${plan.waterMl!.round()} 毫升'}',
+                        onTap: () => context.push('/diet'),
+                      ),
+                      LineRow(
+                        '就诊卡',
+                        icon: PhosphorIconsFill.firstAidKit,
+                        detail: '给医生看的一页',
+                        onTap: () =>
+                            context.push('/health/vetcard', extra: pet),
+                      ),
+                      LineRow(
+                        '日历',
+                        icon: PhosphorIconsFill.calendarBlank,
+                        detail: monthCount == 0
+                            ? '本月还没有记录'
+                            : '${now.month} 月 $monthCount 条记录',
+                        onTap: () => context.push('/calendar'),
+                      ),
+                      LineRow(
+                        '年度回顾',
+                        icon: PhosphorIconsFill.gift,
+                        detail: '${now.year}',
+                        onTap: () =>
+                            context.push('/health/yearbook', extra: pet),
+                      ),
+                    ],
                   ),
-                  LineRow(
-                    '饮食计划',
-                    detail: plan == null
-                        ? '还没有计划'
-                        : '每天 ${plan.meals.length} 餐'
-                            '${plan.waterMl == null ? '' : '，饮水 ${plan.waterMl!.round()} 毫升'}',
-                    onTap: () => context.push('/diet'),
-                  ),
-                  LineRow(
-                    '就诊卡',
-                    detail: '给医生看的一页',
-                    onTap: () => context.push('/health/vetcard', extra: pet),
-                  ),
-                  LineRow(
-                    '日历',
-                    detail: monthCount == 0
-                        ? '本月还没有记录'
-                        : '${now.month} 月 $monthCount 条记录',
-                    onTap: () => context.push('/calendar'),
-                  ),
-                  LineRow(
-                    '年度回顾',
-                    detail: '${now.year}',
-                    onTap: () => context.push('/health/yearbook', extra: pet),
-                  ),
-                  LineRow(
-                    '问 AI',
-                    detail: '结合它的记录回答',
-                    onTap: () => context.push('/ai/chat'),
-                  ),
-                  LineRow(
-                    '家人与同步',
-                    detail: switch (
-                        ref.watch(familySyncStatusProvider).valueOrNull) {
-                      FamilySyncStatus.dirty => '有修改待同步',
-                      FamilySyncStatus.synced => '已同步',
-                      _ => '一起照顾它',
-                    },
-                    onTap: () => context.push('/settings/cloud'),
-                  ),
-                  LineRow(
-                    '添加宠物',
-                    onTap: () => context.push('/pet/new'),
-                  ),
-                  LineRow(
-                    '设置',
-                    detail: '提醒、AI、备份',
-                    onTap: () => context.push('/settings'),
+                  const SizedBox(height: 14),
+                  SoftCard(
+                    children: [
+                      LineRow(
+                        '问 AI',
+                        icon: PhosphorIconsFill.chatCircleDots,
+                        detail: '结合它的记录回答',
+                        onTap: () => context.push('/ai/chat'),
+                      ),
+                      LineRow(
+                        '家人与同步',
+                        icon: PhosphorIconsFill.usersThree,
+                        detail: switch (ref
+                            .watch(familySyncStatusProvider)
+                            .valueOrNull) {
+                          FamilySyncStatus.dirty => '有修改待同步',
+                          FamilySyncStatus.synced => '已同步',
+                          _ => '一起照顾它',
+                        },
+                        onTap: () => context.push('/settings/cloud'),
+                      ),
+                      LineRow(
+                        '添加宠物',
+                        icon: PhosphorIconsFill.plusCircle,
+                        onTap: () => context.push('/pet/new'),
+                      ),
+                      LineRow(
+                        '设置',
+                        icon: PhosphorIconsFill.gearSix,
+                        detail: '提醒、AI、备份',
+                        onTap: () => context.push('/settings'),
+                      ),
+                    ],
                   ),
                 ],
               ),
@@ -183,15 +210,16 @@ class _Header extends StatelessWidget {
           children: [
             Column(
               children: [
-                Container(
-                  width: double.infinity,
-                  height: top + 92,
-                  color: p.buttonBg,
-                  alignment: Alignment.topRight,
-                  padding: EdgeInsets.fromLTRB(20, top + 8, 16, 0),
-                  child: PetSwitchPill(pet: pet),
+                PawBand(
+                  child: Container(
+                    width: double.infinity,
+                    height: top + 112,
+                    alignment: Alignment.topRight,
+                    padding: EdgeInsets.fromLTRB(20, top + 8, 16, 0),
+                    child: PetSwitchPill(pet: pet),
+                  ),
                 ),
-                const SizedBox(height: _tag / 2 + 6),
+                const SizedBox(height: _tag / 2 - 6),
               ],
             ),
             Semantics(
@@ -257,38 +285,39 @@ class _MonthSpend extends StatelessWidget {
       if (sorted.length > 3)
         ('其他', sorted.skip(2).fold<int>(0, (s, e) => s + e.value)),
     ];
-    final colors = [p.buttonBg, p.due, p.textPrimary];
+    final colors = [p.buttonBg, p.due, p.buttonBg.withValues(alpha: 0.35)];
 
-    return InkWell(
+    return GestureDetector(
       onTap: () => context.push('/expenses'),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 4),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.baseline,
-              textBaseline: TextBaseline.alphabetic,
-              children: [
-                Expanded(
-                  child: Text(
-                    total == 0 ? '$month还没花钱' : '$month花了',
-                    style:
-                        AppTheme.cardTitle(p.textPrimary).copyWith(fontSize: 17),
-                  ),
+      child: SoftCard(
+        padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.baseline,
+            textBaseline: TextBaseline.alphabetic,
+            children: [
+              Expanded(
+                child: Text(
+                  total == 0 ? '$month还没花钱' : '$month花了',
+                  style: AppTheme.cardTitle(
+                    p.textPrimary,
+                  ).copyWith(fontSize: 17),
                 ),
-                if (total > 0)
-                  Text(
-                    Money.format(total),
-                    style: AppTheme.displayNumber(p.textPrimary, size: 34),
-                  )
-                else
-                  Text('看账本', style: AppTheme.subhead(p.textSecondary)),
-              ],
-            ),
-            if (total > 0) ...[
-              const SizedBox(height: 8),
-              Row(
+              ),
+              if (total > 0)
+                Text(
+                  Money.format(total),
+                  style: AppTheme.displayNumber(p.textPrimary, size: 34),
+                )
+              else
+                Text('看账本', style: AppTheme.subhead(p.textSecondary)),
+            ],
+          ),
+          if (total > 0) ...[
+            const SizedBox(height: 8),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(99),
+              child: Row(
                 children: [
                   for (var i = 0; i < parts.length; i++) ...[
                     if (i > 0) const SizedBox(width: 3),
@@ -297,34 +326,41 @@ class _MonthSpend extends StatelessWidget {
                       flex: (parts[i].$2 / total * 100).ceil().clamp(2, 100),
                       child: ColoredBox(
                         color: colors[i],
-                        child: const SizedBox(height: 20),
+                        child: const SizedBox(height: 16),
                       ),
                     ),
                   ],
                 ],
               ),
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 16,
-                runSpacing: 4,
-                children: [
-                  for (var i = 0; i < parts.length; i++)
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Container(width: 9, height: 9, color: colors[i]),
-                        const SizedBox(width: 6),
-                        Text(
-                          '${parts[i].$1} ${Money.format(parts[i].$2)}',
-                          style: AppTheme.subhead(p.textSecondary),
+            ),
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 16,
+              runSpacing: 4,
+              children: [
+                for (var i = 0; i < parts.length; i++)
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Container(
+                        width: 10,
+                        height: 10,
+                        decoration: BoxDecoration(
+                          color: colors[i],
+                          shape: BoxShape.circle,
                         ),
-                      ],
-                    ),
-                ],
-              ),
-            ],
+                      ),
+                      const SizedBox(width: 6),
+                      Text(
+                        '${parts[i].$1} ${Money.format(parts[i].$2)}',
+                        style: AppTheme.subhead(p.textSecondary),
+                      ),
+                    ],
+                  ),
+              ],
+            ),
           ],
-        ),
+        ],
       ),
     );
   }

@@ -15,12 +15,22 @@ import '../../shared/widgets/common.dart';
 
 /// 添加 / 编辑消费。
 class ExpenseFormPage extends ConsumerStatefulWidget {
-  const ExpenseFormPage({super.key, this.existingId, this.initialDate});
+  const ExpenseFormPage({
+    super.key,
+    this.existingId,
+    this.initialDate,
+    this.initialAmount,
+    this.initialCategory,
+  });
 
   final String? existingId;
 
   /// 新建时预填的日期（日历页带入）。
   final DateTime? initialDate;
+
+  /// 「记一笔」里已经填好的金额与分类。
+  final String? initialAmount;
+  final String? initialCategory;
 
   @override
   ConsumerState<ExpenseFormPage> createState() => _ExpenseFormPageState();
@@ -73,6 +83,10 @@ class _ExpenseFormPageState extends ConsumerState<ExpenseFormPage> {
       }
     } else {
       _petId = ref.read(currentPetProvider)?.id;
+      _amountController.text = widget.initialAmount ?? '';
+      if (widget.initialCategory != null) {
+        _category = ExpenseCategory.fromName(widget.initialCategory);
+      }
     }
     if (mounted) {
       _snapText = _textSnap();

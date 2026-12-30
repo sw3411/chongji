@@ -1,12 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:phosphor_flutter/phosphor_flutter.dart';
 
-import '../features/health/quick_metric_sheet.dart';
-import '../shared/widgets/collar_widgets.dart';
-import 'providers.dart';
 import 'theme.dart';
 
 /// 底部导航外壳：今天 / 健康 / 记一笔 / 时刻 / 档案。
@@ -16,11 +12,11 @@ class AppShell extends StatelessWidget {
   final StatefulNavigationShell navigationShell;
 
   static const _tabs = [
-    (PhosphorIconsRegular.pawPrint, PhosphorIconsFill.pawPrint, '今天'),
-    (PhosphorIconsRegular.chartLineUp, PhosphorIconsBold.chartLineUp, '健康'),
-    (PhosphorIconsRegular.images, PhosphorIconsFill.images, '时刻'),
+    (PhosphorIconsDuotone.pawPrint, PhosphorIconsFill.pawPrint, '今天'),
+    (PhosphorIconsDuotone.heartbeat, PhosphorIconsFill.heartbeat, '健康'),
+    (PhosphorIconsDuotone.images, PhosphorIconsFill.images, '时刻'),
     (
-      PhosphorIconsRegular.identificationCard,
+      PhosphorIconsDuotone.identificationCard,
       PhosphorIconsFill.identificationCard,
       '档案',
     ),
@@ -51,8 +47,8 @@ class AppShell extends StatelessWidget {
       body: navigationShell,
       bottomNavigationBar: DecoratedBox(
         decoration: BoxDecoration(
-          color: p.canvas,
-          border: Border(top: BorderSide(color: p.divider)),
+          color: p.surface,
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
         ),
         child: SafeArea(
           top: false,
@@ -60,7 +56,7 @@ class AppShell extends StatelessWidget {
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 8),
             child: SizedBox(
-              height: 66,
+              height: 70,
               child: Row(
                 children: [
                   tab(0),
@@ -111,7 +107,7 @@ class _TabItem extends StatelessWidget {
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              Icon(selected ? activeIcon : icon, size: 25, color: color),
+              Icon(selected ? activeIcon : icon, size: 26, color: selected ? p.accentIcon : p.textTertiary),
               const SizedBox(height: 3),
               Text(
                 label,
@@ -146,83 +142,17 @@ class _RecordButton extends StatelessWidget {
         shape: const StadiumBorder(),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
-          onTap: () => _openRecordSheet(context),
+          onTap: () {
+            HapticFeedback.lightImpact();
+            context.push('/record');
+          },
           child: const SizedBox(
-            width: 72,
-            height: 52,
+            width: 68,
+            height: 54,
             child: Icon(PhosphorIconsBold.plus, size: 26, color: AppTheme.onFill),
           ),
         ),
       ),
     );
   }
-}
-
-void _openRecordSheet(BuildContext context) {
-  HapticFeedback.lightImpact();
-  showModalBottomSheet<void>(
-    context: context,
-    isScrollControlled: true,
-    builder: (sheetCtx) => SafeArea(
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
-        child: Consumer(
-          builder: (_, ref, __) {
-            final pet = ref.watch(currentPetProvider);
-            void open(String path) {
-              Navigator.pop(sheetCtx);
-              context.push(path);
-            }
-
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  pet == null ? '记一笔' : '给${pet.name}记一笔',
-                  style: AppTheme.largeTitle(
-                    sheetCtx.palette.textPrimary,
-                    size: 24,
-                  ),
-                ),
-                const SizedBox(height: 10),
-                LineRow(
-                  '体重',
-                  icon: PhosphorIconsRegular.scales,
-                  detail: '拨一下刻度就好',
-                  onTap: () {
-                    Navigator.pop(sheetCtx);
-                    showQuickMetricSheet(context);
-                  },
-                ),
-                LineRow(
-                  '花费',
-                  icon: PhosphorIconsRegular.coins,
-                  detail: '主粮、医疗、玩具',
-                  onTap: () => open('/expense/new'),
-                ),
-                LineRow(
-                  '照片',
-                  icon: PhosphorIconsRegular.camera,
-                  detail: '存进时刻',
-                  onTap: () => open('/moment/new'),
-                ),
-                LineRow(
-                  '健康',
-                  icon: PhosphorIconsRegular.firstAidKit,
-                  detail: '疫苗、驱虫、就诊、不舒服',
-                  onTap: () => open('/health/record/new'),
-                ),
-                LineRow(
-                  '说一句话',
-                  icon: PhosphorIconsRegular.chatCircleText,
-                  detail: '自动分好类再存',
-                  onTap: () => open('/ai/quick-add'),
-                ),
-              ],
-            );
-          },
-        ),
-      ),
-    ),
-  );
 }

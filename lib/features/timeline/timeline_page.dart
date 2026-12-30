@@ -2,10 +2,10 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:flutter_staggered_grid_view/flutter_staggered_grid_view.dart';
 import 'package:go_router/go_router.dart';
 import 'package:phosphor_flutter/phosphor_flutter.dart';
 
+import '../../app/collar.dart';
 import '../../app/image_store.dart';
 import '../../app/providers.dart';
 import '../../app/theme.dart';
@@ -14,10 +14,9 @@ import '../../domain/models/enums.dart';
 import '../../domain/models/moment.dart';
 import '../../domain/models/pet.dart';
 import '../../shared/widgets/common.dart';
-import '../../shared/widgets/sync_button.dart';
 import 'memory_flashback.dart';
 
-/// 时刻：单列杂志 / 双列画廊切换 + 粘性月份头 + 宠物/类型/关键词筛选 + 回忆横幅 + 动态圈。
+/// 时刻：按月翻的相册。照片铺满，角上写日期；没有照片的时刻排在月末成行。
 class TimelinePage extends ConsumerStatefulWidget {
   const TimelinePage({super.key});
 
@@ -25,62 +24,62 @@ class TimelinePage extends ConsumerStatefulWidget {
   ConsumerState<TimelinePage> createState() => _TimelinePageState();
 }
 
-class _TimelinePageState extends ConsumerState<TimelinePage> {
-  static const _pageSize = 20;
+/// 一个月的时刻，已按版面排好。
+class AlbumMonth {
+  AlbumMonth(this.year, this.month, List<Moment> items)
+    : photos = [
+        for (final m in items)
+          if (m.imagePaths.isNotEmpty) m,
+      ],
+      notes = [
+        for (final m in items)
+          if (m.imagePaths.isEmpty) m,
+      ];
 
-  final _scrollController = ScrollController();
-  final _searchCtl = TextEditingController();
-  int _limit = _pageSize;
-  bool _loadingMore = false;
-  bool _twoColumn = false;
-  bool _showSearch = false;
-  String _searchQuery = '';
-  String? _petFilter;
-  MomentType? _filter;
+  final int year;
+  final int month;
+  final List<Moment> photos;
+  final List<Moment> notes;
 
-  @override
-  void initState() {
-    super.initState();
-    _scrollController.addListener(_onScroll);
+  /// 照片分行：第一张独占一行，其余两两一行，落单的也独占一行。
+  List<List<Moment>> get rows => [
+    if (photos.isNotEmpty) [photos.first],
+    for (var i = 1; i < photos.length; i += 2)
+      photos.sublist(i, i + 2 > photos.length ? photos.length : i + 2),
+  ];
+}
+
+/// 按日期从新到旧分月；同一天的保持原有先后。
+List<AlbumMonth> groupAlbum(List<Moment> newestFirst) {
+  final groups = <(int, int), List<Moment>>{};
+  for (final m in newestFirst) {
+    groups.putIfAbsent((m.date.year, m.date.month), () => []).add(m);
   }
+  return [
+    for (final e in groups.entries) AlbumMonth(e.key.$1, e.key.$2, e.value),
+  ];
+}
+
+class _TimelinePageState extends ConsumerState<TimelinePage> {
+  final _searchCtl = TextEditingController();
+  bool _searching = false;
+  String _query = '';
+  String? _petId;
+  MomentType? _type;
 
   @override
   void dispose() {
-    _scrollController.removeListener(_onScroll);
-    _scrollController.dispose();
     _searchCtl.dispose();
     super.dispose();
   }
 
-  void _onScroll() {
-    if (_loadingMore || !_scrollController.hasClients) return;
-    if (_scrollController.position.extentAfter < 600) {
-      _loadMore();
-    }
-  }
-
-  void _loadMore() {
-    final moments =
-        ref.read(allMomentsProvider).valueOrNull ?? const <Moment>[];
-    if (_limit >= moments.length) return;
-    setState(() => _loadingMore = true);
-    Future.delayed(const Duration(milliseconds: 120), () {
-      if (mounted) {
-        setState(() {
-          _limit += _pageSize;
-          _loadingMore = false;
-        });
-      }
-    });
-  }
-
-  List<(String, List<Moment>)> _groupMonths(List<Moment> items) {
-    final groups = <String, List<Moment>>{};
-    for (final m in items) {
-      groups.putIfAbsent('${m.date.year}年${m.date.month}月', () => []).add(m);
-    }
-    return [for (final e in groups.entries) (e.key, e.value)];
-  }
+  void _closeSearch() => setState(() {
+    _searching = false;
+    _searchCtl.clear();
+    _query = '';
+    _petId = null;
+    _type = null;
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -89,317 +88,127 @@ class _TimelinePageState extends ConsumerState<TimelinePage> {
         ref.watch(allMomentsProvider).valueOrNull ?? const <Moment>[];
     final pets = ref.watch(petsProvider).valueOrNull ?? const <Pet>[];
     final sorted = [...moments]..sort((a, b) => b.date.compareTo(a.date));
-    final presentTypes = {for (final m in sorted) m.type};
 
-    final q = _searchQuery.trim().toLowerCase();
-    final filtered = sorted.where((m) {
-      if (_petFilter != null && m.petId != _petFilter) return false;
-      if (_filter != null && m.type != _filter) return false;
-      if (q.isEmpty) return true;
-      final hay = [m.title, m.notes ?? '', m.location ?? '']
-          .join(' ')
-          .toLowerCase();
-      return hay.contains(q);
+    final q = _query.trim().toLowerCase();
+    final shown = sorted.where((m) {
+      if (_petId != null && m.petId != _petId) return false;
+      if (_type != null && m.type != _type) return false;
+      return q.isEmpty ||
+          [
+            m.title,
+            m.notes,
+            m.location,
+          ].whereType<String>().join(' ').toLowerCase().contains(q);
     }).toList();
+    final months = groupAlbum(shown);
+    final flashback = _searching
+        ? null
+        : findMemoryFlashbacks(sorted).firstOrNull;
+    final names = {for (final pet in pets) pet.id: pet.name};
+    // 只有一只宠物时不必用颜色区分。
+    final colorful = pets.length > 1;
 
-    final visible = filtered.take(_limit).toList();
-    final hasMore = _limit < filtered.length;
-    final groups = _groupMonths(visible);
-    final flashbacks = findMemoryFlashbacks(sorted);
-
-    String petName(String id) {
-      for (final pet in pets) {
-        if (pet.id == id) return pet.name;
-      }
-      return '';
-    }
-
-    return PageScaffold(
-      title: '时刻',
-      actions: [
-        const SyncButton(),
-        IconButton(
-          tooltip: '搜索时刻',
-          icon: Icon(
-            PhosphorIconsDuotone.magnifyingGlass,
-            color: _showSearch ? p.accentText : p.textSecondary,
-          ),
-          onPressed: () {
-            setState(() {
-              _showSearch = !_showSearch;
-              if (!_showSearch) {
-                _searchCtl.clear();
-                _searchQuery = '';
-              }
-            });
-          },
-        ),
-        IconButton(
-          tooltip: _twoColumn ? '切换大图流' : '切换双列画廊',
-          icon: Icon(
-            _twoColumn
-                ? PhosphorIconsDuotone.rows
-                : PhosphorIconsDuotone.squaresFour,
-            color: p.textSecondary,
-          ),
-          onPressed: () => setState(() => _twoColumn = !_twoColumn),
-        ),
-        const SizedBox(width: 4),
-      ],
-      floatingActionButton: PressScale(
-        child: FloatingActionButton(
-          onPressed: () => context.push('/moment/new'),
-          tooltip: '记录时刻',
-          child: const Icon(PhosphorIconsDuotone.plus),
-        ),
-      ),
-      body: sorted.isEmpty
-          ? EmptyView(
-              icon: PhosphorIconsDuotone.camera,
-              title: '还没有时刻',
-              subtitle: '生日、游玩、美容、纪念日…\n用照片记录值得纪念的日子',
-              action: FilledButton.icon(
-                onPressed: () => context.push('/moment/new'),
-                icon: const Icon(PhosphorIconsDuotone.plus),
-                label: const Text('记录第一个时刻'),
+    return Scaffold(
+      backgroundColor: p.canvas,
+      body: SafeArea(
+        bottom: false,
+        child: Column(
+          children: [
+            if (_searching)
+              _SearchPanel(
+                controller: _searchCtl,
+                pets: pets,
+                types: {for (final m in sorted) m.type},
+                petId: _petId,
+                type: _type,
+                onQuery: (v) => setState(() => _query = v),
+                onPet: (v) => setState(() => _petId = v),
+                onType: (v) => setState(() => _type = v),
+                onClose: _closeSearch,
               ),
-            )
-          : RefreshIndicator.adaptive(
-              onRefresh: () => manualSyncCurrentPet(ref, context),
-              child: CustomScrollView(
-                controller: _scrollController,
-                physics: const AlwaysScrollableScrollPhysics(),
-                slivers: [
-                  if (_showSearch)
-                    SliverToBoxAdapter(
-                      child: Padding(
-                        padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-                        child: TextField(
-                          controller: _searchCtl,
-                          autofocus: true,
-                          onChanged: (v) => setState(() {
-                            _searchQuery = v;
-                            _limit = _pageSize;
-                          }),
-                          decoration: InputDecoration(
-                            isDense: true,
-                            hintText: '搜索标题、地点或记录内容…',
-                            prefixIcon: const Icon(
-                              PhosphorIconsDuotone.magnifyingGlass,
-                              size: 18,
-                            ),
-                            suffixIcon: _searchQuery.isEmpty
-                                ? null
-                                : IconButton(
-                                    icon: const Icon(
-                                      PhosphorIconsDuotone.x,
-                                      size: 16,
+            Expanded(
+              child: Stack(
+                children: [
+                  RefreshIndicator.adaptive(
+                    onRefresh: () => manualSyncCurrentPet(ref, context),
+                    child: CustomScrollView(
+                      physics: const AlwaysScrollableScrollPhysics(),
+                      slivers: [
+                        if (months.isEmpty)
+                          SliverFillRemaining(
+                            hasScrollBody: false,
+                            child: _searching
+                                ? const EmptyView(
+                                    icon: PhosphorIconsDuotone.magnifyingGlass,
+                                    title: '没有找到',
+                                    subtitle: '换个词，或者少选一个条件',
+                                  )
+                                : EmptyView(
+                                    icon: PhosphorIconsDuotone.camera,
+                                    title: '还没有照片',
+                                    subtitle: '拍一张它现在的样子，相册从今天开始',
+                                    action: FilledButton(
+                                      onPressed: () =>
+                                          context.push('/record?type=photo'),
+                                      child: const Text('记第一张'),
                                     ),
-                                    onPressed: () {
-                                      _searchCtl.clear();
-                                      setState(() => _searchQuery = '');
-                                    },
                                   ),
                           ),
-                          style: AppTheme.subhead(p.textPrimary),
-                        ),
-                      ),
-                    ),
-                  const SliverToBoxAdapter(
-                    child: Padding(
-                      padding: EdgeInsets.fromLTRB(16, 6, 16, 8),
-                      child: _SocialEntry(),
-                    ),
-                  ),
-                  if (flashbacks.isNotEmpty)
-                    SliverToBoxAdapter(
-                      child: Padding(
-                        padding: const EdgeInsets.fromLTRB(16, 2, 16, 8),
-                        child: _TimelineFlashbackCard(
-                          moment: flashbacks.first,
-                          petName: petName(flashbacks.first.petId),
-                        ),
-                      ),
-                    ),
-                  if (pets.length > 1)
-                    SliverToBoxAdapter(
-                      child: SizedBox(
-                        height: 48,
-                        child: ListView(
-                          scrollDirection: Axis.horizontal,
-                          padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
-                          children: [
-                            SelectChip(
-                              '全部宠物',
-                              selected: _petFilter == null,
-                              onSelected: (_) => setState(() {
-                                _petFilter = null;
-                                _limit = _pageSize;
-                              }),
-                            ),
-                            const SizedBox(width: 8),
-                            for (final pet in pets) ...[
-                              SelectChip(
-                                pet.name,
-                                selected: _petFilter == pet.id,
-                                onSelected: (_) => setState(() {
-                                  _petFilter =
-                                      _petFilter == pet.id ? null : pet.id;
-                                  _limit = _pageSize;
-                                }),
-                              ),
-                              const SizedBox(width: 8),
-                            ],
-                          ],
-                        ),
-                      ),
-                    ),
-                  if (presentTypes.length > 1 || _filter != null)
-                    SliverToBoxAdapter(
-                      child: SizedBox(
-                        height: 48,
-                        child: ListView(
-                          scrollDirection: Axis.horizontal,
-                          padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
-                          children: [
-                            SelectChip(
-                              '全部',
-                              selected: _filter == null,
-                              onSelected: (_) => setState(() {
-                                _filter = null;
-                                _limit = _pageSize;
-                              }),
-                            ),
-                            const SizedBox(width: 8),
-                            for (final t in MomentType.values)
-                              if (presentTypes.contains(t)) ...[
-                                SelectChip(
-                                  t.label,
-                                  icon: momentTypeIcon(t),
-                                  selected: _filter == t,
-                                  onSelected: (_) => setState(() {
-                                    _filter = _filter == t ? null : t;
-                                    _limit = _pageSize;
-                                  }),
+                        for (final (i, month) in months.indexed)
+                          SliverMainAxisGroup(
+                            slivers: [
+                              SliverPersistentHeader(
+                                pinned: true,
+                                delegate: _MonthHeader(
+                                  month,
+                                  MediaQuery.textScalerOf(context),
                                 ),
-                                const SizedBox(width: 8),
-                              ],
-                          ],
-                        ),
-                      ),
-                    ),
-                  if (groups.isEmpty)
-                    SliverFillRemaining(
-                      hasScrollBody: false,
-                      child: EmptyView(
-                        icon: PhosphorIconsDuotone.magnifyingGlass,
-                        title: '没有找到匹配的时刻',
-                        subtitle: '换个筛选条件或关键词试试',
-                      ),
-                    )
-                  else
-                    for (final (label, items) in groups) ...[
-                      SliverPersistentHeader(
-                        pinned: true,
-                        delegate: _MonthHeaderDelegate(label),
-                      ),
-                      SliverPadding(
-                        padding: const EdgeInsets.fromLTRB(16, 2, 16, 4),
-                        sliver: SliverMasonryGrid.count(
-                          crossAxisCount: _twoColumn ? 2 : 1,
-                          crossAxisSpacing: 10,
-                          mainAxisSpacing: 12,
-                          childCount: items.length,
-                          itemBuilder: (context, i) => _MomentCell(
-                            entranceIndex: i,
-                            moment: items[i],
-                            petName: petName(items[i].petId),
-                            compact: _twoColumn,
+                              ),
+                              if (i == 0 && flashback != null)
+                                SliverToBoxAdapter(
+                                  child: _FlashbackRow(
+                                    moment: flashback,
+                                    petName: names[flashback.petId] ?? '',
+                                  ),
+                                ),
+                              _MonthBody(month: month, colorful: colorful),
+                            ],
                           ),
+                        const SliverPadding(
+                          padding: EdgeInsets.only(bottom: 32),
                         ),
-                      ),
-                    ],
-                  if (hasMore || _loadingMore)
-                    SliverPadding(
-                      padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-                      sliver: SliverToBoxAdapter(
-                        child: _LoadMoreCell(
-                          loading: _loadingMore,
-                          onTap: _loadMore,
-                        ),
-                      ),
-                    ),
-                  const SliverPadding(padding: EdgeInsets.only(bottom: 88)),
-                ],
-              ),
-            ),
-    );
-  }
-}
-
-class _TimelineFlashbackCard extends StatelessWidget {
-  const _TimelineFlashbackCard({
-    required this.moment,
-    required this.petName,
-  });
-
-  final Moment moment;
-  final String petName;
-
-  @override
-  Widget build(BuildContext context) {
-    final p = context.palette;
-    final yearsAgo = DateTime.now().year - moment.date.year;
-    final thumb = moment.imagePaths.firstOrNull;
-    return InkWell(
-      onTap: () => context.push('/moment/${moment.id}/detail'),
-      borderRadius: BorderRadius.circular(AppTheme.cardRadius),
-      child: Container(
-        padding: const EdgeInsets.all(12),
-        decoration: BoxDecoration(
-          color: p.goldSoft,
-          borderRadius: BorderRadius.circular(AppTheme.cardRadius),
-          border: Border.all(
-            color: p.gold.withValues(alpha: 0.35),
-            width: 0.8,
-          ),
-        ),
-        child: Row(
-          children: [
-            if (thumb != null && ImageStore.exists(thumb))
-              LocalImage(thumb, size: 48, borderRadius: 10)
-            else
-              Container(
-                width: 48,
-                height: 48,
-                decoration: BoxDecoration(
-                  color: p.gold.withValues(alpha: 0.16),
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: Icon(PhosphorIconsDuotone.sparkle, color: p.goldText),
-              ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    '$yearsAgo 年前的今天${petName.isEmpty ? '' : ' · $petName'}',
-                    style: AppTheme.captionSm(p.goldText).copyWith(
-                      fontWeight: FontWeight.w700,
+                      ],
                     ),
                   ),
-                  const SizedBox(height: 2),
-                  Text(
-                    moment.title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: AppTheme.cardTitle(p.textPrimary),
+                  Positioned(
+                    top: 8,
+                    right: 16,
+                    child: Row(
+                      children: [
+                        if (!_searching && sorted.isNotEmpty) ...[
+                          IconButton(
+                            style: IconButton.styleFrom(
+                              backgroundColor: p.surface,
+                              fixedSize: const Size(44, 44),
+                              shape: const CircleBorder(),
+                            ),
+                            tooltip: '搜索时刻',
+                            icon: Icon(
+                              PhosphorIconsBold.magnifyingGlass,
+                              size: 20,
+                              color: p.textPrimary,
+                            ),
+                            onPressed: () => setState(() => _searching = true),
+                          ),
+                          const SizedBox(width: 8),
+                        ],
+                        if (!_searching) const _FriendsPill(),
+                      ],
+                    ),
                   ),
                 ],
               ),
             ),
-            Icon(PhosphorIconsBold.caretRight, size: 16, color: p.goldText),
           ],
         ),
       ),
@@ -407,373 +216,495 @@ class _TimelineFlashbackCard extends StatelessWidget {
   }
 }
 
-class _MonthHeaderDelegate extends SliverPersistentHeaderDelegate {
-  _MonthHeaderDelegate(this.text);
+/// 搜索与筛选；收起时一并清空，不留看不见的条件。
+class _SearchPanel extends StatelessWidget {
+  const _SearchPanel({
+    required this.controller,
+    required this.pets,
+    required this.types,
+    required this.petId,
+    required this.type,
+    required this.onQuery,
+    required this.onPet,
+    required this.onType,
+    required this.onClose,
+  });
 
-  final String text;
+  final TextEditingController controller;
+  final List<Pet> pets;
+  final Set<MomentType> types;
+  final String? petId;
+  final MomentType? type;
+  final ValueChanged<String> onQuery;
+  final ValueChanged<String?> onPet;
+  final ValueChanged<MomentType?> onType;
+  final VoidCallback onClose;
 
   @override
-  double get minExtent => 36;
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    Widget chips(List<Widget> children) => SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
+      child: Row(
+        children: [
+          for (final c in children)
+            Padding(padding: const EdgeInsets.only(right: 8), child: c),
+        ],
+      ),
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20, 8, 8, 0),
+          child: Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: controller,
+                  autofocus: true,
+                  textInputAction: TextInputAction.search,
+                  onChanged: onQuery,
+                  decoration: const InputDecoration(
+                    isDense: true,
+                    hintText: '搜标题、地点或内容',
+                    prefixIcon: Icon(
+                      PhosphorIconsRegular.magnifyingGlass,
+                      size: 20,
+                    ),
+                  ),
+                  style: AppTheme.body(p.textPrimary),
+                ),
+              ),
+              TextButton(onPressed: onClose, child: const Text('取消')),
+            ],
+          ),
+        ),
+        if (pets.length > 1)
+          chips([
+            for (final pet in pets)
+              SelectChip(
+                pet.name,
+                selected: petId == pet.id,
+                onSelected: (_) => onPet(petId == pet.id ? null : pet.id),
+              ),
+          ]),
+        if (types.length > 1)
+          chips([
+            for (final t in MomentType.values)
+              if (types.contains(t))
+                SelectChip(
+                  t.label,
+                  selected: type == t,
+                  onSelected: (_) => onType(type == t ? null : t),
+                ),
+          ]),
+        const SizedBox(height: 4),
+      ],
+    );
+  }
+}
+
+/// 停在顶上的月份，翻到哪月就是哪月。
+class _MonthHeader extends SliverPersistentHeaderDelegate {
+  _MonthHeader(this.month, this.scaler);
+
+  final AlbumMonth month;
+  final TextScaler scaler;
 
   @override
-  double get maxExtent => 36;
+  double get minExtent => scaler.scale(44) + 16;
 
   @override
-  Widget build(
-    BuildContext context,
-    double shrinkOffset,
-    bool overlapsContent,
-  ) {
+  double get maxExtent => minExtent;
+
+  @override
+  Widget build(BuildContext context, double shrinkOffset, bool overlaps) {
     final p = context.palette;
     return Container(
       color: p.canvas,
       alignment: Alignment.centerLeft,
-      padding: const EdgeInsets.fromLTRB(18, 8, 18, 6),
-      child: Text(
-        text,
-        style: AppTheme.label(p.textSecondary).copyWith(
-          fontSize: 12.5,
-          fontWeight: FontWeight.w700,
-          letterSpacing: 0.6,
+      padding: const EdgeInsets.only(left: 20),
+      child: Text.rich(
+        TextSpan(
+          children: [
+            TextSpan(
+              text: '${month.month}',
+              style: AppTheme.displayNumber(p.textPrimary, size: 40),
+            ),
+            TextSpan(
+              text: month.year == DateTime.now().year
+                  ? ' 月'
+                  : ' 月  ${month.year}',
+              style: AppTheme.cardTitle(p.textPrimary),
+            ),
+          ],
         ),
+        maxLines: 1,
+        semanticsLabel: '${month.year}年${month.month}月',
       ),
     );
   }
 
   @override
-  bool shouldRebuild(_MonthHeaderDelegate oldDelegate) =>
-      oldDelegate.text != text;
+  bool shouldRebuild(_MonthHeader old) =>
+      old.month.year != month.year ||
+      old.month.month != month.month ||
+      old.scaler != scaler;
 }
 
-class _LoadMoreCell extends StatelessWidget {
-  const _LoadMoreCell({required this.loading, this.onTap});
+class _MonthBody extends StatelessWidget {
+  const _MonthBody({required this.month, required this.colorful});
 
-  final bool loading;
-  final VoidCallback? onTap;
+  final AlbumMonth month;
+  final bool colorful;
+
+  static const double _gap = 10;
+  static const double _side = 16;
 
   @override
   Widget build(BuildContext context) {
-    final p = context.palette;
-    return GestureDetector(
-      onTap: loading ? null : onTap,
-      child: Container(
-        height: 46,
-        decoration: BoxDecoration(
-          color: p.surfaceAlt,
-          borderRadius: BorderRadius.circular(14),
-        ),
-        child: Center(
-          child: loading
-              ? SizedBox(
-                  width: 16,
-                  height: 16,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 2,
-                    color: p.accentText,
-                  ),
-                )
-              : Text('加载更多', style: AppTheme.footnote(p.textSecondary)),
-        ),
-      ),
-    );
-  }
-}
-
-final _entrancePlayed = <String>{};
-const _entranceCacheLimit = 200;
-
-class _MomentCell extends StatefulWidget {
-  const _MomentCell({
-    required this.moment,
-    required this.petName,
-    this.entranceIndex = 0,
-    this.compact = false,
-  });
-
-  final Moment moment;
-  final String petName;
-  final int entranceIndex;
-  final bool compact;
-
-  @override
-  State<_MomentCell> createState() => _MomentCellState();
-}
-
-class _MomentCellState extends State<_MomentCell> {
-  bool _shown = false;
-
-  @override
-  void initState() {
-    super.initState();
-    final id = widget.moment.id;
-    if (_entrancePlayed.contains(id)) {
-      _shown = true;
-    } else {
-      if (_entrancePlayed.length >= _entranceCacheLimit) {
-        _entrancePlayed.clear();
-      }
-      _entrancePlayed.add(id);
-      Future.delayed(
-        Duration(milliseconds: 45 * widget.entranceIndex.clamp(0, 7)),
-        () {
-          if (mounted) setState(() => _shown = true);
-        },
-      );
-    }
-  }
-
-  Moment get moment => widget.moment;
-  String get petName => widget.petName;
-
-  (String, IconData, Color) _visibilityBadge(ChongjiPalette p) =>
-      switch (moment.visibility) {
-        'friends' => ('好友', PhosphorIconsDuotone.users, p.info),
-        'public' => ('全网', PhosphorIconsDuotone.globeHemisphereWest, p.goldText),
-        'private' => ('仅自己', PhosphorIconsDuotone.lockSimple, p.textTertiary),
-        _ => ('家庭', PhosphorIconsDuotone.house, p.textTertiary),
-      };
-
-  @override
-  Widget build(BuildContext context) {
-    final p = context.palette;
-    final color = momentTypeColor(moment.type, p);
-    final photos = moment.imagePaths;
-    final (visLabel, visIcon, visColor) = _visibilityBadge(p);
-
-    return TweenAnimationBuilder<double>(
-      tween: Tween(begin: 0, end: _shown ? 1 : 0),
-      duration: const Duration(milliseconds: 280),
-      curve: Curves.easeOutCubic,
-      builder: (context, t, child) => Opacity(
-        opacity: t,
-        child: Transform.translate(
-          offset: Offset(0, 14 * (1 - t)),
-          child: child,
-        ),
-      ),
-      child: Card(
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: () => context.push('/moment/${moment.id}/detail'),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+    final rows = month.rows;
+    return SliverList.builder(
+      itemCount: rows.length + month.notes.length,
+      itemBuilder: (context, i) {
+        if (i >= rows.length) {
+          return _NoteRow(moment: month.notes[i - rows.length]);
+        }
+        final row = rows[i];
+        final width = MediaQuery.sizeOf(context).width - _side * 2;
+        if (row.length == 1) {
+          final m = row.first;
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              if (photos.isNotEmpty)
-                Stack(
-                  children: [
-                    Hero(
-                      tag: 'moment-cover-${moment.id}',
-                      child: _CoverImage(
-                        path: photos.first,
-                        compact: widget.compact,
-                      ),
-                    ),
-                    if (photos.length > 1)
-                      Positioned(
-                        right: 8,
-                        top: 8,
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 7,
-                            vertical: 3,
-                          ),
-                          decoration: BoxDecoration(
-                            color: Colors.black54,
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              const Icon(
-                                PhosphorIconsDuotone.images,
-                                size: 12,
-                                color: Colors.white,
-                              ),
-                              const SizedBox(width: 3),
-                              Text(
-                                '${photos.length}',
-                                style: const TextStyle(
-                                  fontSize: 11,
-                                  color: Colors.white,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                  ],
-                )
-              else
-                Container(
-                  height: widget.compact ? 72 : 92,
-                  width: double.infinity,
-                  color: color.withValues(alpha: 0.14),
-                  child: Icon(
-                    momentTypeIcon(moment.type),
-                    size: widget.compact ? 28 : 34,
-                    color: color.withValues(alpha: 0.72),
-                  ),
-                ),
               Padding(
-                padding: const EdgeInsets.all(12),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      moment.title,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: AppTheme.cardTitle(p.textPrimary).copyWith(
-                        fontSize: widget.compact ? 14 : 15.5,
-                      ),
-                    ),
-                    if (moment.notes != null && moment.notes!.isNotEmpty) ...[
-                      const SizedBox(height: 4),
-                      Text(
-                        moment.notes!,
-                        maxLines: widget.compact ? 2 : 4,
-                        overflow: TextOverflow.ellipsis,
-                        style: AppTheme.caption(p.textSecondary),
-                      ),
-                    ],
-                    const SizedBox(height: 8),
-                    Row(
-                      children: [
-                        Icon(
-                          momentTypeIcon(moment.type),
-                          size: 13,
-                          color: color,
-                        ),
-                        const SizedBox(width: 4),
-                        Expanded(
-                          child: Text(
-                            '${moment.type.label}'
-                            '${moment.location != null && moment.location!.isNotEmpty ? " · ${moment.location}" : ""}',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: AppTheme.captionSm(color).copyWith(
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 6),
-                    Row(
-                      children: [
-                        DatePill(
-                          '${moment.date.month}/${moment.date.day}',
-                          color: color,
-                          compact: true,
-                        ),
-                        const SizedBox(width: 6),
-                        Icon(visIcon, size: 12, color: visColor),
-                        const SizedBox(width: 2),
-                        Text(visLabel, style: AppTheme.captionSm(visColor)),
-                        const SizedBox(width: 6),
-                        if (petName.isNotEmpty)
-                          Expanded(
-                            child: Text(
-                              petName,
-                              textAlign: TextAlign.end,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: AppTheme.captionSm(p.textSecondary),
-                            ),
-                          ),
-                      ],
-                    ),
-                  ],
+                padding: const EdgeInsets.symmetric(horizontal: _side),
+                child: SizedBox(
+                  height: width * 0.75,
+                  child: _PhotoTile(moment: m, colorful: colorful),
                 ),
               ),
+              _Caption(moment: m),
             ],
+          );
+        }
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(_side, 0, _side, _gap),
+          child: SizedBox(
+            height: (width - _gap) / 2,
+            child: Row(
+              children: [
+                Expanded(
+                  child: _PhotoTile(moment: row[0], colorful: colorful),
+                ),
+                const SizedBox(width: _gap),
+                Expanded(
+                  child: _PhotoTile(moment: row[1], colorful: colorful),
+                ),
+              ],
+            ),
           ),
-        ),
-      ),
+        );
+      },
     );
   }
 }
 
-class _CoverImage extends StatelessWidget {
-  const _CoverImage({required this.path, this.compact = false});
+/// 一张照片：左下角是日期，几只宠物时用各自的项圈色打底。
+class _PhotoTile extends ConsumerWidget {
+  const _PhotoTile({required this.moment, required this.colorful});
 
-  final String path;
-  final bool compact;
-
-  @override
-  Widget build(BuildContext context) {
-    final p = context.palette;
-    final placeholder = Container(
-      height: compact ? 120 : 160,
-      color: p.surfaceAlt,
-      child: Center(
-        child: Icon(PhosphorIconsDuotone.image, color: p.textTertiary),
-      ),
-    );
-    if (!ImageStore.exists(path)) return placeholder;
-    final w = MediaQuery.sizeOf(context).width;
-    return ConstrainedBox(
-      constraints: BoxConstraints(
-        maxHeight: compact ? w * 0.8 : w * 1.4,
-      ),
-      child: Image.file(
-        File(path),
-        width: double.infinity,
-        fit: BoxFit.cover,
-        cacheWidth: (w * MediaQuery.devicePixelRatioOf(context) / (compact ? 2 : 1))
-            .round()
-            .clamp(64, 1200),
-        errorBuilder: (_, __, ___) => placeholder,
-      ),
-    );
-  }
-}
-
-/// 动态圈入口：有新申请 / 互动时亮红点并改写副文案。
-class _SocialEntry extends ConsumerWidget {
-  const _SocialEntry();
+  final Moment moment;
+  final bool colorful;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final p = context.palette;
-    final hasNews = ref.watch(socialDotProvider).valueOrNull ?? false;
-    return PressScale(
-      child: Card(
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: () => context.push('/social/feed'),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-            child: Row(
-              children: [
-                Badge(
-                  isLabelVisible: hasNews,
-                  backgroundColor: p.danger,
-                  smallSize: 9,
-                  child: Icon(
-                    PhosphorIconsDuotone.globeHemisphereWest,
-                    size: 22,
-                    color: p.accentText,
+    final tag = colorful
+        ? ref.watch(petCollarProvider(moment.petId)).fill
+        : p.canvas;
+    final count = moment.imagePaths.length;
+    void open() => context.push('/moment/${moment.id}/detail');
+    return Semantics(
+      button: true,
+      label:
+          '${moment.date.month}月${moment.date.day}日，${moment.title}'
+          '${count > 1 ? '，$count 张照片' : ''}',
+      onTap: open,
+      excludeSemantics: true,
+      child: GestureDetector(
+        onTap: open,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            Hero(
+              tag: 'moment-cover-${moment.id}',
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(AppTheme.cardRadius),
+                child: _Cover(path: moment.imagePaths.first),
+              ),
+            ),
+            Positioned(
+              left: 10,
+              bottom: 10,
+              child: Container(
+                constraints: const BoxConstraints(minWidth: 36),
+                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+                decoration: ShapeDecoration(
+                  color: tag,
+                  shape: const StadiumBorder(),
+                ),
+                child: Text(
+                  '${moment.date.day}',
+                  textAlign: TextAlign.center,
+                  style: AppTheme.bigNumber(
+                    colorful ? AppTheme.onFill : p.textPrimary,
                   ),
                 ),
-                const SizedBox(width: 12),
-                Text('动态圈', style: AppTheme.cardTitle(p.textPrimary)),
-                const SizedBox(width: 8),
-                Expanded(
+              ),
+            ),
+            if (count > 1)
+              Positioned(
+                right: 10,
+                bottom: 10,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 5,
+                  ),
+                  decoration: const ShapeDecoration(
+                    color: Colors.black45,
+                    shape: StadiumBorder(),
+                  ),
                   child: Text(
-                    hasNews ? '有新的好友申请或互动' : '看看朋友们的宠物时刻',
+                    '$count 张',
+                    style: AppTheme.captionSm(Colors.white),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _Cover extends StatelessWidget {
+  const _Cover({required this.path});
+
+  final String path;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    final missing = ColoredBox(
+      color: p.surfaceAlt,
+      child: Center(
+        child: Icon(PhosphorIconsRegular.image, color: p.textTertiary),
+      ),
+    );
+    if (!ImageStore.exists(path)) return missing;
+    return LayoutBuilder(
+      builder: (context, box) => Image.file(
+        File(path),
+        fit: BoxFit.cover,
+        width: double.infinity,
+        height: double.infinity,
+        // 按格子宽度解码，留一点余量给比格子更宽的横图。
+        cacheWidth:
+            (box.maxWidth * 1.3 * MediaQuery.devicePixelRatioOf(context))
+                .round()
+                .clamp(64, 1400),
+        errorBuilder: (_, __, ___) => missing,
+      ),
+    );
+  }
+}
+
+class _Caption extends StatelessWidget {
+  const _Caption({required this.moment});
+
+  final Moment moment;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    final notes = moment.notes?.trim() ?? '';
+    return InkWell(
+      onTap: () => context.push('/moment/${moment.id}/detail'),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(22, 10, 22, 16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(moment.title, style: AppTheme.cardTitle(p.textPrimary)),
+            if (notes.isNotEmpty)
+              Text(
+                notes,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: AppTheme.body(p.textSecondary),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// 没有照片的时刻：日期加文字。
+class _NoteRow extends StatelessWidget {
+  const _NoteRow({required this.moment});
+
+  final Moment moment;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    final notes = moment.notes?.trim() ?? '';
+    return InkWell(
+      onTap: () => context.push('/moment/${moment.id}/detail'),
+      child: Container(
+        margin: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        decoration: BoxDecoration(
+          color: p.surface,
+          borderRadius: BorderRadius.circular(22),
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.baseline,
+          textBaseline: TextBaseline.alphabetic,
+          children: [
+            ConstrainedBox(
+              constraints: const BoxConstraints(minWidth: 44),
+              child: Text(
+                '${moment.date.day}',
+                style: AppTheme.bigNumber(p.textPrimary),
+              ),
+            ),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(moment.title, style: AppTheme.cardTitle(p.textPrimary)),
+                  if (notes.isNotEmpty)
+                    Text(
+                      notes,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppTheme.subhead(p.textSecondary),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// 往年今天。
+class _FlashbackRow extends StatelessWidget {
+  const _FlashbackRow({required this.moment, required this.petName});
+
+  final Moment moment;
+  final String petName;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    final years = DateTime.now().year - moment.date.year;
+    return InkWell(
+      onTap: () => context.push('/moment/${moment.id}/detail'),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
+        child: Row(
+          children: [
+            SizedBox(
+              width: 56,
+              height: 56,
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(AppTheme.cardRadius),
+                child: _Cover(path: moment.imagePaths.first),
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '$years 年前的今天',
+                    style: AppTheme.cardTitle(p.textPrimary),
+                  ),
+                  Text(
+                    petName.isEmpty ? moment.title : '$petName，${moment.title}',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: AppTheme.footnote(
-                      hasNews ? p.danger : p.textSecondary,
+                    style: AppTheme.subhead(p.textSecondary),
+                  ),
+                ],
+              ),
+            ),
+            Icon(
+              PhosphorIconsBold.caretRight,
+              size: 15,
+              color: p.textSecondary,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// 朋友动态入口；有新申请或互动时前面多一个黄点。
+class _FriendsPill extends ConsumerWidget {
+  const _FriendsPill();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final p = context.palette;
+    final news = ref.watch(socialDotProvider).valueOrNull ?? false;
+    void open() => context.push('/social/feed');
+    return Semantics(
+      button: true,
+      label: news ? '朋友动态，有新消息' : '朋友动态',
+      onTap: open,
+      excludeSemantics: true,
+      child: Material(
+        color: p.surfaceAlt,
+        shape: const StadiumBorder(),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: open,
+          child: Container(
+            constraints: const BoxConstraints(minHeight: 44),
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            alignment: Alignment.center,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (news) ...[
+                  Container(
+                    width: 10,
+                    height: 10,
+                    decoration: BoxDecoration(
+                      color: p.due,
+                      shape: BoxShape.circle,
+                      border: Border.all(color: AppTheme.ink, width: 1.5),
                     ),
                   ),
-                ),
-                Icon(
-                  PhosphorIconsBold.caretRight,
-                  size: 14,
-                  color: p.textTertiary,
+                  const SizedBox(width: 7),
+                ],
+                Text(
+                  '朋友动态',
+                  style: AppTheme.body(
+                    p.textPrimary,
+                  ).copyWith(fontWeight: FontWeight.w600),
                 ),
               ],
             ),

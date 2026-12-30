@@ -45,6 +45,10 @@ void main() {
                 reason: '${c.label} ${b.name} $name');
           }
         }
+        for (final bg in [p.canvas, p.surface]) {
+          expect(_contrast(p.accentIcon, bg), greaterThanOrEqualTo(3),
+              reason: '${c.label} ${b.name} 图标');
+        }
         expect(_contrast(p.onDue, p.due), greaterThanOrEqualTo(4.5));
       }
     }

@@ -740,7 +740,7 @@ class _ImageCaptchaDialogState extends State<_ImageCaptchaDialog> {
               height: 64,
               decoration: BoxDecoration(
                 color: p.surfaceAlt,
-                borderRadius: BorderRadius.circular(12),
+                borderRadius: BorderRadius.circular(16),
                 border: Border.all(color: p.divider),
               ),
               alignment: Alignment.center,

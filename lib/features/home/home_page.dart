@@ -7,13 +7,13 @@ import 'package:phosphor_flutter/phosphor_flutter.dart';
 import '../../app/image_store.dart';
 import '../../app/providers.dart';
 import '../../app/theme.dart';
-import '../../core/constants/breeds.dart';
 import '../../domain/models/expense.dart';
 import '../../domain/models/health_record.dart';
 import '../../domain/models/meal_plan.dart';
 import '../../domain/models/medication.dart';
 import '../../domain/models/moment.dart';
 import '../../domain/models/pet.dart';
+import '../../domain/services/care_alerts.dart';
 import '../../domain/services/diet_calculator.dart';
 import '../../domain/services/health_calculator.dart';
 import '../../shared/widgets/collar_widgets.dart';
@@ -109,7 +109,9 @@ class _Today extends ConsumerWidget {
     final upcoming = dues.where((d) => d.daysLeft > 0).toList()
       ..sort((a, b) => a.daysLeft.compareTo(b.daysLeft));
     final flashback = findMemoryFlashbacks(moments).firstOrNull;
-    final alert = HealthCalculator.weightAlert(records);
+    final alerts =
+        ref.watch(careAlertsProvider(pet.id)).valueOrNull ??
+        const <CareAlert>[];
 
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: SystemUiOverlayStyle.dark,
@@ -134,11 +136,11 @@ class _Today extends ConsumerWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    if (alert != null)
+                    for (final alert in alerts)
                       Padding(
                         padding: const EdgeInsets.only(bottom: 10),
                         child: StatusBanner(
-                          message: alert,
+                          message: alert.message,
                           tone: StatusBannerTone.warning,
                         ),
                       ),
@@ -301,17 +303,8 @@ class _Today extends ConsumerWidget {
 }
 
 /// 每天建议饮水量：优先用饮食计划，其次按体重（没有体重按品种均值）估算。
-int dailyWaterGoal(Pet pet, MealPlan? plan, List<HealthRecord> records) {
-  final planned = plan?.waterMl;
-  if (planned != null) return planned.round();
-  final breed = findBreed(pet.breed, pet.species);
-  final weight =
-      HealthCalculator.latestWeight(records)?.value ??
-      (breed == null ? null : (breed.minKg + breed.maxKg) / 2);
-  return weight == null
-      ? 0
-      : DietCalculator.waterMl(weight, pet.species).round();
-}
+int dailyWaterGoal(Pet pet, MealPlan? plan, List<HealthRecord> records) =>
+    DietCalculator.waterGoal(pet, plan, records);
 
 class _Header extends StatelessWidget {
   const _Header({required this.pet, required this.date, required this.summary});

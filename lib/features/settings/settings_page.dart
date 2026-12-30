@@ -169,6 +169,54 @@ class SettingsPage extends ConsumerWidget {
               if (settings.reminderEnabled) ...[
                 SwitchListTile(
                   secondary: _SettingIconBadge(
+                    icon: PhosphorIconsDuotone.bowlFood,
+                    color: p.accentText,
+                    bgColor: p.accentSoft,
+                  ),
+                  title: Text('喂食提醒', style: AppTheme.cardTitle(p.textPrimary)),
+                  subtitle: Text(
+                    '按饮食计划的时间，通知上可直接记录',
+                    style: AppTheme.footnote(p.textSecondary),
+                  ),
+                  value: settings.mealReminderEnabled,
+                  onChanged: (v) => ref
+                      .read(appSettingsProvider.notifier)
+                      .update(settings.copy()..mealReminderEnabled = v),
+                ),
+                SwitchListTile(
+                  secondary: _SettingIconBadge(
+                    icon: PhosphorIconsDuotone.drop,
+                    color: p.info,
+                    bgColor: p.infoSoft,
+                  ),
+                  title: Text('喝水提醒', style: AppTheme.cardTitle(p.textPrimary)),
+                  subtitle: Text(
+                    '每天 10、15、20 点，喝够了就不提醒',
+                    style: AppTheme.footnote(p.textSecondary),
+                  ),
+                  value: settings.waterReminderEnabled,
+                  onChanged: (v) => ref
+                      .read(appSettingsProvider.notifier)
+                      .update(settings.copy()..waterReminderEnabled = v),
+                ),
+                SwitchListTile(
+                  secondary: _SettingIconBadge(
+                    icon: PhosphorIconsDuotone.warningCircle,
+                    color: p.danger,
+                    bgColor: p.dangerSoft,
+                  ),
+                  title: Text('异常预警', style: AppTheme.cardTitle(p.textPrimary)),
+                  subtitle: Text(
+                    '体重连续下降、食量变少时提醒',
+                    style: AppTheme.footnote(p.textSecondary),
+                  ),
+                  value: settings.careAlertEnabled,
+                  onChanged: (v) => ref
+                      .read(appSettingsProvider.notifier)
+                      .update(settings.copy()..careAlertEnabled = v),
+                ),
+                SwitchListTile(
+                  secondary: _SettingIconBadge(
                     icon: PhosphorIconsDuotone.sun,
                     color: p.goldText,
                     bgColor: p.goldSoft,

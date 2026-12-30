@@ -27,15 +27,21 @@ import '../domain/models/chat_session.dart';
 import '../data/repositories/cloud_space_repository.dart';
 import '../data/repositories/settings_repository.dart';
 import '../domain/models/cloud_space.dart';
+import '../domain/models/daily_care.dart';
 import '../domain/models/diet_profile.dart';
 import '../domain/models/expense.dart';
 import '../domain/models/health_record.dart';
+import '../domain/models/meal_plan.dart';
 import '../domain/models/medication.dart';
 import '../domain/models/moment.dart';
 import '../domain/models/pet.dart';
+import '../domain/services/care_alerts.dart';
+import '../domain/services/care_reminders.dart';
 import '../domain/services/health_calculator.dart';
 import '../shared/widgets/common.dart';
 import 'app_settings.dart';
+
+export '../domain/models/daily_care.dart';
 
 final dbProvider = Provider<AppDatabase>((ref) => AppDatabase());
 
@@ -240,57 +246,166 @@ Future<void> rescheduleAllReminders(ProviderReader read) async {
       );
     } catch (_) {} // 单只宠物失败不影响其他提醒
   }
-  await rescheduleMedicationReminders(read);
+  // 系统强行停止 APP 会清掉闹钟但留下记录，所以这里要全部重新登记。
+  await rescheduleCareReminders(read, rearm: true);
   await rescheduleDailyDigest(read);
 }
 
-Future<void> _medRescheduling = Future<void>.value();
+Future<void> _careRescheduling = Future<void>.value();
 
-/// 用药通知：活动计划未来 7 天 × 时段（08/14/20 点）。
-/// 排队执行：连续打卡时两次重排交错会留下重复通知。
-Future<void> rescheduleMedicationReminders(ProviderReader read) =>
-    _medRescheduling = _medRescheduling
+/// 喂食、喝水、用药提醒（未来 7 天）与异常预警。数据变化后调用。
+/// 排队执行：两次重排交错会留下重复通知。
+Future<void> rescheduleCareReminders(ProviderReader read,
+        {bool rearm = false}) =>
+    _careRescheduling = _careRescheduling
         .catchError((_) {})
-        .then((_) => _rescheduleMedication(read));
+        .then((_) => _rescheduleCare(read, rearm: rearm));
 
-Future<void> _rescheduleMedication(ProviderReader read) async {
-  await NotificationService.cancelByPayloadPrefix('med:');
+/// 用药计划或打卡变化后调用。
+Future<void> rescheduleMedicationReminders(ProviderReader read) =>
+    rescheduleCareReminders(read);
+
+Future<void> _rescheduleCare(ProviderReader read, {required bool rearm}) async {
   final settings =
       await AppSettingsController(read(settingsRepoProvider)).load();
-  if (!settings.reminderEnabled) return;
+  if (!settings.reminderEnabled) {
+    await NotificationService.applyCareReminders(const [], const {});
+    return;
+  }
   if (!await NotificationService.isPermissionGranted()) return;
-  const hours = {1: [8], 2: [8, 20], 3: [8, 14, 20]};
   final now = DateTime.now();
-  final pets = await read(petRepoProvider).getAll();
-  for (final pet in pets.where((p) => !p.isDeleted)) {
-    final repo = read(medicationRepoProvider);
-    final taken = await repo.todayLogs(pet.id);
-    for (final plan in await repo.getByPet(pet.id)) {
-      final slots = hours[plan.timesPerDay] ?? const [8];
-      for (var slot = 0; slot < slots.length; slot++) {
-        for (var d = 0; d < 7; d++) {
-          final when =
-              DateTime(now.year, now.month, now.day + d, slots[slot]);
-          // 按每一天判断是否在疗程内：明天才开始的计划也要排上。
-          if (when.isBefore(now) || !plan.covers(when)) continue;
-          if (d == 0 && (taken[plan.id]?.contains(slot) ?? false)) continue;
-          // id 由内容决定：重排后仍指向同一服，通知栏打卡不会误撤别的提醒。
-          final nid =
-              'med#${plan.id}#${when.toIso8601String()}'.hashCode;
-          await NotificationService.scheduleAt(
-            nid,
-            '该给${pet.name}服药了 💊',
-            '${plan.name}${plan.dose.isEmpty ? '' : ' ${plan.dose}'} · 今天第 ${slot + 1} 服',
-            when,
-            // 结构化 payload：action 点击直接打卡（planId:slot:notifyId）。
-            payload: 'med:${plan.id}:$slot:$nid',
-            showTakenAction: true,
-          );
-        }
-      }
+  final reminders = <CareReminder>[];
+  final doneIds = <int>{};
+  final alerts = <(Pet, CareAlert)>[];
+  for (final pet in await read(petRepoProvider).getAll()) {
+    if (pet.isDeleted) continue;
+    final data = await _loadCareData(read, pet);
+    final space = await read(cloudSpaceRepoProvider).getByPet(pet.id);
+    final canRecord = space?.canWrite ?? true;
+    final plan = planCareReminders(
+      pet: pet,
+      now: now,
+      // 只读家人不负责喂，也没法打卡。
+      meals: settings.mealReminderEnabled && canRecord,
+      water: settings.waterReminderEnabled && canRecord,
+      canRecord: canRecord,
+      mealPlans: data.mealPlans,
+      records: data.records,
+      careOf: data.careOf,
+      medications: data.medications,
+      takenToday: await read(medicationRepoProvider).todayLogs(pet.id),
+    );
+    reminders.addAll(plan.reminders);
+    doneIds.addAll(plan.doneIds);
+    if (settings.careAlertEnabled) {
+      alerts.addAll([for (final a in data.alerts(now)) (pet, a)]);
     }
   }
+  // 安卓每个 APP 最多约 500 个闹钟，优先保证最近的。
+  reminders.sort((a, b) => a.when.compareTo(b.when));
+  await NotificationService.applyCareReminders(
+    reminders.take(400).toList(),
+    doneIds,
+    rearm: rearm,
+  );
+  await _notifyCareAlerts(read, alerts, now);
 }
+
+/// 发出新的异常预警。同一件事只提醒一次；夜里发现的等到早上 9 点。
+Future<void> _notifyCareAlerts(
+    ProviderReader read, List<(Pet, CareAlert)> alerts, DateTime now) async {
+  const storageKey = 'careAlertsSent';
+  final repo = read(settingsRepoProvider);
+  final before = await repo.getJson(storageKey) ?? const <String, dynamic>{};
+  final sent = {...before};
+  final active = {
+    for (final (pet, a) in alerts)
+      if (a.notify) a.key: (pet, a),
+  };
+  bool recent(String key) {
+    final at = DateTime.tryParse('${sent[key]}');
+    return at != null && now.difference(at) < const Duration(days: 7);
+  }
+
+  for (final key in before.keys) {
+    if (active.containsKey(key)) continue;
+    // 数据已恢复或改正：撤掉还没看的那条。
+    await NotificationService.cancelById(careNotifyId(key));
+    if (!recent(key)) sent.remove(key);
+  }
+  for (final MapEntry(:key, value: (pet, a)) in active.entries) {
+    // 食量一直偏低时每周再提醒一次；体重预警跟着称重记录走，不重复。
+    if (sent.containsKey(key) &&
+        (a.kind != CareAlertKind.appetite || recent(key))) {
+      continue;
+    }
+    await NotificationService.showCareAlert(
+      careNotifyId(key),
+      '${pet.name}：${a.title}',
+      a.message,
+      payload: a.route,
+      at: careAlertTime(now),
+    );
+    sent[key] = now.toIso8601String();
+  }
+  if (sent.length != before.length ||
+      sent.entries.any((e) => before[e.key] != e.value)) {
+    await repo.setJson(storageKey, sent);
+  }
+}
+
+typedef _CareData = ({
+  List<HealthRecord> records,
+  List<MealPlan> mealPlans,
+  List<MedicationPlan> medications,
+  DailyCareDay? Function(DateTime day) careOf,
+  List<CareAlert> Function(DateTime now) alerts,
+});
+
+/// 直接读库而不是读界面状态：后台处理通知按钮时没有界面。
+Future<_CareData> _loadCareData(ProviderReader read, Pet pet) async {
+  final records = await read(healthRepoProvider).getByPet(pet.id);
+  final mealPlans =
+      await read(dietRepoProvider).watchPlansByPet(pet.id).first;
+  final medRepo = read(medicationRepoProvider);
+  final medications = await medRepo.getByPet(pet.id);
+  final now = DateTime.now();
+  final takenYesterday = await medRepo.logsOn(
+      pet.id, DateTime(now.year, now.month, now.day - 1));
+  final care = DailyCareNotifier._parse(
+      await read(settingsRepoProvider).getJson(DailyCareNotifier.storageKey) ??
+          const {});
+  DailyCareDay? careOf(DateTime day) =>
+      care[DailyCareNotifier.entryKey(pet.id, day)];
+  return (
+    records: records,
+    mealPlans: mealPlans,
+    medications: medications,
+    careOf: careOf,
+    alerts: (DateTime now) => buildCareAlerts(
+          pet: pet,
+          now: now,
+          records: records,
+          mealPlans: mealPlans,
+          careOf: careOf,
+          medications: medications,
+          takenYesterday: takenYesterday,
+        ),
+  );
+}
+
+/// 某宠物当前的异常预警（首页横幅用），数据变化时自动更新。
+final careAlertsProvider =
+    FutureProvider.family<List<CareAlert>, String>((ref, petId) async {
+  ref.watch(healthRecordsProvider(petId));
+  ref.watch(medicationPlansProvider(petId));
+  ref.watch(dailyCareProvider);
+  final enabled =
+      ref.watch(appSettingsProvider.select((s) => s.careAlertEnabled));
+  final pet = await ref.read(petRepoProvider).getById(petId);
+  if (pet == null || !enabled) return const [];
+  return (await _loadCareData(ref.read, pet)).alerts(DateTime.now());
+});
 
 /// 家庭同步状态（首页小点用）。
 enum FamilySyncStatus { none, synced, dirty }
@@ -606,80 +721,6 @@ final lastBackupAtProvider = FutureProvider<DateTime?>((ref) async {
 
 // ---------- 每日照护打卡（喂食 / 饮水）与月度消费预算 ----------
 
-class DailyCareDay {
-  const DailyCareDay({
-    this.checkedMeals = const <int>{},
-    this.waterMl = 0,
-    this.mealNotes = const <int, String>{},
-    this.updatedBy = '',
-    this.updatedAt,
-  });
-
-  final Set<int> checkedMeals;
-  final int waterMl;
-
-  /// 每餐打卡留痕（如 `{0: '小王 08:15'}` 或 `{0: '08:15'}`）。
-  final Map<int, String> mealNotes;
-
-  /// 最近一次更新该日照护记录的家庭成员昵称。
-  final String updatedBy;
-
-  /// 最后修改时间（供家庭同步 LWW 合并与变更水位线判定）。
-  final DateTime? updatedAt;
-
-  String? mealNoteOf(int mealIndex) => mealNotes[mealIndex];
-
-  DailyCareDay copyWith({
-    Set<int>? checkedMeals,
-    int? waterMl,
-    Map<int, String>? mealNotes,
-    String? updatedBy,
-    DateTime? updatedAt,
-  }) =>
-      DailyCareDay(
-        checkedMeals: checkedMeals ?? this.checkedMeals,
-        waterMl: waterMl ?? this.waterMl,
-        mealNotes: mealNotes ?? this.mealNotes,
-        updatedBy: updatedBy ?? this.updatedBy,
-        updatedAt: updatedAt ?? this.updatedAt,
-      );
-
-  Map<String, dynamic> toJson() => {
-        'meals': checkedMeals.toList()..sort(),
-        'waterMl': waterMl,
-        if (mealNotes.isNotEmpty)
-          'mealNotes': {
-            for (final e in mealNotes.entries) '${e.key}': e.value,
-          },
-        if (updatedBy.isNotEmpty) 'updatedBy': updatedBy,
-        if (updatedAt != null) 'updatedAt': updatedAt!.toIso8601String(),
-      };
-
-  factory DailyCareDay.fromJson(Map<String, dynamic> json) {
-    final rawNotes = json['mealNotes'];
-    final parsedNotes = <int, String>{};
-    if (rawNotes is Map) {
-      for (final e in rawNotes.entries) {
-        final k = int.tryParse('${e.key}');
-        final v = '${e.value}'.trim();
-        if (k != null && v.isNotEmpty) parsedNotes[k] = v;
-      }
-    }
-    return DailyCareDay(
-      checkedMeals: {
-        for (final v in (json['meals'] as List<dynamic>? ?? const []))
-          if (v is num) v.toInt(),
-      },
-      waterMl: (json['waterMl'] as num?)?.toInt() ?? 0,
-      mealNotes: parsedNotes,
-      updatedBy: (json['updatedBy'] as String?)?.trim() ?? '',
-      updatedAt: json['updatedAt'] is String
-          ? DateTime.tryParse(json['updatedAt'] as String)
-          : null,
-    );
-  }
-}
-
 final dailyCareProvider =
     StateNotifierProvider<DailyCareNotifier, Map<String, DailyCareDay>>(
   (ref) => DailyCareNotifier(
@@ -716,18 +757,15 @@ class DailyCareNotifier extends StateNotifier<Map<String, DailyCareDay>> {
 
   void _applyRawJson(Map<String, dynamic>? json) {
     if (json == null || !mounted) return;
-    final map = <String, DailyCareDay>{};
-    for (final e in json.entries) {
-      if (e.value is Map<String, dynamic>) {
-        map[e.key] = DailyCareDay.fromJson(e.value as Map<String, dynamic>);
-      } else if (e.value is Map) {
-        map[e.key] = DailyCareDay.fromJson(
-          Map<String, dynamic>.from(e.value as Map),
-        );
-      }
-    }
-    state = map;
+    state = _parse(json);
   }
+
+  static Map<String, DailyCareDay> _parse(Map<String, dynamic> json) => {
+        for (final e in json.entries)
+          if (e.value is Map)
+            e.key: DailyCareDay.fromJson(
+                Map<String, dynamic>.from(e.value as Map)),
+      };
 
   Future<void> _load() async {
     final json = await _repo.getJson(storageKey);
@@ -752,70 +790,84 @@ class DailyCareNotifier extends StateNotifier<Map<String, DailyCareDay>> {
   static String _hhmm(DateTime t) =>
       '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
 
-  Future<void> toggleMeal(String petId, int mealIndex, [DateTime? date]) async {
-    final now = DateTime.now();
-    final actor = await _resolveActor(petId);
-    final k = entryKey(petId, date);
-    final cur = state[k] ?? const DailyCareDay();
-    final nextMeals = {...cur.checkedMeals};
-    final nextNotes = {...cur.mealNotes};
-    if (nextMeals.add(mealIndex)) {
-      final timeStr = _hhmm(now);
-      nextNotes[mealIndex] = actor.isEmpty ? timeStr : '$actor $timeStr';
-    } else {
-      nextMeals.remove(mealIndex);
-      nextNotes.remove(mealIndex);
-    }
-    await _saveEntry(
-      k,
-      cur.copyWith(
-        checkedMeals: nextMeals,
-        mealNotes: nextNotes,
-        updatedBy: actor,
-        updatedAt: now,
-      ),
+  Future<void> toggleMeal(String petId, int mealIndex, [DateTime? date]) =>
+      _mutate(petId, date, (cur, actor, now) {
+        if (!cur.checkedMeals.contains(mealIndex)) {
+          return _withMeal(cur, mealIndex, actor, now);
+        }
+        return cur.copyWith(
+          checkedMeals: {...cur.checkedMeals}..remove(mealIndex),
+          mealNotes: {...cur.mealNotes}..remove(mealIndex),
+          leftovers: {...cur.leftovers}..remove(mealIndex),
+        );
+      });
+
+  /// 记为已喂（重复调用不会撤销，通知按钮用）。[leftover] = 没吃完。
+  Future<void> checkMeal(String petId, int mealIndex,
+          {DateTime? date, bool leftover = false}) =>
+      _mutate(petId, date, (cur, actor, now) {
+        if (cur.checkedMeals.contains(mealIndex) && !leftover) return cur;
+        return _withMeal(cur, mealIndex, actor, now, leftover: leftover);
+      });
+
+  static DailyCareDay _withMeal(
+      DailyCareDay cur, int mealIndex, String actor, DateTime now,
+      {bool leftover = false}) {
+    final note = [
+      if (actor.isNotEmpty) actor,
+      _hhmm(now),
+      if (leftover) '没吃完',
+    ].join(' ');
+    return cur.copyWith(
+      checkedMeals: {...cur.checkedMeals, mealIndex},
+      mealNotes: {...cur.mealNotes, mealIndex: note},
+      leftovers: leftover ? {...cur.leftovers, mealIndex} : cur.leftovers,
     );
   }
 
-  Future<void> addWater(String petId, int deltaMl, [DateTime? date]) async {
-    final now = DateTime.now();
-    final actor = await _resolveActor(petId);
-    final k = entryKey(petId, date);
-    final cur = state[k] ?? const DailyCareDay();
-    final nextWater = (cur.waterMl + deltaMl).clamp(0, 10000);
-    await _saveEntry(
-      k,
-      cur.copyWith(
-        waterMl: nextWater,
-        updatedBy: actor,
-        updatedAt: now,
-      ),
-    );
+  Future<void> addWater(String petId, int deltaMl, [DateTime? date]) =>
+      _mutate(
+          petId,
+          date,
+          (cur, _, _) => cur.copyWith(
+              waterMl: (cur.waterMl + deltaMl).clamp(0, 10000)));
+
+  Future<void> resetWater(String petId, [DateTime? date]) =>
+      _mutate(petId, date, (cur, _, _) => cur.copyWith(waterMl: 0));
+
+  Future<void> _tail = Future<void>.value();
+
+  /// 逐个执行，且每次都以库内最新内容为底：通知按钮可能在后台写过库，
+  /// 拿内存里的旧状态整份写回会把那次记录抹掉。
+  Future<void> _mutate(
+    String petId,
+    DateTime? date,
+    DailyCareDay Function(DailyCareDay cur, String actor, DateTime now) change,
+  ) {
+    final run = _tail.then((_) async {
+      final now = DateTime.now();
+      final actor = await _resolveActor(petId);
+      final all = _parse(await _repo.getJson(storageKey) ?? const {});
+      final key = entryKey(petId, date);
+      final cur = all[key] ?? const DailyCareDay();
+      final next = change(cur, actor, now);
+      if (identical(next, cur)) return;
+      await _saveEntry(
+          all, key, next.copyWith(updatedBy: actor, updatedAt: now));
+    });
+    _tail = run.catchError((_) {});
+    return run;
   }
 
-  Future<void> resetWater(String petId, [DateTime? date]) async {
-    final now = DateTime.now();
-    final actor = await _resolveActor(petId);
-    final k = entryKey(petId, date);
-    final cur = state[k] ?? const DailyCareDay();
-    await _saveEntry(
-      k,
-      cur.copyWith(
-        waterMl: 0,
-        updatedBy: actor,
-        updatedAt: now,
-      ),
-    );
-  }
-
-  Future<void> _saveEntry(String key, DailyCareDay day) async {
+  Future<void> _saveEntry(
+      Map<String, DailyCareDay> all, String key, DailyCareDay day) async {
     final cutoff = dateKey(DateTime.now().subtract(const Duration(days: 30)));
     final next = <String, DailyCareDay>{
-      for (final e in state.entries)
+      for (final e in all.entries)
         if (_extractDate(e.key).compareTo(cutoff) >= 0) e.key: e.value,
       key: day,
     };
-    state = next;
+    if (mounted) state = next;
     await _repo.setJson(storageKey, {
       for (final e in next.entries) e.key: e.value.toJson(),
     });

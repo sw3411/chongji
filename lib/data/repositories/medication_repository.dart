@@ -59,9 +59,12 @@ class MedicationRepository {
   }
 
   /// 某宠物全部计划的今日打卡（planId → 已服 slot 集合）。
-  Future<Map<String, Set<int>>> todayLogs(String petId) async {
-    final now = DateTime.now();
-    final day = DateTime(now.year, now.month, now.day);
+  Future<Map<String, Set<int>>> todayLogs(String petId) =>
+      logsOn(petId, DateTime.now());
+
+  /// 某宠物全部计划在某天的打卡（planId → 已服 slot 集合）。
+  Future<Map<String, Set<int>>> logsOn(String petId, DateTime date) async {
+    final day = DateTime(date.year, date.month, date.day);
     final plans = await getByPet(petId);
     final ids = plans.map((p) => p.id).toList();
     if (ids.isEmpty) return {};
@@ -77,9 +80,11 @@ class MedicationRepository {
   }
 
   /// 打卡某计划的下一个未服时段（slot 由调用方指定亦可）。
-  Future<void> take(String planId, int slot) async {
+  /// [date] 缺省为今天；隔天才点昨晚的通知时要记到昨天。
+  Future<void> take(String planId, int slot, {DateTime? date}) async {
     final now = DateTime.now();
-    final day = DateTime(now.year, now.month, now.day);
+    final d = date ?? now;
+    final day = DateTime(d.year, d.month, d.day);
     await _db.into(_db.medicationLogs).insertOnConflictUpdate(
           MedicationLogsCompanion(
             id: Value('$planId#${day.toIso8601String()}#$slot'),

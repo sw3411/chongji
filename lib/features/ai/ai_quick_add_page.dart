@@ -493,7 +493,7 @@ class _AiQuickAddPageState extends ConsumerState<AiQuickAddPage> {
                     height: 18,
                     child: CircularProgressIndicator(
                       strokeWidth: 2,
-                      valueColor: AlwaysStoppedAnimation(Colors.white),
+                      valueColor: AlwaysStoppedAnimation(AppTheme.onFill),
                     ),
                   )
                 : const Icon(PhosphorIconsDuotone.sparkle),

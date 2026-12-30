@@ -422,7 +422,7 @@ class SelectChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = context.palette;
-    final fg = selected ? Colors.white : p.textPrimary;
+    final fg = selected ? AppTheme.onFill : p.textPrimary;
     return PressScale(
       child: Semantics(
         selected: selected,
@@ -1378,7 +1378,7 @@ class AppSegmentedControl<T> extends StatelessWidget {
                     Icon(
                       item.icon,
                       size: compact ? 13 : 15,
-                      color: selected ? Colors.white : p.textSecondary,
+                      color: selected ? AppTheme.onFill : p.textSecondary,
                     ),
                     const SizedBox(width: 4),
                   ],
@@ -1390,7 +1390,7 @@ class AppSegmentedControl<T> extends StatelessWidget {
                       style: TextStyle(
                         fontSize: compact ? 11.5 : 12.5,
                         fontWeight: FontWeight.w600,
-                        color: selected ? Colors.white : p.textSecondary,
+                        color: selected ? AppTheme.onFill : p.textSecondary,
                       ),
                     ),
                   ),
@@ -2135,7 +2135,7 @@ class LoadingButton extends StatelessWidget {
               height: 16,
               child: CircularProgressIndicator(
                 strokeWidth: 2,
-                valueColor: AlwaysStoppedAnimation(Colors.white),
+                valueColor: AlwaysStoppedAnimation(AppTheme.onFill),
               ),
             ),
             const SizedBox(width: 8),

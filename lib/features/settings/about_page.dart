@@ -30,7 +30,7 @@ class AboutPage extends StatelessWidget {
                 ),
                 child: const Icon(
                   PhosphorIconsDuotone.pawPrint,
-                  color: Colors.white,
+                  color: AppTheme.onFill,
                   size: 42,
                 ),
               ),

@@ -30,7 +30,7 @@ class SyncButton extends ConsumerWidget {
   }
 }
 
-/// 深色横幅上用的浅色版本（首页）。
+/// 照片横幅上用的浅色版本（首页）。
 class SyncButtonLight extends ConsumerWidget {
   const SyncButtonLight({super.key, this.shadows = true});
 

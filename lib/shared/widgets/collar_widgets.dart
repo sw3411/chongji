@@ -30,7 +30,7 @@ class PetTag extends ConsumerWidget {
     final initial = Container(
       width: size,
       height: size,
-      color: collar.base,
+      color: collar.fill,
       alignment: Alignment.center,
       child: Text(
         name.isEmpty ? '?' : name.characters.first,
@@ -39,7 +39,7 @@ class PetTag extends ConsumerWidget {
           fontSize: size * 0.44,
           height: 1.1,
           fontWeight: FontWeight.w800,
-          color: Colors.white,
+          color: AppTheme.onFill,
         ),
       ),
     );
@@ -88,7 +88,7 @@ class PetSwitchPill extends ConsumerWidget {
       label: single == null ? '换宠物' : '换到 ${single.name}',
       excludeSemantics: true,
       child: Material(
-        color: Colors.white.withValues(alpha: 0.18),
+        color: Colors.white.withValues(alpha: 0.5),
         shape: const StadiumBorder(),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
@@ -126,7 +126,7 @@ class PetSwitchPill extends ConsumerWidget {
                       fontSize: 14,
                       height: 1.2,
                       fontWeight: FontWeight.w700,
-                      color: Colors.white,
+                      color: AppTheme.onFill,
                     ),
                   ),
                 ),

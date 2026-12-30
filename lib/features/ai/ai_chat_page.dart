@@ -480,11 +480,11 @@ class _AiChatPageState extends ConsumerState<AiChatPage> {
                           PressScale(
                             child: CircleAvatar(
                               radius: 20,
-                              backgroundColor: _busy ? p.surfaceAlt : p.accent,
+                              backgroundColor: _busy ? p.surfaceAlt : p.buttonBg,
                               child: IconButton(
                                 icon: Icon(
                                   PhosphorIconsFill.paperPlaneRight,
-                                  color: _busy ? p.textTertiary : Colors.white,
+                                  color: _busy ? p.textTertiary : AppTheme.onFill,
                                   size: 18,
                                 ),
                                 onPressed: _busy ? null : _send,

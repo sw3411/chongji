@@ -150,7 +150,7 @@ class _RecordButton extends StatelessWidget {
           child: const SizedBox(
             width: 72,
             height: 52,
-            child: Icon(PhosphorIconsBold.plus, size: 26, color: Colors.white),
+            child: Icon(PhosphorIconsBold.plus, size: 26, color: AppTheme.onFill),
           ),
         ),
       ),

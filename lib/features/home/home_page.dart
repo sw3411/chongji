@@ -361,7 +361,7 @@ class _HeroSectionState extends ConsumerState<_HeroSection> {
         pet.avatarPath != null && ImageStore.exists(pet.avatarPath!);
     final hasPhotoContent = widget.images.isNotEmpty || hasAvatar;
     final fallback = LinearGradient(
-      colors: [context.palette.buttonBg, context.palette.buttonBg],
+      colors: [context.palette.collar.base, context.palette.collar.base],
       begin: Alignment.topLeft,
       end: Alignment.bottomRight,
     );

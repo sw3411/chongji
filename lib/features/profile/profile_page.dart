@@ -81,7 +81,7 @@ class ProfilePage extends ConsumerWidget {
     );
 
     return AnnotatedRegion<SystemUiOverlayStyle>(
-      value: SystemUiOverlayStyle.light,
+      value: SystemUiOverlayStyle.dark,
       child: Scaffold(
         backgroundColor: p.canvas,
         body: ListView(
@@ -257,7 +257,7 @@ class _MonthSpend extends StatelessWidget {
       if (sorted.length > 3)
         ('其他', sorted.skip(2).fold<int>(0, (s, e) => s + e.value)),
     ];
-    final colors = [p.accent, p.due, p.textPrimary];
+    final colors = [p.buttonBg, p.due, p.textPrimary];
 
     return InkWell(
       onTap: () => context.push('/expenses'),

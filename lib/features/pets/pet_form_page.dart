@@ -291,7 +291,7 @@ class _PetFormPageState extends ConsumerState<PetFormPage> {
                           child: const Icon(
                             PhosphorIconsDuotone.pencilSimple,
                             size: 16,
-                            color: Colors.white,
+                            color: AppTheme.onFill,
                           ),
                         ),
                       ),
@@ -519,12 +519,12 @@ class _CollarPicker extends StatelessWidget {
                 ),
                 child: DecoratedBox(
                   decoration:
-                      BoxDecoration(shape: BoxShape.circle, color: c.base),
+                      BoxDecoration(shape: BoxShape.circle, color: c.fill),
                   child: c == value
                       ? const Icon(
                           PhosphorIconsBold.check,
                           size: 20,
-                          color: Colors.white,
+                          color: AppTheme.onFill,
                         )
                       : null,
                 ),

@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'collar.dart';
 
-/// 主题：白底、细线、一种项圈色。
+/// 主题：暖白底、细线、一种项圈色。
 ///
 /// 界面只有一种强调色，来自当前宠物的项圈（见 [CollarColor]）；
 /// 黄色 [ChongjiPalette.due] 只表示「该做了」，红色只用于删除与出错。
@@ -66,8 +66,8 @@ class ChongjiPalette {
   /// 项圈色淡底（选中行、当天日期）。
   final Color accentSoft;
 
-  /// 实底按钮与页头色带（永远配白字）。
-  Color get buttonBg => collar.base;
+  /// 实底按钮与页头色带，上面的字用 [AppTheme.onFill]。
+  Color get buttonBg => collar.fill;
   final Color divider;
 
   /// 「该做了」的黄与压在上面的字。
@@ -98,8 +98,8 @@ class ChongjiPalette {
   final Color catOlive;
   final Color catSlate;
 
-  static final light = ChongjiPalette._light(CollarColor.cobalt);
-  static final dark = ChongjiPalette._dark(CollarColor.cobalt);
+  static final light = ChongjiPalette._light(CollarColor.tangerine);
+  static final dark = ChongjiPalette._dark(CollarColor.tangerine);
 
   static ChongjiPalette _light(CollarColor c) => ChongjiPalette._(
         collar: c,
@@ -121,7 +121,7 @@ class ChongjiPalette {
         warning: const Color(0xFF7A5800),
         warningSoft: const Color(0x47FFD23F),
         danger: AppTheme.warnRed,
-        dangerSoft: const Color(0x14C2291F),
+        dangerSoft: const Color(0x14B3202E),
         info: const Color(0xFF2F6699),
         infoSoft: const Color(0x142F6699),
         catTerracotta: const Color(0xFFC4521B),
@@ -186,7 +186,7 @@ extension AppPalette on BuildContext {
   ChongjiPalette get palette {
     final theme = Theme.of(this);
     return theme.extension<_PaletteExtension>()?.palette ??
-        ChongjiPalette.of(CollarColor.cobalt, theme.brightness);
+        ChongjiPalette.of(CollarColor.tangerine, theme.brightness);
   }
 }
 
@@ -204,23 +204,26 @@ class AppTheme {
   /// 数字字体：时间、天数、重量、金额。窄而清楚，像项圈牌上的刻字。
   static const String numberFont = 'BarlowSemiCondensed';
 
-  static const Color ink = Color(0xFF17191C);
-  static const Color inkSecondary = Color(0xFF5F6468);
-  static const Color inkTertiary = Color(0xFF676C71);
+  static const Color ink = Color(0xFF2E2018);
 
-  static const Color lightBg = Color(0xFFFFFFFF);
-  static const Color lightSurfaceAlt = Color(0xFFF3F4F1);
-  static const Color lightDivider = Color(0xFFDADCD8);
+  /// 压在项圈色块上的字和图标。
+  static const Color onFill = ink;
+  static const Color inkSecondary = Color(0xFF6B5748);
+  static const Color inkTertiary = Color(0xFF725F50);
 
-  static const Color darkBg = Color(0xFF16181B);
-  static const Color darkSurface = Color(0xFF1F2226);
-  static const Color darkSurfaceAlt = Color(0xFF2A2E32);
-  static const Color darkDivider = Color(0xFF363B40);
-  static const Color dInk = Color(0xFFF4F5F3);
-  static const Color dInkSecondary = Color(0xFFA6ABAF);
-  static const Color dInkTertiary = Color(0xFF9CA2A7);
+  static const Color lightBg = Color(0xFFFFFBF6);
+  static const Color lightSurfaceAlt = Color(0xFFFBF2E8);
+  static const Color lightDivider = Color(0xFFE9DCCE);
 
-  static const Color warnRed = Color(0xFFC2291F);
+  static const Color darkBg = Color(0xFF1D1713);
+  static const Color darkSurface = Color(0xFF28211B);
+  static const Color darkSurfaceAlt = Color(0xFF362C25);
+  static const Color darkDivider = Color(0xFF463A31);
+  static const Color dInk = Color(0xFFFBF3EA);
+  static const Color dInkSecondary = Color(0xFFBDAEA0);
+  static const Color dInkTertiary = Color(0xFFB3A494);
+
+  static const Color warnRed = Color(0xFFB3202E);
   static const Color okGreen = Color(0xFF1B7A4F);
 
   /// 圆角：照片与分组 12，控件槽 8，按钮与筛选为胶囊。
@@ -234,10 +237,10 @@ class AppTheme {
   static Color fieldFill(bool dark) => dark ? darkSurfaceAlt : lightSurfaceAlt;
   static Color hairline(bool dark) => dark ? darkDivider : lightDivider;
 
-  static ThemeData light([CollarColor collar = CollarColor.cobalt]) =>
+  static ThemeData light([CollarColor collar = CollarColor.tangerine]) =>
       _build(ChongjiPalette._light(collar), Brightness.light);
 
-  static ThemeData dark([CollarColor collar = CollarColor.cobalt]) =>
+  static ThemeData dark([CollarColor collar = CollarColor.tangerine]) =>
       _build(ChongjiPalette._dark(collar), Brightness.dark);
 
   static ThemeData _build(ChongjiPalette p, Brightness brightness) {
@@ -311,7 +314,7 @@ class AppTheme {
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
           backgroundColor: p.buttonBg,
-          foregroundColor: Colors.white,
+          foregroundColor: AppTheme.onFill,
           disabledBackgroundColor: p.surfaceAlt,
           disabledForegroundColor: p.textTertiary,
           elevation: 0,
@@ -357,7 +360,7 @@ class AppTheme {
       ),
       floatingActionButtonTheme: FloatingActionButtonThemeData(
         backgroundColor: p.buttonBg,
-        foregroundColor: Colors.white,
+        foregroundColor: AppTheme.onFill,
         elevation: 0,
         focusElevation: 0,
         hoverElevation: 0,
@@ -387,7 +390,7 @@ class AppTheme {
           if (states.contains(WidgetState.selected)) return p.buttonBg;
           return Colors.transparent;
         }),
-        checkColor: const WidgetStatePropertyAll(Colors.white),
+        checkColor: const WidgetStatePropertyAll(AppTheme.onFill),
         side: BorderSide(color: p.textTertiary, width: 1.5),
       ),
       radioTheme: RadioThemeData(
@@ -451,7 +454,7 @@ class AppTheme {
           return null;
         }),
         dayForegroundColor: WidgetStateProperty.resolveWith((states) {
-          if (states.contains(WidgetState.selected)) return Colors.white;
+          if (states.contains(WidgetState.selected)) return AppTheme.onFill;
           return null;
         }),
       ),

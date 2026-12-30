@@ -453,11 +453,11 @@ void main() {
     Color button() =>
         tester.element(find.byType(AppShell)).palette.buttonBg;
     expect(find.textContaining('橘猫，'), findsOneWidget);
-    expect(button(), CollarColor.cobalt.base);
+    expect(button(), CollarColor.values[0].fill);
     await tester.tap(find.bySemanticsLabel('换到 豆豆'));
     await _settle(tester);
     expect(find.textContaining('柯基，'), findsOneWidget);
-    expect(button(), CollarColor.pine.base);
+    expect(button(), CollarColor.values[1].fill);
     await _dispose(tester, c);
   });
 
@@ -465,12 +465,12 @@ void main() {
     final c = await _pumpApp(tester, dark: false, size: const Size(393, 1600));
     c.read(routerProvider).push('/pet/p1/edit');
     await _settle(tester);
-    await tester.tap(find.bySemanticsLabel('莓红'));
+    await tester.tap(find.bySemanticsLabel('葡萄'));
     await _settle(tester);
-    expect(c.read(currentCollarProvider), CollarColor.cobalt);
+    expect(c.read(currentCollarProvider), CollarColor.values[0]);
     await tester.tap(find.text('保存修改'));
     await _settle(tester);
-    expect(c.read(currentCollarProvider), CollarColor.berry);
+    expect(c.read(currentCollarProvider), CollarColor.plum);
     await _dispose(tester, c);
   });
 }

@@ -33,7 +33,7 @@ class OnboardingHost extends ConsumerWidget {
                   ),
                   child: const Icon(
                     PhosphorIconsDuotone.pawPrint,
-                    color: Colors.white,
+                    color: AppTheme.onFill,
                     size: 46,
                   ),
                 ),

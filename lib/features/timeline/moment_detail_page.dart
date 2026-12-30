@@ -285,7 +285,7 @@ class _DetailPageState extends State<_DetailPage> {
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
                     Icon(
-                      PhosphorIconsDuotone.caretUp,
+                      PhosphorIconsBold.caretUp,
                       size: 14,
                       color: p.textTertiary,
                     ),
@@ -296,7 +296,7 @@ class _DetailPageState extends State<_DetailPage> {
                     ),
                     const SizedBox(width: 4),
                     Icon(
-                      PhosphorIconsDuotone.caretDown,
+                      PhosphorIconsBold.caretDown,
                       size: 14,
                       color: p.textTertiary,
                     ),

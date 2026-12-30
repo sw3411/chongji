@@ -132,14 +132,16 @@ class _DietPreferencesPageState extends ConsumerState<DietPreferencesPage> {
 
     return FormExitGuard(
       dirty: () => _textSnap() != _snapText || _stateSnap() != _snapState,
-      child: Scaffold(
-        appBar: AppBar(title: Text('${pet?.name ?? ""}的饮食偏好')),
+      child: PageScaffold(
+        title: '饮食偏好',
+        subtitle: pet?.name,
+        showBack: true,
         bottomNavigationBar: FormSaveBar(
           loading: _saving,
           onPressed: _saving ? null : _save,
         ),
         body: ListView(
-          padding: const EdgeInsets.all(16),
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 20),
           children: [
             FormSection(
               label: '主食习惯',

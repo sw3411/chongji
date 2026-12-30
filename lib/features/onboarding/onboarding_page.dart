@@ -138,7 +138,7 @@ class OnboardingHost extends ConsumerWidget {
                         .setBool('onboarded', true);
                     if (context.mounted) context.go('/settings/cloud');
                   },
-                  child: const Text('家人已创建？输码加入 →'),
+                  child: const Text('家人已创建？输码加入'),
                 ),
                 const SizedBox(height: 16),
               ],

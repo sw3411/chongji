@@ -46,28 +46,10 @@ class _MedicationSectionState extends ConsumerState<MedicationSection> {
           iconColor: p.goldText,
           badge: ongoing.isEmpty ? null : '${ongoing.length}',
           padding: const EdgeInsets.fromLTRB(4, 4, 4, 10),
-          trailing: InkWell(
+          trailing: SectionLink(
+            '新增',
+            icon: PhosphorIconsDuotone.plusCircle,
             onTap: () => _openForm(context, pet, null),
-            borderRadius: BorderRadius.circular(14),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(
-                    PhosphorIconsDuotone.plusCircle,
-                    size: 16,
-                    color: p.accentText,
-                  ),
-                  const SizedBox(width: 4),
-                  Text(
-                    '新增',
-                    style: AppTheme.footnote(p.accentText)
-                        .copyWith(fontWeight: FontWeight.w600),
-                  ),
-                ],
-              ),
-            ),
           ),
         ),
         if (ongoing.isEmpty)
@@ -118,8 +100,8 @@ class _MedicationSectionState extends ConsumerState<MedicationSection> {
                 children: [
                   Icon(
                     _showFinished
-                        ? PhosphorIconsDuotone.caretUp
-                        : PhosphorIconsDuotone.caretDown,
+                        ? PhosphorIconsBold.caretUp
+                        : PhosphorIconsBold.caretDown,
                     size: 14,
                     color: p.textTertiary,
                   ),
@@ -164,7 +146,7 @@ class _MedicationSectionState extends ConsumerState<MedicationSection> {
                       style: AppTheme.captionSm(p.textTertiary),
                     ),
                     trailing: Icon(
-                      PhosphorIconsDuotone.caretRight,
+                      PhosphorIconsBold.caretRight,
                       size: 15,
                       color: p.textTertiary,
                     ),
@@ -251,8 +233,8 @@ class _PlanRow extends ConsumerWidget {
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      '每日 $all 次（${plan.slotTimesLabel}）· 第 $dayIdx/$totalDays 天',
-                      maxLines: 1,
+                      '第 $dayIdx/$totalDays 天 · ${plan.slotTimesLabel}',
+                      maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: AppTheme.captionSm(p.textSecondary).copyWith(
                         fontFeatures: const [FontFeature.tabularFigures()],
@@ -262,50 +244,25 @@ class _PlanRow extends ConsumerWidget {
                 ),
               ),
               for (var slot = 0; slot < all; slot++)
-                Padding(
-                  padding: EdgeInsets.only(left: slot == 0 ? 8 : 6),
-                  child: InkWell(
-                    onTap: () async {
-                      HapticFeedback.selectionClick();
-                      if (!await ensureWritable(ref, context, pet.id)) return;
-                      if (taken.contains(slot)) {
-                        await ref
-                            .read(medicationRepoProvider)
-                            .untake(plan.id, slot);
-                      } else {
-                        await ref
-                            .read(medicationRepoProvider)
-                            .take(plan.id, slot);
-                      }
-                      ref.invalidate(medLogsProvider(pet.id));
-                      autoPushIfNeeded(ref, pet.id);
-                    },
-                    borderRadius: BorderRadius.circular(13),
-                    child: AnimatedScale(
-                      scale: taken.contains(slot) ? 1.08 : 1.0,
-                      duration: Motion.fast,
-                      curve: Curves.easeOutBack,
-                      child: Container(
-                        width: 26,
-                        height: 26,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: taken.contains(slot) ? p.gold : p.surfaceAlt,
-                          border: Border.all(
-                            color: taken.contains(slot) ? p.gold : p.divider,
-                            width: 0.9,
-                          ),
-                        ),
-                        child: Icon(
-                          PhosphorIconsBold.check,
-                          size: 13,
-                          color: taken.contains(slot)
-                              ? Colors.white
-                              : p.textTertiary,
-                        ),
-                      ),
-                    ),
-                  ),
+                CheckDot(
+                  checked: taken.contains(slot),
+                  color: p.gold,
+                  semanticLabel: '${plan.name} 第${slot + 1}次用药',
+                  onTap: () async {
+                    HapticFeedback.selectionClick();
+                    if (!await ensureWritable(ref, context, pet.id)) return;
+                    if (taken.contains(slot)) {
+                      await ref
+                          .read(medicationRepoProvider)
+                          .untake(plan.id, slot);
+                    } else {
+                      await ref
+                          .read(medicationRepoProvider)
+                          .take(plan.id, slot);
+                    }
+                    ref.invalidate(medLogsProvider(pet.id));
+                    autoPushIfNeeded(ref, pet.id);
+                  },
                 ),
               if (complete)
                 Padding(

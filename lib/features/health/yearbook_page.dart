@@ -74,12 +74,12 @@ class _YearbookPageState extends ConsumerState<YearbookPage> {
       actions: [
         IconButton(
           tooltip: '上一年',
-          icon: const Icon(PhosphorIconsDuotone.caretLeft),
+          icon: const Icon(PhosphorIconsBold.caretLeft),
           onPressed: () => setState(() => year--),
         ),
         IconButton(
           tooltip: '下一年',
-          icon: const Icon(PhosphorIconsDuotone.caretRight),
+          icon: const Icon(PhosphorIconsBold.caretRight),
           onPressed: year >= nowYear ? null : () => setState(() => year++),
         ),
         IconButton(

@@ -214,7 +214,7 @@ class PetDetailPage extends ConsumerWidget {
                   style: AppTheme.footnote(p.textSecondary),
                 ),
                 trailing: Icon(
-                  PhosphorIconsDuotone.caretRight,
+                  PhosphorIconsBold.caretRight,
                   size: 16,
                   color: p.textTertiary,
                 ),
@@ -238,7 +238,7 @@ class PetDetailPage extends ConsumerWidget {
                   style: AppTheme.footnote(p.textSecondary),
                 ),
                 trailing: Icon(
-                  PhosphorIconsDuotone.caretRight,
+                  PhosphorIconsBold.caretRight,
                   size: 16,
                   color: p.textTertiary,
                 ),
@@ -259,7 +259,7 @@ class PetDetailPage extends ConsumerWidget {
                   style: AppTheme.footnote(p.textSecondary),
                 ),
                 trailing: Icon(
-                  PhosphorIconsDuotone.caretRight,
+                  PhosphorIconsBold.caretRight,
                   size: 16,
                   color: p.textTertiary,
                 ),
@@ -287,7 +287,7 @@ class PetDetailPage extends ConsumerWidget {
                   style: AppTheme.footnote(p.textSecondary),
                 ),
                 trailing: Icon(
-                  PhosphorIconsDuotone.caretRight,
+                  PhosphorIconsBold.caretRight,
                   size: 16,
                   color: p.textTertiary,
                 ),
@@ -305,7 +305,7 @@ class PetDetailPage extends ConsumerWidget {
                   style: AppTheme.footnote(p.textSecondary),
                 ),
                 trailing: Icon(
-                  PhosphorIconsDuotone.caretRight,
+                  PhosphorIconsBold.caretRight,
                   size: 16,
                   color: p.textTertiary,
                 ),
@@ -323,7 +323,7 @@ class PetDetailPage extends ConsumerWidget {
                   style: AppTheme.footnote(p.textSecondary),
                 ),
                 trailing: Icon(
-                  PhosphorIconsDuotone.caretRight,
+                  PhosphorIconsBold.caretRight,
                   size: 16,
                   color: p.textTertiary,
                 ),

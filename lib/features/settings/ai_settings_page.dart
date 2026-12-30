@@ -545,7 +545,7 @@ class _AiSettingsPageState extends ConsumerState<AiSettingsPage> {
               ),
             ),
             Icon(
-              PhosphorIconsDuotone.caretDown,
+              PhosphorIconsBold.caretDown,
               size: 16,
               color: p.textTertiary,
             ),

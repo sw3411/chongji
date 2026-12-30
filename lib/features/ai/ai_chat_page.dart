@@ -577,8 +577,8 @@ class _BubbleState extends State<_Bubble> {
                           ),
                           Icon(
                             expanded
-                                ? PhosphorIconsDuotone.caretUp
-                                : PhosphorIconsDuotone.caretDown,
+                                ? PhosphorIconsBold.caretUp
+                                : PhosphorIconsBold.caretDown,
                             size: 16,
                             color: p.textSecondary,
                           ),

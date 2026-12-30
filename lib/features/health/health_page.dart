@@ -151,30 +151,33 @@ class _HealthPageState extends ConsumerState<HealthPage> {
       ),
       actions: [
         const SyncButton(),
-        IconButton(
-          icon: Icon(PhosphorIconsDuotone.fileText, color: p.goldText),
-          tooltip: '就诊健康卡',
-          constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
-          padding: const EdgeInsets.all(6),
-          onPressed: () => context.push('/health/vetcard', extra: pet),
+        // 低频入口收进菜单并带文字说明，避免顶栏一排看不懂的图标。
+        PopupMenuButton<String>(
+          tooltip: '更多',
+          icon: Icon(PhosphorIconsBold.dotsThree, color: p.textSecondary),
+          position: PopupMenuPosition.under,
+          onSelected: (route) => route == '/calendar'
+              ? context.push(route)
+              : context.push(route, extra: pet),
+          itemBuilder: (_) => [
+            for (final (route, icon, label) in const [
+              ('/calendar', PhosphorIconsDuotone.calendarBlank, '健康日历'),
+              ('/health/vetcard', PhosphorIconsDuotone.fileText, '就诊健康卡'),
+              ('/health/yearbook', PhosphorIconsDuotone.cake, '健康年报'),
+            ])
+              PopupMenuItem(
+                value: route,
+                child: Row(
+                  children: [
+                    Icon(icon, size: 19, color: p.accentText),
+                    const SizedBox(width: 12),
+                    Text(label, style: AppTheme.body(p.textPrimary)),
+                  ],
+                ),
+              ),
+          ],
         ),
-        IconButton(
-          icon: Icon(PhosphorIconsDuotone.cake, color: p.goldText),
-          tooltip: '健康年报',
-          constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
-          padding: const EdgeInsets.all(6),
-          onPressed: () => context.push('/health/yearbook', extra: pet),
-        ),
-        IconButton(
-          icon: Icon(
-            PhosphorIconsDuotone.calendarBlank,
-            color: p.textSecondary,
-          ),
-          tooltip: '日历',
-          constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
-          padding: const EdgeInsets.all(6),
-          onPressed: () => context.push('/calendar'),
-        ),
+        const SizedBox(width: 4),
       ],
       body: sorted.isEmpty
           ? EmptyView(
@@ -222,8 +225,14 @@ class _HealthPageState extends ConsumerState<HealthPage> {
                                   '体重走势',
                                   style: AppTheme.cardTitle(p.textPrimary),
                                 ),
-                                const Spacer(),
-                                AppSegmentedControl<int>(
+                                const SizedBox(width: 12),
+                                // 窄屏大字号时整体等比缩小，不挤掉标题。
+                                Expanded(
+                                  child: Align(
+                                    alignment: Alignment.centerRight,
+                                    child: FittedBox(
+                                      fit: BoxFit.scaleDown,
+                                      child: AppSegmentedControl<int>(
                                   compact: true,
                                   value: _chartWindowDays,
                                   items: const [
@@ -234,6 +243,9 @@ class _HealthPageState extends ConsumerState<HealthPage> {
                                   ],
                                   onChanged: (v) =>
                                       setState(() => _chartWindowDays = v),
+                                ),
+                                    ),
+                                  ),
                                 ),
                               ],
                             ),
@@ -256,7 +268,7 @@ class _HealthPageState extends ConsumerState<HealthPage> {
                                         vertical: 2,
                                       ),
                                       child: Text(
-                                        '设置目标体重，曲线显示参考线 →',
+                                        '设置目标体重，曲线显示参考线',
                                         style: AppTheme.footnote(p.accentText)
                                             .copyWith(
                                           fontWeight: FontWeight.w600,
@@ -320,7 +332,7 @@ class _HealthPageState extends ConsumerState<HealthPage> {
                   ],
                   if (presentTypes.length > 1) ...[
                     SizedBox(
-                      height: 38,
+                      height: 40,
                       child: ListView(
                         scrollDirection: Axis.horizontal,
                         children: [
@@ -518,7 +530,11 @@ class _DataHeader extends StatelessWidget {
                           ],
                         ),
                         const SizedBox(height: 6),
-                        Row(
+                        FittedBox(
+                          fit: BoxFit.scaleDown,
+                          alignment: Alignment.centerLeft,
+                          child: Row(
+                          mainAxisSize: MainAxisSize.min,
                           crossAxisAlignment: CrossAxisAlignment.baseline,
                           textBaseline: TextBaseline.alphabetic,
                           children: [
@@ -564,6 +580,7 @@ class _DataHeader extends StatelessWidget {
                               ),
                             ],
                           ],
+                        ),
                         ),
                       ],
                     ),
@@ -1178,7 +1195,7 @@ class _DueRow extends ConsumerWidget {
                   latest == null
                       ? '还没有记录，添加后自动推算下次时间'
                       : due != null
-                          ? '${due.month}月${due.day}日到期'
+                          ? '${due.month}月${due.day}日'
                           : '上次 ${latest.date.year}/${latest.date.month}/${latest.date.day}'
                               '${latest.textValue == null ? "" : " · ${latest.textValue}"}',
                   style: TextStyle(
@@ -1220,28 +1237,9 @@ class _DueRow extends ConsumerWidget {
               child: DueBadge(daysLeft: days),
             ),
             const SizedBox(width: 6),
-            PressScale(
-              child: InkWell(
-                onTap: () => _confirmComplete(context, ref, latest),
-                borderRadius: BorderRadius.circular(14),
-                child: Container(
-                  width: 28,
-                  height: 28,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: p.accentSoft.withValues(alpha: 0.4),
-                    border: Border.all(
-                      color: p.accentText.withValues(alpha: 0.5),
-                      width: 1.3,
-                    ),
-                  ),
-                  child: Icon(
-                    PhosphorIconsDuotone.check,
-                    size: 15,
-                    color: p.accentText,
-                  ),
-                ),
-              ),
+            MiniActionButton(
+              '完成',
+              onTap: () => _confirmComplete(context, ref, latest),
             ),
           ],
         ],
@@ -1370,7 +1368,7 @@ class _RecordRow extends StatelessWidget {
           ? null
           : Padding(
               padding: const EdgeInsets.only(top: 1.5),
-              child: DefaultTextStyle(
+              child: DefaultTextStyle.merge(
                 style: AppTheme.footnote(p.textSecondary),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,

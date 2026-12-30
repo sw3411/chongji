@@ -11,6 +11,7 @@ import '../../app/theme.dart';
 import '../../core/cloud/space_crypto.dart';
 import '../../core/cloud/tos_defaults.dart';
 import '../../core/cloud/cb_client.dart';
+import '../../core/cloud/cb_space_sync.dart';
 import '../../core/cloud/space_sync.dart';
 import '../../core/cloud/tos_client.dart';
 import '../../domain/models/cloud_space.dart';
@@ -133,7 +134,7 @@ class _FamilyPageState extends ConsumerState<FamilyPage> {
     bool justCreated = false,
   }) async {
     // 完整邀请码把家庭密码（p 字段）编进串里：没有密码时绝不生成 p 为空的
-    // 邀请码（家人据此加入必然解不开云端 keyring），只留 6 位配对码方式。
+    // 邀请码（家人据此加入必然解不开云端 keyring），只留 配对码方式。
     final passText = pass ?? '';
     final invite = passText.isEmpty
         ? null
@@ -158,7 +159,7 @@ class _FamilyPageState extends ConsumerState<FamilyPage> {
               ),
               const SizedBox(height: 6),
               Text(
-                '方式一：告诉家人 6 位配对码，他们在「加入家庭」输入即可（10 分钟内有效，一次一码）。',
+                '方式一：把配对码发给家人，他们在「加入家庭」粘贴即可（10 分钟内有效，一次一码）。',
                 style: AppTheme.subhead(context.palette.textSecondary),
               ),
               const SizedBox(height: 14),
@@ -178,7 +179,7 @@ class _FamilyPageState extends ConsumerState<FamilyPage> {
               if (invite == null) ...[
                 Text(
                   '本机没有记住这个家庭的密码，无法生成完整邀请码。'
-                  '请用上面的 6 位配对码邀请家人；如需复制完整邀请码，请先「修改家庭密码」重设一次。',
+                  '请用上面的 配对码邀请家人；如需复制完整邀请码，请先「修改家庭密码」重设一次。',
                   style: AppTheme.footnote(context.palette.textTertiary),
                 ),
               ] else ...[
@@ -274,8 +275,8 @@ class _FamilyPageState extends ConsumerState<FamilyPage> {
     final input = result.invite.trim();
     final identity2 = await ensureIdentity(ref.read, wantName: result.name);
 
-    // 智能识别：6 位纯数字 = 配对码（CloudBase）；否则按完整邀请码解析。
-    final isPairCode = RegExp(r'^\d{6}$').hasMatch(input);
+    // 智能识别：形如 123456-ABCD-EFGH = 配对码（CloudBase）；否则按完整邀请码解析。
+    final isPairCode = CbSpaceSync.normalizePairCode(input) != null;
     final petId = await _run(() async {
       final cb = ref.read(cbClientProvider);
       if (isPairCode) {
@@ -285,7 +286,7 @@ class _FamilyPageState extends ConsumerState<FamilyPage> {
             .joinByPairCode(pairCode: input, memberName: identity2.name);
       }
       final inv = parseInvite(input);
-      if (inv == null) throw CbException('请输入 6 位配对码或完整邀请码（CJINV1-…）');
+      if (inv == null) throw CbException('请输入配对码或完整邀请码（CJINV1-…）');
       if (inv.endpoint == 'cloudbase') {
         final targetEnv = CloudBaseConfig.parseEnvId(inv.bucket);
         if (targetEnv != null && targetEnv != CloudBaseConfig.envId) {
@@ -397,7 +398,7 @@ class _FamilyPageState extends ConsumerState<FamilyPage> {
                           ),
                           const SizedBox(height: 2),
                           Text(
-                            '输入 6 位配对码或邀请码，共同管理 TA',
+                            '输入 配对码或邀请码，共同管理 TA',
                             style: AppTheme.footnote(p.textSecondary),
                           ),
                         ],
@@ -488,7 +489,7 @@ class _PairCodeTileState extends State<_PairCodeTile> {
                 child: CircularProgressIndicator(strokeWidth: 2),
               )
             : const Icon(PhosphorIconsDuotone.link, size: 20),
-        label: Text(_code == null ? '生成 6 位配对码' : '已过期，重新生成'),
+        label: Text(_code == null ? '生成 配对码' : '已过期，重新生成'),
       );
     }
     return Container(
@@ -503,12 +504,15 @@ class _PairCodeTileState extends State<_PairCodeTile> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  _code!,
-                  style: AppTheme.displayNumber(
-                    p.accentText,
-                    size: 34,
-                  ).copyWith(letterSpacing: 8),
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    _code!,
+                    style: AppTheme.displayNumber(
+                      p.accentText,
+                      size: 26,
+                    ).copyWith(letterSpacing: 1),
+                  ),
                 ),
                 const SizedBox(height: 2),
                 Text(
@@ -722,7 +726,7 @@ class _FamilySheetState extends ConsumerState<_FamilySheet> {
   Future<void> _invite() async {
     if (space.endpoint == 'cloudbase') {
       // CloudBase：邀请面板用短码 + 长码双方式，密码不需要预验证。
-      // 本机没记住密码时只走 6 位配对码：绝不生成 p 为空的邀请码，
+      // 本机没记住密码时只走 配对码：绝不生成 p 为空的邀请码，
       // 也不把空串写回本机密码本（否则家人加入后解不开 keyring）。
       final pass = await widget.passLoader();
       if (!mounted) return;
@@ -896,7 +900,7 @@ class _FamilySheetState extends ConsumerState<_FamilySheet> {
             icon: PhosphorIconsDuotone.userCirclePlus,
             title: '邀请家人',
             subtitle: space.endpoint == 'cloudbase'
-                ? '生成 6 位配对码或复制邀请码'
+                ? '生成 配对码或复制邀请码'
                 : '复制邀请码发给家人',
             onTap: _invite,
           ),
@@ -1303,7 +1307,7 @@ class _JoinFamilyDialogState extends State<_JoinFamilyDialog> {
             maxLines: 3,
             autofocus: true,
             decoration: const InputDecoration(
-              labelText: '6 位配对码 或 完整邀请码（CJINV1-…）',
+              labelText: '配对码 或 完整邀请码（CJINV1-…）',
               hintText: '向宠物主人索取',
             ),
           ),

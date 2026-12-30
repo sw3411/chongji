@@ -429,20 +429,8 @@ class SettingsPage extends ConsumerWidget {
   }
 
   /// 按当前设置重排全部宠物提醒。
-  static Future<void> _rescheduleAll(WidgetRef ref) async {
-    final pets = await ref.read(petRepoProvider).getAll();
-    final settings = ref.read(appSettingsProvider);
-    for (final pet in pets.where((p) => !p.isDeleted)) {
-      final records = await ref.read(healthRepoProvider).getByPet(pet.id);
-      await NotificationService.syncPetReminders(
-        pet,
-        records,
-        enabled: settings.reminderEnabled,
-        daysBefore: settings.reminderDaysBefore,
-      );
-    }
-    await rescheduleDailyDigest(ref.read);
-  }
+  static Future<void> _rescheduleAll(WidgetRef ref) =>
+      rescheduleAllReminders(ref.read);
 }
 
 class _SettingIconBadge extends StatelessWidget {

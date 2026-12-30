@@ -91,6 +91,12 @@ class AppDatabase extends _$AppDatabase {
           for (final sql in indexes) {
             await customStatement(sql);
           }
+          // 旧版新建用药计划时 id 存成了空串：补上 id，否则无法正常编辑。
+          await customStatement(
+              "UPDATE medication_logs SET plan_id = 'mp-legacy', "
+              "id = 'mp-legacy' || id WHERE plan_id = ''");
+          await customStatement(
+              "UPDATE medication_plans SET id = 'mp-legacy' WHERE id = ''");
         },
       );
 

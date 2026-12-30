@@ -147,7 +147,11 @@ class NotificationService {
           .subtract(Duration(days: daysBefore)),
       tz.local,
     );
-    if (when.isBefore(tz.TZDateTime.now(tz.local))) return;
+    if (when.isBefore(tz.TZDateTime.now(tz.local))) {
+      // 新日期已过：之前按旧日期排的那条也要撤掉。
+      await _plugin.cancel(notifyId);
+      return;
+    }
     await _plugin.zonedSchedule(
       notifyId,
       title,
@@ -299,6 +303,14 @@ class NotificationService {
     );
   }
 
+  /// 取消 payload 以 [prefix] 开头的全部已排通知。
+  static Future<void> cancelByPayloadPrefix(String prefix) async {
+    await initialize();
+    for (final n in await _plugin.pendingNotificationRequests()) {
+      if (n.payload?.startsWith(prefix) ?? false) await _plugin.cancel(n.id);
+    }
+  }
+
   /// 按 id 取消单条通知。
   static Future<void> cancelById(int id) async {
     await initialize();
@@ -353,7 +365,6 @@ class NotificationService {
 
   /// 取消某宠物的全部提醒（删除宠物/关闭开关时）。
   static Future<void> cancelPet(String petId) async {
-    await initialize();
     await initialize();
     for (final kind in [
       HealthRecordType.vaccine.name,

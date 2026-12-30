@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -35,6 +36,9 @@ class _MomentFormPageState extends ConsumerState<MomentFormPage> {
 
   String _visibility = 'family';
   String? _socialPostId;
+
+  /// 打开表单时已发布的图片（动态圈只展示前 3 张）。
+  List<String> _publishedImages = const [];
   MomentType _type = MomentType.custom;
   DateTime _date = DateTime.now();
   List<String> _imagePaths = [];
@@ -73,6 +77,7 @@ class _MomentFormPageState extends ConsumerState<MomentFormPage> {
         _type = m.type;
         _date = m.date;
         _imagePaths = [...m.imagePaths];
+        _publishedImages = m.imagePaths.take(3).toList();
         _visibility = _safeVisibility(m.visibility);
         _socialPostId =
             (m.socialPostId?.isEmpty ?? true) ? null : m.socialPostId;
@@ -187,12 +192,32 @@ class _MomentFormPageState extends ConsumerState<MomentFormPage> {
     }
   }
 
+  String get _socialText => [
+        _titleController.text.trim(),
+        _notesController.text.trim(),
+      ].where((s) => s.isNotEmpty).join('\n');
+
   Future<(String?, String?)> _syncSocialPost() async {
     final oldPostId = (_socialPostId?.isEmpty ?? true) ? null : _socialPostId;
     if (!_wantsSocial && oldPostId == null) return (null, null);
     var postId = oldPostId;
     try {
       final social = CbSocial(ref.read(cbClientProvider));
+      // 图片没变就原地更新：重发会丢掉已有的点赞和评论。
+      if (postId != null &&
+          _wantsSocial &&
+          listEquals(_publishedImages, _imagePaths.take(3).toList())) {
+        final pet = await ref.read(petRepoProvider).getById(_petId);
+        if (await social.updateMoment(
+          postId,
+          text: _socialText,
+          petName: pet?.name ?? '',
+          visibility: _visibility,
+        )) {
+          return (postId, null);
+        }
+        postId = null; // 云端那条已不在，下面重新发布
+      }
       if (postId != null) {
         try {
           await social.deleteMoment(postId);
@@ -205,10 +230,7 @@ class _MomentFormPageState extends ConsumerState<MomentFormPage> {
       try {
         final pet = await ref.read(petRepoProvider).getById(_petId);
         postId = await social.publishMomentWithImages(
-          text: [
-            _titleController.text.trim(),
-            _notesController.text.trim(),
-          ].where((s) => s.isNotEmpty).join('\n'),
+          text: _socialText,
           localImagePaths: _imagePaths,
           petName: pet?.name ?? '',
           visibility: _visibility,

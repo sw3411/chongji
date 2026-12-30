@@ -17,7 +17,7 @@
 | `family_keyrings` | code(PK→families), wrapped(jsonb), owner_uid | 密码/恢复码包裹的 dataKey |
 | `family_images` | (code,name) PK, bytes(bytea) | 图片密文 |
 
-索引：idx_families_owner / idx_families_pet；RLS：三表对 anon/authenticated 全放开（App 层家庭模型自行管权）。
+索引：idx_families_owner / idx_families_pet；RLS：初始为全放开；执行 `cloudbase/migrations/20261230000000_harden_rls.sql` 后按成员/本人/好友收紧，见 `cloudbase/README.md`。
 
 ## ⚠️ 已知问题（平台侧）
 

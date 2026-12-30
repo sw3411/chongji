@@ -56,6 +56,14 @@ class PetRepository {
       await (_db.delete(_db.dietProfiles)..where((t) => t.petId.equals(id)))
           .go();
       await (_db.delete(_db.mealPlans)..where((t) => t.petId.equals(id))).go();
+      final plans = await (_db.select(_db.medicationPlans)
+            ..where((t) => t.petId.equals(id)))
+          .get();
+      await (_db.delete(_db.medicationLogs)
+            ..where((t) => t.planId.isIn([for (final p in plans) p.id])))
+          .go();
+      await (_db.delete(_db.medicationPlans)..where((t) => t.petId.equals(id)))
+          .go();
       await (_db.delete(_db.pets)..where((t) => t.id.equals(id))).go();
     });
   }

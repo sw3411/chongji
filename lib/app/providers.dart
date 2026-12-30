@@ -131,30 +131,23 @@ Future<void> autoPushIfNeeded(WidgetRef ref, String? petId) async {
   }
 }
 
-/// 写操作前的统一入口：
-/// 1) 共享只读（查看角色）→ 提示并返回 false；
-/// 2) 可写 → 先静默拉取一次远端最新（修改前同步），失败不阻塞本地保存。
+/// 写操作前的统一入口：共享只读（查看角色）→ 提示并返回 false。
+///
+/// 只查本机角色，不等网络：保存先落本地，随后在后台同步合并
+/// （逐条按更新时间取新，推送有版本校验），弱网下点保存不会卡住。
 Future<bool> ensureWritable(
     WidgetRef ref, BuildContext context, String? petId) async {
-  final spaces = ref.watch(cloudSpacesProvider).valueOrNull ?? const [];
-  CloudSpace? space;
-  for (final s in spaces) {
-    if (s.petId == petId) space = s;
-  }
+  if (petId == null || petId.isEmpty) return true;
+  final read = ref.read;
+  final space = await read(cloudSpaceRepoProvider).getByPet(petId);
   if (space == null) return true; // 未开启共享，本地随意写
   if (!space.canWrite) {
-    showAutoToast(context, '该宠物为共享只读（查看权限），不能修改');
+    if (context.mounted) {
+      showAutoToast(context, '该宠物为共享只读（查看权限），不能修改');
+    }
     return false;
   }
-  try {
-    if (space.endpoint == 'cloudbase') {
-      await ref.read(cbSpaceSyncProvider).sync(space);
-    } else {
-      // 旧 TOS 空间：写前只拉不推（推送由 autoPushIfNeeded 负责）。
-      await ref.read(spaceSyncProvider).pull(space);
-    }
-  } catch (_) {} // 拉取失败不阻塞：冲突留给下次同步合并
-  scheduleAutoSync(ref.read, petId ?? '');
+  scheduleAutoSync(read, petId);
   return true;
 }
 
@@ -210,7 +203,12 @@ final _autoSyncDebounce = <String, Timer>{};
 // ---------- 用药计划 ----------
 
 final medicationRepoProvider = Provider<MedicationRepository>(
-    (ref) => MedicationRepository(ref.read(dbProvider)));
+    (ref) => MedicationRepository(
+          ref.read(dbProvider),
+          // 已服的时段今天不再提醒；取消打卡则补回。
+          onLogsChanged: () =>
+              rescheduleMedicationReminders(ref.read).ignore(),
+        ));
 
 /// 当前宠物的用药计划流。
 final medicationPlansProvider =
@@ -225,38 +223,67 @@ final medLogsProvider =
   return ref.read(medicationRepoProvider).todayLogs(petId);
 });
 
-/// 用药通知：活动计划未来 7 天 × 时段（08/14/20 点）。
-/// 保存计划与启动时调用刷新。
-Future<void> rescheduleMedicationReminders(ProviderReader read) async {
-  await NotificationService.initialize();
-  // 取消全部用药通知（专属 id 前缀）。
-  for (var i = 0; i < 400; i++) {
+/// 按当前数据重排全部提醒（到期、用药、每日摘要）。
+///
+/// 系统通知只能预排有限天数，所以每次启动、跨天回到前台、家庭同步后都要续排，
+/// 否则几天不改数据提醒就断了。
+Future<void> rescheduleAllReminders(ProviderReader read) async {
+  final settings =
+      await AppSettingsController(read(settingsRepoProvider)).load();
+  for (final pet in await read(petRepoProvider).getAll()) {
     try {
-      await NotificationService.cancelById('med#$i'.hashCode);
-    } catch (_) {}
+      await NotificationService.syncPetReminders(
+        pet,
+        await read(healthRepoProvider).getByPet(pet.id),
+        enabled: settings.reminderEnabled,
+        daysBefore: settings.reminderDaysBefore,
+      );
+    } catch (_) {} // 单只宠物失败不影响其他提醒
   }
+  await rescheduleMedicationReminders(read);
+  await rescheduleDailyDigest(read);
+}
+
+Future<void> _medRescheduling = Future<void>.value();
+
+/// 用药通知：活动计划未来 7 天 × 时段（08/14/20 点）。
+/// 排队执行：连续打卡时两次重排交错会留下重复通知。
+Future<void> rescheduleMedicationReminders(ProviderReader read) =>
+    _medRescheduling = _medRescheduling
+        .catchError((_) {})
+        .then((_) => _rescheduleMedication(read));
+
+Future<void> _rescheduleMedication(ProviderReader read) async {
+  await NotificationService.cancelByPayloadPrefix('med:');
+  final settings =
+      await AppSettingsController(read(settingsRepoProvider)).load();
+  if (!settings.reminderEnabled) return;
   if (!await NotificationService.isPermissionGranted()) return;
   const hours = {1: [8], 2: [8, 20], 3: [8, 14, 20]};
-  var idx = 0;
+  final now = DateTime.now();
   final pets = await read(petRepoProvider).getAll();
   for (final pet in pets.where((p) => !p.isDeleted)) {
-    final plans = await read(medicationRepoProvider).getByPet(pet.id);
-    for (final plan in plans.where((p) => p.isOngoing)) {
-      for (final h in hours[plan.timesPerDay] ?? const [8]) {
+    final repo = read(medicationRepoProvider);
+    final taken = await repo.todayLogs(pet.id);
+    for (final plan in await repo.getByPet(pet.id)) {
+      final slots = hours[plan.timesPerDay] ?? const [8];
+      for (var slot = 0; slot < slots.length; slot++) {
         for (var d = 0; d < 7; d++) {
-          final day = DateTime.now().add(Duration(days: d));
-          if (!plan.covers(day)) continue;
-          final when = DateTime(day.year, day.month, day.day, h);
-          if (when.isBefore(DateTime.now())) continue;
-          final nid = 'med#${idx++}'.hashCode;
+          final when =
+              DateTime(now.year, now.month, now.day + d, slots[slot]);
+          // 按每一天判断是否在疗程内：明天才开始的计划也要排上。
+          if (when.isBefore(now) || !plan.covers(when)) continue;
+          if (d == 0 && (taken[plan.id]?.contains(slot) ?? false)) continue;
+          // id 由内容决定：重排后仍指向同一服，通知栏打卡不会误撤别的提醒。
+          final nid =
+              'med#${plan.id}#${when.toIso8601String()}'.hashCode;
           await NotificationService.scheduleAt(
             nid,
             '该给${pet.name}服药了 💊',
-            '${plan.name}${plan.dose.isEmpty ? '' : ' ${plan.dose}'} · 今天第 ${hours[plan.timesPerDay]!.indexOf(h) + 1} 服',
+            '${plan.name}${plan.dose.isEmpty ? '' : ' ${plan.dose}'} · 今天第 ${slot + 1} 服',
             when,
             // 结构化 payload：action 点击直接打卡（planId:slot:notifyId）。
-            payload: 'med:${plan.id}:'
-                '${hours[plan.timesPerDay]!.indexOf(h)}:$nid',
+            payload: 'med:${plan.id}:$slot:$nid',
             showTakenAction: true,
           );
         }

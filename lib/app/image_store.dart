@@ -1,4 +1,6 @@
 import 'dart:io';
+import 'dart:isolate';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:phosphor_flutter/phosphor_flutter.dart';
@@ -86,24 +88,33 @@ class ImageStore {
   static Future<String?> _saveCompressed(XFile file,
       {int maxDim = 1600, int quality = 82}) async {
     try {
-      final decoded = img.decodeImage(await file.readAsBytes());
-      if (decoded == null) return await _save(file);
-      var out = decoded;
-      if (decoded.width > maxDim || decoded.height > maxDim) {
-        out = img.copyResize(
-          decoded,
-          width: decoded.width >= decoded.height ? maxDim : null,
-          height: decoded.height > decoded.width ? maxDim : null,
-        );
-      }
+      final path = file.path;
+      // 放到后台 isolate：纯 Dart 解码一张原图要一两秒，会卡死界面。
+      final bytes = await Isolate.run(() => _reencode(path, maxDim, quality));
+      if (bytes == null) return await _save(file);
       final dir = await _imageDir();
       final target = p.join(dir.path, '${_uuid.v4()}.jpg');
-      await File(target).writeAsBytes(img.encodeJpg(out, quality: quality),
-          flush: true);
+      await File(target).writeAsBytes(bytes, flush: true);
       return target;
     } catch (_) {
       return _save(file);
     }
+  }
+
+  /// 解码 → 摆正方向 → 缩放 → 去掉 EXIF（含 GPS）→ 编码；无法解码返回 null。
+  static Uint8List? _reencode(String path, int maxDim, int quality) {
+    final decoded = img.decodeImage(File(path).readAsBytesSync());
+    if (decoded == null) return null;
+    var out = img.bakeOrientation(decoded);
+    if (out.width > maxDim || out.height > maxDim) {
+      out = img.copyResize(
+        out,
+        width: out.width >= out.height ? maxDim : null,
+        height: out.height > out.width ? maxDim : null,
+      );
+    }
+    out.exif = img.ExifData();
+    return img.encodeJpg(out, quality: quality);
   }
 
   static bool exists(String? path) {
@@ -133,11 +144,14 @@ class ImageStore {
 
   /// 清理无引用图片，返回清理数量。
   static Future<int> cleanUnreferenced(Set<String> referenced) async {
+    // 按文件名比对：同一目录可能有两种写法（/data/data 与 /data/user/0），
+    // 比完整路径会把还在用的照片误删。
+    final names = referenced.map(p.basename).toSet();
     int count = 0;
     try {
       final dir = await _imageDir();
       await for (final e in dir.list()) {
-        if (e is File && !referenced.contains(e.path)) {
+        if (e is File && !names.contains(p.basename(e.path))) {
           await e.delete();
           count++;
         }

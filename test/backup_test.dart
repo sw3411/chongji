@@ -1,3 +1,5 @@
+import 'package:chongji/domain/models/health_record.dart';
+import 'package:chongji/domain/models/enums.dart';
 import 'package:chongji/core/constants/app_info.dart';
 import 'package:chongji/data/db/app_database.dart';
 import 'package:chongji/data/repositories/backup_service.dart';
@@ -135,6 +137,29 @@ void main() {
     final restored = (await chats.getAll()).first;
     expect(restored.messages.length, 2);
     expect(restored.messages.last.thinking, '查了记录');
+  });
+
+  test('合并恢复：本机较新的内容不被旧备份覆盖，缺的补回来', () async {
+    HealthRecord weight(String id, double kg) => HealthRecord(
+          id: id,
+          petId: 'pet-1',
+          type: HealthRecordType.weight,
+          date: DateTime(2026, 1, 1),
+          value: kg,
+          createdAt: DateTime(2026, 1, 1),
+          updatedAt: DateTime(2026, 1, 1),
+        );
+    final health = HealthRecordRepository(db);
+    await health.upsert(weight('same', 5)); // updatedAt = 现在
+    await settings.set(SettingsRepository.keyThemeMode, 'dark');
+    await backup.restore({
+      'healthRecords': [weight('same', 4).toJson(), weight('lost', 3).toJson()],
+      'settings': {SettingsRepository.keyThemeMode: 'light', 'currency': 'USD'},
+    });
+    expect((await health.getById('same'))!.value, 5);
+    expect((await health.getById('lost'))!.value, 3);
+    expect(await settings.get(SettingsRepository.keyThemeMode), 'dark');
+    expect(await settings.get('currency'), 'USD');
   });
 
   test('旧版 v1 备份仍可恢复（新集合缺失跳过）', () async {

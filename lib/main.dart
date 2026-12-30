@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'app/app_settings.dart';
 import 'app/providers.dart';
 import 'app/router.dart';
 import 'app/theme.dart';
@@ -63,27 +64,17 @@ Future<void> _startupTasks(ProviderContainer container, AppDatabase db) async {
   } catch (_) {}
   try {
     // 提醒默认开启：若系统权限未授予（从未弹过授权框），启动时申请一次。
-    final settings = container.read(appSettingsProvider);
+    // 读库内真值：此刻 provider 还没加载完，拿到的是默认值。
+    final settings =
+        await AppSettingsController(container.read(settingsRepoProvider)).load();
     if (settings.reminderEnabled &&
         !await NotificationService.isPermissionGranted()) {
       await NotificationService.requestPermission();
     }
-    await rescheduleDailyDigest(container.read);
+    await rescheduleAllReminders(container.read);
   } catch (_) {}
-  try {
-    final spaces = await container.read(cloudSpaceRepoProvider).getAll();
-    for (final s in spaces) {
-      try {
-        // 拉取最新；若离线期间本机有修改且可写，一并推送。
-        // （cloudbase 空间走云端引擎，旧 TOS 空间走原引擎。）
-        if (s.endpoint == 'cloudbase') {
-          await container.read(cbSpaceSyncProvider).sync(s);
-        } else {
-          await container.read(spaceSyncProvider).sync(s);
-        }
-      } catch (_) {}
-    }
-  } catch (_) {}
+  // 拉取最新；若离线期间本机有修改且可写，一并推送。
+  await syncAllSpaces(container.read);
 }
 
 /// 冷启动深链：等导航栈就绪后按通知 payload 跳转。
@@ -116,6 +107,7 @@ class _ChongjiAppState extends ConsumerState<ChongjiApp>
 
   @override
   void dispose() {
+    _resumeTimer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -124,10 +116,25 @@ class _ChongjiAppState extends ConsumerState<ChongjiApp>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     // 回到前台：静默同步全部家庭（防抖 3 秒，避免短暂切换风暴）。
     if (state == AppLifecycleState.resumed) {
-      Future.delayed(const Duration(seconds: 3), () {
-        syncAllSpaces(containerGlobal.read);
-      });
+      _resumeTimer?.cancel();
+      _resumeTimer = Timer(const Duration(seconds: 3), _onResumed);
+    } else {
+      _resumeTimer?.cancel();
     }
+  }
+
+  Timer? _resumeTimer;
+  DateTime _remindersAt = DateTime.now();
+
+  Future<void> _onResumed() async {
+    await syncAllSpaces(containerGlobal.read);
+    // 跨天后续排提醒（App 常驻后台时不会重新走启动流程）。
+    final now = DateTime.now();
+    if (DateUtils.isSameDay(now, _remindersAt)) return;
+    _remindersAt = now;
+    try {
+      await rescheduleAllReminders(containerGlobal.read);
+    } catch (_) {}
   }
 
   @override

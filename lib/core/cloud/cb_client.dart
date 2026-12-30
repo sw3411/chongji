@@ -286,6 +286,10 @@ class CbClient {
   String? get sub => _sub;
   bool get isLoggedIn => _accessToken != null;
 
+  /// 当前会话是否由手机号登录得到。手机号会话失效时绝不能静默换成匿名身份，
+  /// 否则用户的家庭成员身份和动态会「换了个人」。
+  bool _phoneSession = false;
+
   static const _storage = FlutterSecureStorage(
     aOptions: AndroidOptions(encryptedSharedPreferences: true),
   );
@@ -293,6 +297,7 @@ class CbClient {
   static const _kRefresh = 'chongji.cb.refresh';
   static const _kExpiry = 'chongji.cb.expiry';
   static const _kSub = 'chongji.cb.sub';
+  static const _kKind = 'chongji.cb.kind';
 
   // ---------- 会话持久化与环境切换 ----------
 
@@ -302,6 +307,7 @@ class CbClient {
     await _storage.write(key: _kRefresh, value: _refreshToken ?? '');
     await _storage.write(key: _kExpiry, value: _expiry.toIso8601String());
     await _storage.write(key: _kSub, value: _sub ?? '');
+    await _storage.write(key: _kKind, value: _phoneSession ? 'phone' : 'anon');
   }
 
   Future<bool> restoreSession() async {
@@ -311,6 +317,7 @@ class CbClient {
     final e = await _storage.read(key: _kExpiry);
     final s = await _storage.read(key: _kSub);
     if (a == null || a.isEmpty) return false;
+    _phoneSession = await _storage.read(key: _kKind) == 'phone';
     _accessToken = a;
     _refreshToken = r;
     _sub = (s == null || s.isEmpty) ? _extractJwtSub(a) : s;
@@ -324,11 +331,13 @@ class CbClient {
     _accessToken = null;
     _refreshToken = null;
     _sub = null;
+    _phoneSession = false;
     _expiry = DateTime.fromMillisecondsSinceEpoch(0);
     await _storage.delete(key: _kAccess);
     await _storage.delete(key: _kRefresh);
     await _storage.delete(key: _kExpiry);
     await _storage.delete(key: _kSub);
+    await _storage.delete(key: _kKind);
   }
 
   /// 动态切换 CloudBase 环境 ID；若环境发生变更则自动清理旧环境的登录令牌。
@@ -410,16 +419,27 @@ class CbClient {
       headers: {'x-device-id': await CbDeviceId.get()},
     );
     _applyTokenResponse(resp);
+    _phoneSession = false;
     await saveSession();
   }
 
-  /// 确保会话可用：未登录→匿名登录；token 过期→先试 refresh，失败→重匿名。
-  /// （匿名身份无需保留——设备号稳定，且过期 token 会让后续 REST 全 401。）
+  /// 确保会话可用：未登录→匿名登录；token 过期→先试 refresh。
+  ///
+  /// 续期没成功要分清原因：断网/服务端临时故障只报错，保留原身份；
+  /// 服务端明确拒绝时，匿名会话重新匿名登录（设备号稳定），
+  /// 手机号会话要求用户重新登录，不静默换成匿名身份。
   Future<void> ensureSession() async {
     await restoreOnce(); // 先等冷启动恢复，别把已登录身份匿名化
     if (_accessToken != null && DateTime.now().isBefore(_expiry)) return;
     if (await _refresh()) return;
     if (_envDownCode != null) _throwKnownEnvDown(_envDownCode!);
+    if (_accessToken != null) {
+      if (_refreshUnavailable) throw CbException('网络不稳定，暂时无法连接云服务，请稍后重试');
+      if (_phoneSession) {
+        onSessionExpired?.call();
+        throw CbException('登录已过期，请重新登录', code: 'unauthorized');
+      }
+    }
     await signInAnonymously();
   }
 
@@ -607,12 +627,14 @@ class CbClient {
       try {
         final resp = await doSignUp();
         _applyTokenResponse(resp);
+        _phoneSession = true;
         await saveSession();
         return;
       } on CbException catch (e) {
         if (!_isUserAlreadyExistsError(e)) rethrow;
         final resp = await doSignIn();
         _applyTokenResponse(resp);
+        _phoneSession = true;
         await saveSession();
         return;
       }
@@ -621,17 +643,20 @@ class CbClient {
     try {
       final resp = await doSignIn();
       _applyTokenResponse(resp);
+      _phoneSession = true;
       await saveSession();
     } on CbException catch (e) {
       if (!_isUserNotFoundError(e)) rethrow;
       try {
         final resp = await doSignUp();
         _applyTokenResponse(resp);
+        _phoneSession = true;
         await saveSession();
       } on CbException catch (e2) {
         if (_isUserAlreadyExistsError(e2)) {
           final resp = await doSignIn();
           _applyTokenResponse(resp);
+          _phoneSession = true;
           await saveSession();
         } else {
           rethrow;
@@ -665,13 +690,23 @@ class CbClient {
     if (!ok) {
       // 环境隔离或环境失效导致的续期失败：如实报环境问题，别误导用户重登。
       if (_envDownCode != null) _throwKnownEnvDown(_envDownCode!);
+      if (_refreshUnavailable) throw CbException('网络不稳定，暂时无法连接云服务，请稍后重试');
       onSessionExpired?.call();
       throw CbException('登录已过期，请重新登录', code: 'unauthorized');
     }
     return _accessToken!;
   }
 
-  Future<bool> _refresh() async {
+  /// 最近一次续期失败是否只是网络/服务端临时故障（凭证本身未被拒绝）。
+  bool _refreshUnavailable = false;
+  Future<bool>? _refreshing;
+
+  /// 续期（单飞）：refresh_token 可能一次性有效，并发续期会互相作废。
+  Future<bool> _refresh() =>
+      _refreshing ??= _doRefresh().whenComplete(() => _refreshing = null);
+
+  Future<bool> _doRefresh() async {
+    _refreshUnavailable = false;
     final r = _refreshToken;
     if (r == null || r.isEmpty) return false;
     try {
@@ -688,12 +723,17 @@ class CbClient {
         _envDownCode = envErr;
         return false;
       }
-      if (resp.statusCode != 200) return false;
+      if (resp.statusCode != 200) {
+        _refreshUnavailable =
+            resp.statusCode >= 500 || resp.statusCode == 429;
+        return false;
+      }
       _envDownCode = null;
       _applyTokenResponse(jsonDecode(resp.body) as Map<String, dynamic>);
       await saveSession();
       return true;
     } catch (_) {
+      _refreshUnavailable = true;
       return false;
     }
   }
@@ -1032,6 +1072,85 @@ class CbClient {
     return _affectedRows(resp);
   }
 
+  /// 带条件更新，并确认是否真的改到了行（乐观锁用）。
+  ///
+  /// 让服务端回传被更新的行：空数组 = 条件不匹配（已被别人改过）。
+  /// 服务端没有回传行时退回 `Content-Range` 判断，仍未知则视为成功。
+  Future<bool> pgCompareAndSet(
+    String table,
+    String where,
+    Map<String, dynamic> fields, {
+    required String returning,
+  }) async {
+    final token = await _ensureToken();
+    final resp = await _hPatch(
+      Uri.parse(
+        '${CloudBaseConfig.gateway}/v1/rdb/rest/$table'
+        '?${_encQuery('$where&select=$returning')}',
+      ),
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': 'Bearer $token',
+        'Prefer': 'return=representation,count=exact',
+      },
+      body: jsonEncode(_pgToDb(fields)),
+    );
+    _checkEnvStatus(resp);
+    if (resp.statusCode == 401) {
+      onSessionExpired?.call();
+      throw CbException('登录已过期，请重新登录', code: 'unauthorized');
+    }
+    if (resp.statusCode >= 400) {
+      throw CbException(
+        _tryMessage(resp.body) ?? '更新失败（${resp.statusCode}）',
+      );
+    }
+    try {
+      final rows = jsonDecode(resp.body);
+      if (rows is List) return rows.isNotEmpty;
+    } catch (_) {}
+    return _affectedRows(resp) != 0;
+  }
+
+  static const rpcMissingCode = 'rpc_missing';
+
+  /// 调用数据库函数（`/rpc/<name>`），返回行列表。
+  ///
+  /// 云端尚未执行权限加固脚本时函数不存在，抛 [rpcMissingCode]，
+  /// 调用方据此退回直接读写表的旧路径。
+  Future<List<Map<String, dynamic>>> pgRpc(
+    String name,
+    Map<String, dynamic> args,
+  ) async {
+    final token = await _ensureToken();
+    final resp = await _hPost(
+      Uri.parse('${CloudBaseConfig.gateway}/v1/rdb/rest/rpc/$name'),
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': 'Bearer $token',
+      },
+      body: jsonEncode(args),
+    );
+    _checkEnvStatus(resp);
+    if (resp.statusCode == 401) {
+      onSessionExpired?.call();
+      throw CbException('登录已过期，请重新登录', code: 'unauthorized');
+    }
+    if (resp.statusCode == 404) {
+      throw CbException('云端未安装函数 $name', code: rpcMissingCode);
+    }
+    if (resp.statusCode >= 400) {
+      throw CbException(
+        _tryMessage(resp.body) ?? '请求失败（${resp.statusCode}）',
+      );
+    }
+    final data = resp.body.isEmpty ? null : jsonDecode(resp.body);
+    return (data is List ? data : [data])
+        .whereType<Map<String, dynamic>>()
+        .map(_pgFromDb)
+        .toList();
+  }
+
   /// 按 code 列更新（families/keyrings 等以 code 为主键的表）。
   Future<int> pgUpdateByCode(
     String table,
@@ -1135,19 +1254,25 @@ class CbClient {
           )
           .values
           .join();
-      out[key] = (v is String && v.startsWith(r'\x')) ? _pgByteaToB64(v) : v;
+      // 只转换真正的 bytea 列：用户写的正文也可能以「\x」开头。
+      out[key] = (_byteaCols.contains(k) && v is String && v.startsWith(r'\x'))
+          ? _pgByteaToB64(v)
+          : v;
     });
     return out;
   }
 
   /// `\x5a6d...` → base64 字符串（hex 解码即原始字节=写入时的 base64 文本）。
+  static const _byteaCols = {'bytes', 'data_enc'};
+
   static String _pgByteaToB64(String hex) {
-    final h = hex.substring(2); // 去掉 \x 前缀
-    final bytes = <int>[];
-    for (var i = 0; i + 1 < h.length; i += 2) {
-      bytes.add(int.parse(h.substring(i, i + 2), radix: 16));
+    int nibble(int c) => c <= 0x39 ? c - 0x30 : (c | 0x20) - 0x57;
+    final out = Uint8List((hex.length - 2) ~/ 2);
+    for (var i = 0; i < out.length; i++) {
+      out[i] = nibble(hex.codeUnitAt(2 + i * 2)) << 4 |
+          nibble(hex.codeUnitAt(3 + i * 2));
     }
-    return utf8.decode(bytes);
+    return ascii.decode(out);
   }
 
   /// App 键 → PG 行（驼峰 → 蛇形）。

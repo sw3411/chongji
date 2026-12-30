@@ -70,6 +70,17 @@ flutter build apk --release  # 产物在 build/app/outputs/flutter-apk/
 - 最新可用 APK 命名规则：`chongji-<主题>-<月日>.apk`（当前 `chongji-ai-1021.apk`）
 - 历史经验教训见 WorkBuddy workspace 记忆库（`.workbuddy/memory/2026-10-1*.md`），含 12 轮 QA 的踩坑记录
 
+## 2026-12-30 稳定性与权限修复（以此为准，旧条目有出入时忽略旧条目）
+
+- **同步**：推送用 `version=eq.N` 条件更新（`pgCompareAndSet`），被抢先则重新拉取合并再推；同一家庭的同步排队执行。离线修改在**拉取之前**判断，拉取后再用 `localAheadOf` 比内容补推。
+- **删除只认墓碑**：快照里缺席不等于删除（可能只是本机还没推送），不要恢复旧的「删除对齐」。
+- **「仅自己」的时刻**在家庭快照里只是空墓碑，家人看不到内容。
+- **配对码** `123456-ABCD-EFGH`：前 6 位定位，后 8 位从不上传。旧 6 位码不再支持，家人需一起升级。
+- **云端权限**：加固 SQL 在 `cloudbase/`，需手动执行；App 先调 `/rpc/chongji_*`，函数不存在（404）时退回直接读写表，执行前后都能用。
+- **`ensureWritable` 不等网络**：只查本机角色，同步在后台跑。
+- **提醒**：`rescheduleAllReminders` 在启动、跨天回前台时续排（用药通知只预排 7 天）。
+- **时间**：写云端一律带时区（UTC），`CbSocial` 读出时转本地时间。
+
 ## 当前状态（2026-10-21）
 
 - 功能完成；161 测试绿；`flutter analyze` 0 issue；待真机双机验收（见 ACCEPTANCE.md）

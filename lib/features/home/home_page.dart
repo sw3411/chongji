@@ -55,7 +55,7 @@ class _HomePageState extends ConsumerState<HomePage> {
 
     if (pets.isEmpty) {
       return Scaffold(
-        body: _AmbientHeader(
+        body: SizedBox(
           child: Column(
             children: [
               SizedBox(height: MediaQuery.paddingOf(context).top + 12),
@@ -361,7 +361,7 @@ class _HeroSectionState extends ConsumerState<_HeroSection> {
         pet.avatarPath != null && ImageStore.exists(pet.avatarPath!);
     final hasPhotoContent = widget.images.isNotEmpty || hasAvatar;
     final fallback = LinearGradient(
-      colors: dark ? AppTheme.sceneGradientDark : AppTheme.sceneGradientLight,
+      colors: [context.palette.buttonBg, context.palette.buttonBg],
       begin: Alignment.topLeft,
       end: Alignment.bottomRight,
     );
@@ -548,7 +548,7 @@ class _HeroSectionState extends ConsumerState<_HeroSection> {
           if (_carouselActive)
             Positioned(
               right: 22,
-              bottom: 112,
+              bottom: 24,
               child: Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                 decoration: BoxDecoration(
@@ -1197,7 +1197,7 @@ class _TodayCareCard extends ConsumerWidget {
             icon: PhosphorIconsDuotone.bowlFood,
             iconColor: p.success,
             badge: totalTasks > 0 ? '$doneTasks/$totalTasks' : null,
-            trailing: SectionLink('饮食计划', onTap: () => context.go('/diet')),
+            trailing: SectionLink('饮食计划', onTap: () => context.push('/diet')),
           ),
           if (totalTasks > 0 && doneTasks >= totalTasks)
             Padding(
@@ -1499,31 +1499,6 @@ class _MealCheckPill extends StatelessWidget {
           ),
         ),
       ),
-    );
-  }
-}
-
-/// 环境光头部：极淡暖光渐变过渡进画布。
-class _AmbientHeader extends StatelessWidget {
-  const _AmbientHeader({required this.child});
-
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) {
-    final dark = Theme.of(context).brightness == Brightness.dark;
-    return Container(
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          colors: dark
-              ? AppTheme.headerGradientDark
-              : AppTheme.headerGradientLight,
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          stops: const [0, 0.3],
-        ),
-      ),
-      child: child,
     );
   }
 }

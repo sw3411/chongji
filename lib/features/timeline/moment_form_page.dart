@@ -386,7 +386,6 @@ class _MomentFormPageState extends ConsumerState<MomentFormPage> {
                               t.label,
                               icon: momentTypeIcon(t),
                               selected: _type == t,
-                              color: momentTypeColor(t, p),
                               onSelected: (_) => setState(() => _type = t),
                             ),
                           )
@@ -441,9 +440,6 @@ class _MomentFormPageState extends ConsumerState<MomentFormPage> {
                           SelectChip(
                             label,
                             selected: _visibility == v,
-                            color: (v == 'friends' || v == 'public')
-                                ? p.goldText
-                                : null,
                             onSelected: (_) => setState(() => _visibility = v),
                           ),
                       ],

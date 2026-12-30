@@ -296,7 +296,6 @@ class _AiQuickAddPageState extends ConsumerState<AiQuickAddPage> {
                             SelectChip(
                               t.label,
                               selected: cur.healthType == t,
-                              color: recordTypeColor(t, p),
                               onSelected: (_) {
                                 setState(() {
                                   item.draft = item.draft.copyWith(
@@ -320,7 +319,6 @@ class _AiQuickAddPageState extends ConsumerState<AiQuickAddPage> {
                             SelectChip(
                               c.label,
                               selected: cur.expenseCategory == c,
-                              color: expenseCategoryColor(c, p),
                               onSelected: (_) {
                                 setState(() {
                                   item.draft =
@@ -340,7 +338,6 @@ class _AiQuickAddPageState extends ConsumerState<AiQuickAddPage> {
                             SelectChip(
                               m.label,
                               selected: cur.momentType == m,
-                              color: momentTypeColor(m, p),
                               onSelected: (_) {
                                 setState(() {
                                   item.draft =

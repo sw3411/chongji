@@ -193,7 +193,7 @@ class _HealthPageState extends ConsumerState<HealthPage> {
           : RefreshIndicator.adaptive(
               onRefresh: () => manualSyncCurrentPet(ref, context),
               child: ListView(
-                padding: const EdgeInsets.fromLTRB(16, 6, 16, 108),
+                padding: const EdgeInsets.fromLTRB(16, 6, 16, 24),
                 children: [
                   _DataHeader(
                     latestWeight: latestWeight?.value,
@@ -346,7 +346,6 @@ class _HealthPageState extends ConsumerState<HealthPage> {
                             SelectChip(
                               '${t.label} ${typeCounts[t]}',
                               selected: _filter == t,
-                              color: recordTypeColor(t, p),
                               onSelected: (_) => setState(
                                 () => _filter = _filter == t ? null : t,
                               ),

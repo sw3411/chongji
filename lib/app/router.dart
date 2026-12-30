@@ -20,6 +20,7 @@ import '../features/home/home_page.dart';
 import '../features/onboarding/onboarding_page.dart';
 import '../features/pets/pet_detail_page.dart';
 import '../features/pets/pet_form_page.dart';
+import '../features/profile/profile_page.dart';
 import '../features/settings/about_page.dart';
 import '../features/settings/ai_settings_page.dart';
 import '../features/settings/backup_page.dart';
@@ -153,6 +154,10 @@ final routerProvider = Provider<GoRouter>((ref) {
             MomentFormPage(existingId: state.pathParameters['id']),
       ),
       GoRoute(
+        path: '/diet',
+        builder: (context, state) => const DietPage(),
+      ),
+      GoRoute(
         path: '/diet/preferences',
         builder: (context, state) => const DietPreferencesPage(),
       ),
@@ -220,14 +225,14 @@ final routerProvider = Provider<GoRouter>((ref) {
           ]),
           StatefulShellBranch(routes: [
             GoRoute(
-              path: '/diet',
-              builder: (context, state) => const DietPage(),
+              path: '/timeline',
+              builder: (context, state) => const TimelinePage(),
             ),
           ]),
           StatefulShellBranch(routes: [
             GoRoute(
-              path: '/timeline',
-              builder: (context, state) => const TimelinePage(),
+              path: '/profile',
+              builder: (context, state) => const ProfilePage(),
             ),
           ]),
         ],

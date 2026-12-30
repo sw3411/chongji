@@ -36,6 +36,7 @@ class _DietPageState extends ConsumerState<DietPage> {
     if (pets.isEmpty) {
       return PageScaffold(
         title: '饮食',
+        showBack: true,
         body: EmptyView(
           icon: PhosphorIconsDuotone.pawPrint,
           title: '先添加一只宠物吧',
@@ -85,6 +86,7 @@ class _DietPageState extends ConsumerState<DietPage> {
 
     return PageScaffold(
       title: '饮食',
+      showBack: true,
       leading: PetSwitcherChip(
         pet: pet,
         pets: pets,
@@ -103,7 +105,7 @@ class _DietPageState extends ConsumerState<DietPage> {
         ),
       ],
       body: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 108),
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
         children: [
           _NutritionOverviewCard(
             pet: pet,

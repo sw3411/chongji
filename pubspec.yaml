@@ -65,11 +65,9 @@ dependency_overrides:
 flutter:
   uses-material-design: true
   fonts:
-    - family: Manrope
+    - family: BarlowSemiCondensed
       fonts:
-        - asset: assets/fonts/manrope-400.ttf
-          weight: 400
-        - asset: assets/fonts/manrope-500.ttf
+        - asset: assets/fonts/BarlowSemiCondensed-Medium.ttf
           weight: 500
-        - asset: assets/fonts/manrope-700.ttf
-          weight: 700
+        - asset: assets/fonts/BarlowSemiCondensed-SemiBold.ttf
+          weight: 600

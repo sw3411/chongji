@@ -277,7 +277,6 @@ class _TimelinePageState extends ConsumerState<TimelinePage> {
                                   t.label,
                                   icon: momentTypeIcon(t),
                                   selected: _filter == t,
-                                  color: momentTypeColor(t, p),
                                   onSelected: (_) => setState(() {
                                     _filter = _filter == t ? null : t;
                                     _limit = _pageSize;
@@ -330,7 +329,7 @@ class _TimelinePageState extends ConsumerState<TimelinePage> {
                         ),
                       ),
                     ),
-                  const SliverPadding(padding: EdgeInsets.only(bottom: 104)),
+                  const SliverPadding(padding: EdgeInsets.only(bottom: 88)),
                 ],
               ),
             ),

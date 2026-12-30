@@ -454,7 +454,6 @@ class _MedicationFormSheetState extends ConsumerState<_MedicationFormSheet> {
                   SelectChip(
                     '$t 次',
                     selected: _times == t,
-                    color: p.goldText,
                     onSelected: (_) => setState(() => _times = t),
                   ),
               ],

@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:chongji/app/app_shell.dart';
+import 'package:chongji/app/collar.dart';
 import 'package:chongji/app/providers.dart';
 import 'package:chongji/app/router.dart';
 import 'package:chongji/app/theme.dart';
@@ -38,6 +39,7 @@ const _pages = <String, String>{
   'health': '/health',
   'diet': '/diet',
   'timeline': '/timeline',
+  'profile': '/profile',
   'expenses': '/expenses',
   'calendar': '/calendar',
   'settings': '/settings',
@@ -298,8 +300,8 @@ Future<ProviderContainer> _pumpApp(
         child: Consumer(
           builder: (_, ref, __) => MaterialApp.router(
             debugShowCheckedModeBanner: false,
-            theme: AppTheme.light(),
-            darkTheme: AppTheme.dark(),
+            theme: AppTheme.light(ref.watch(currentCollarProvider)),
+            darkTheme: AppTheme.dark(ref.watch(currentCollarProvider)),
             themeMode: dark ? ThemeMode.dark : ThemeMode.light,
             locale: const Locale('zh', 'CN'),
             supportedLocales: const [Locale('zh', 'CN')],
@@ -353,7 +355,7 @@ void main() {
           final router = c.read(routerProvider);
           if (e.value != '/home') {
             tester.takeException(); // 首页自身的问题由 home 用例负责报告
-            const tabs = {'/health', '/diet', '/timeline'};
+            const tabs = {'/health', '/timeline', '/profile'};
             tabs.contains(e.value) ? router.go(e.value) : router.push(e.value);
             await _settle(tester);
           }
@@ -441,6 +443,34 @@ void main() {
     await tester.tap(find.text('撤销'));
     await _settle(tester);
     expect(water(), 0);
+    await _dispose(tester, c);
+  });
+
+  testWidgets('档案页一按换宠物，整个界面换成它的项圈色', (tester) async {
+    final c = await _pumpApp(tester, dark: false);
+    c.read(routerProvider).go('/profile');
+    await _settle(tester);
+    Color button() =>
+        tester.element(find.byType(AppShell)).palette.buttonBg;
+    expect(find.textContaining('橘猫，'), findsOneWidget);
+    expect(button(), CollarColor.cobalt.base);
+    await tester.tap(find.bySemanticsLabel('换到 豆豆'));
+    await _settle(tester);
+    expect(find.textContaining('柯基，'), findsOneWidget);
+    expect(button(), CollarColor.pine.base);
+    await _dispose(tester, c);
+  });
+
+  testWidgets('在资料里选项圈颜色，保存后生效', (tester) async {
+    final c = await _pumpApp(tester, dark: false, size: const Size(393, 1600));
+    c.read(routerProvider).push('/pet/p1/edit');
+    await _settle(tester);
+    await tester.tap(find.bySemanticsLabel('莓红'));
+    await _settle(tester);
+    expect(c.read(currentCollarProvider), CollarColor.cobalt);
+    await tester.tap(find.text('保存修改'));
+    await _settle(tester);
+    expect(c.read(currentCollarProvider), CollarColor.berry);
     await _dispose(tester, c);
   });
 }

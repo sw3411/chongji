@@ -469,7 +469,6 @@ class _HealthRecordFormPageState extends ConsumerState<HealthRecordFormPage> {
                             t.label,
                             icon: recordTypeIcon(t),
                             selected: _type == t,
-                            color: recordTypeColor(t, p),
                             onSelected: (_) => setState(() {
                               _type = t;
                               if (widget.initialType != null) {
@@ -632,15 +631,9 @@ class _HealthRecordFormPageState extends ConsumerState<HealthRecordFormPage> {
                         spacing: 8,
                         runSpacing: 8,
                         children: _kSeverityPresets.map((sev) {
-                          final sevColor = sev == '持续加重'
-                              ? p.danger
-                              : sev == '明显异常'
-                                  ? p.warning
-                                  : p.info;
                           return SelectChip(
                             sev,
                             selected: _symptomSeverity == sev,
-                            color: sevColor,
                             onSelected: (_) {
                               HapticFeedback.selectionClick();
                               setState(() {
@@ -665,7 +658,6 @@ class _HealthRecordFormPageState extends ConsumerState<HealthRecordFormPage> {
                               (tag) => SelectChip(
                                 tag,
                                 selected: activeSymptomTokens.contains(tag),
-                                color: p.catOchre,
                                 onSelected: (_) => _toggleSymptomTag(tag),
                               ),
                             )

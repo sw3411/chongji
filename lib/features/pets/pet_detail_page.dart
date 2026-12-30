@@ -244,7 +244,7 @@ class PetDetailPage extends ConsumerWidget {
                 ),
                 onTap: () {
                   ref.read(currentPetIdProvider.notifier).select(petId);
-                  context.go('/diet');
+                  context.push('/diet');
                 },
               ),
               ListTile(

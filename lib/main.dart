@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'app/collar.dart';
 import 'app/providers.dart';
 import 'app/router.dart';
 import 'app/theme.dart';
@@ -133,11 +134,13 @@ class _ChongjiAppState extends ConsumerState<ChongjiApp>
   @override
   Widget build(BuildContext context) {
     final themeMode = ref.watch(appSettingsProvider).themeMode;
+    // 整个界面的强调色跟着当前宠物的项圈走。
+    final collar = ref.watch(currentCollarProvider);
     return MaterialApp.router(
       title: AppInfo.appName,
       debugShowCheckedModeBanner: false,
-      theme: AppTheme.light(),
-      darkTheme: AppTheme.dark(),
+      theme: AppTheme.light(collar),
+      darkTheme: AppTheme.dark(collar),
       themeMode: themeMode,
       localizationsDelegates: const [
         GlobalMaterialLocalizations.delegate,

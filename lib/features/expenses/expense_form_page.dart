@@ -270,7 +270,6 @@ class _ExpenseFormPageState extends ConsumerState<ExpenseFormPage> {
                           c.label,
                           icon: expenseCategoryIcon(c),
                           selected: _category == c,
-                          color: expenseCategoryColor(c, p),
                           onSelected: (_) => setState(() => _category = c),
                         ),
                       )
@@ -290,7 +289,6 @@ class _ExpenseFormPageState extends ConsumerState<ExpenseFormPage> {
                         SelectChip(
                           '全体',
                           selected: _petId == null,
-                          color: p.textSecondary,
                           onSelected: (_) => setState(() => _petId = null),
                         ),
                         ...pets.map(
